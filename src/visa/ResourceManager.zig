@@ -44,7 +44,7 @@ pub fn listResources(self: *ResourceManager, allocator: std.mem.Allocator) bindi
     errdefer arena.deinit();
     const alloc = arena.allocator();
 
-    const query_z = try alloc.dupeZ(u8, default_resource_query);
+    const query_z = try alloc.dupeSentinel(u8, default_resource_query, 0);
 
     var find_list: ViFindList = undefined;
     var count: ViUInt32 = 0;

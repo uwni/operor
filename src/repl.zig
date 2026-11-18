@@ -126,7 +126,7 @@ const ReplContext = struct {
         const name_copy = if (name) |n|
             try self.allocator.dupe(u8, n)
         else blk: {
-            const auto = try std.fmt.allocPrint(self.allocator, "d{d}", .{self.next_id});
+            const auto = try self.allocator.print("d{d}", .{self.next_id});
             self.next_id += 1;
             break :blk auto;
         };
@@ -286,7 +286,7 @@ fn runLoop(
 
 fn buildPrompt(ctx: anytype, buf: []u8) []const u8 {
     if (ctx.selectedName()) |name| {
-        return std.fmt.bufPrint(buf, comptime tty.styledText("repl[{s}]> ", .{.aqua}), .{
+        return std.mem.print(buf, comptime tty.styledText("repl[{s}]> ", .{.aqua}), .{
             name,
         }) catch repl_prompt;
     }
@@ -708,7 +708,7 @@ const MockContext = struct {
         const name_copy = if (name) |n|
             try self.allocator.dupe(u8, n)
         else blk: {
-            const auto = try std.fmt.allocPrint(self.allocator, "d{d}", .{self.next_id});
+            const auto = try self.allocator.print("d{d}", .{self.next_id});
             self.next_id += 1;
             break :blk auto;
         };

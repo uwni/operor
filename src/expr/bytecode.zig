@@ -98,7 +98,7 @@ pub const Expression = struct {
             else => {},
         };
 
-        var stack: [max_stack]Value = [1]Value{.{ .int = 0 }} ** max_stack;
+        var stack: [max_stack]Value = @splat(.{ .int = 0 });
         var sp: usize = 0;
         var ip: usize = 0;
         var owned_strings: std.ArrayList([]u8) = .empty;

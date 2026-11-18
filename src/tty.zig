@@ -1,6 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const is_windows = builtin.os.tag == .windows;
+const is_windows = builtin.target.os.tag == .windows;
 const posix = std.posix;
 
 // ── ANSI attributes ─────────────────────────────────────────────────────
@@ -42,8 +42,8 @@ pub fn isatty(io: std.Io) bool {
 
 pub fn attrPrefix(comptime attrs: anytype) []const u8 {
     var codes: []const u8 = "";
-    for (@typeInfo(@TypeOf(attrs)).@"struct".fields) |f| {
-        codes = codes ++ @as(Attr, @field(attrs, f.name)).code();
+    for (@typeInfo(@TypeOf(attrs)).@"struct".field_names) |name| {
+        codes = codes ++ @as(Attr, @field(attrs, name)).code();
     }
     return codes;
 }
@@ -190,8 +190,8 @@ pub fn enableRawMode(handle: if (is_windows) std.os.windows.HANDLE else posix.fd
 
         raw.cflag.CSIZE = .CS8;
 
-        raw.cc[@intFromEnum(posix.V.MIN)] = 1;
-        raw.cc[@intFromEnum(posix.V.TIME)] = 0;
+        raw.cc[@backingInt(posix.V.MIN)] = 1;
+        raw.cc[@backingInt(posix.V.TIME)] = 0;
 
         try posix.tcsetattr(handle, .FLUSH, raw);
 

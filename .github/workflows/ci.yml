@@ -14,7 +14,7 @@ on:
         default: ""
 
 env:
-  # Opt-in to Node.js 24 for all JavaScript actions to avoid deprecation warnings
+  # Run JavaScript actions that still target Node.js 20 (mlugg/setup-zig@v2) on Node.js 24
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
@@ -22,10 +22,10 @@ jobs:
     name: Build & Test (Ubuntu)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
       - name: Run tests
         run: zig build test
 
@@ -63,12 +63,12 @@ jobs:
             ext: ".exe"
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: mlugg/setup-zig@v2
         with:
-          version: 0.16.0
+          version: 0.17.1
       - name: Build (${{ matrix.target }})
-        run: zig build -Dtarget=${{ matrix.target }} -Doptimize=ReleaseFast
+        run: zig build -Dtarget=${{ matrix.target }} -Doptimize=fast
       - name: Package Artifact
         id: package
         shell: bash
@@ -95,13 +95,13 @@ jobs:
 
           echo "archive_file=${ARCHIVE_FILE}" >> $GITHUB_OUTPUT
       - name: Upload Artifact to Workflow
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: operor-${{ matrix.target }}
           path: ${{ steps.package.outputs.archive_file }}
       - name: Upload to GitHub Release
         if: startsWith(github.ref, 'refs/tags/') || github.event.inputs.release_tag != ''
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.event.inputs.release_tag || github.ref_name }}
           files: ${{ steps.package.outputs.archive_file }}

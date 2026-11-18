@@ -17,7 +17,7 @@
     // This field is optional.
     // This is currently advisory only; Zig does not yet do anything
     // with this value.
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.1",
 
     // This field is optional.
     // Each dependency must either provide a `url` and `hash`, or a `path`.
@@ -26,16 +26,20 @@
     // internet connectivity.
     .dependencies = .{
         .serde = .{
-            .url = "git+https://github.com/OrlovEvgeny/serde.zig#8fed4c7886ff3e55f0f7060bd1f6d827891d5a83",
-            .hash = "serde-1.0.1-1DszT7L3CwAWSVgaTeoutC2-tHCDuD938yRvo7MLvvOU",
+            .url = "git+https://github.com/OrlovEvgeny/serde.zig#87425173b8807d5e2bbb6e15d09a4b14de91f217",
+            .hash = "serde-1.2.4-1DszT-gPGgAFO8wrY9KQpLFi1s4vVWQiRwdWN0P2ivRR",
         },
         .clap = .{
-            .url = "https://github.com/Hejsil/zig-clap/archive/refs/tags/0.12.0.tar.gz",
-            .hash = "clap-0.12.0-oBajB7foAQDqlSwaSG5g0yq7xGbQARUsBk5T64gAOqP5",
+            .url = "git+https://github.com/Hejsil/zig-clap#f136e0260178bca9c25ffee4489c2a40f38afc1e",
+            .hash = "clap-0.12.0-oBajB2rpAQB-e3bjPSp_7lz0ufXrTqmMU400qq8Gv8Gp",
         },
         .websocket = .{
-            .url = "git+https://github.com/karlseguin/websocket.zig.git#d823a7d8cb3e43b3789208ae499bfe1d077de8ee",
-            .hash = "websocket-0.1.0-ZPISdUQ6BAAuDI1LbcOpeUAMHk5sIvvWmcSl1wFSFL62",
+            .url = "git+https://github.com/karlseguin/websocket.zig#105eed779c1833583eb9ad2b9c1b5c78945506fa",
+            .hash = "websocket-0.1.0-ZPISdakeBQAIRoY7BmxffmnGOKUDRXqci26gEEVGAA03",
+        },
+        .translate_c = .{
+            .url = "git+https://codeberg.org/ziglang/translate-c?ref=2.0.2#c11030012dc325d446474d17b78c242fd1d622ec",
+            .hash = "translate_c-2.0.2-Q_BUWvBNBwBgPKQJPblip6M7AHNK_IPNPmyv4rSIQMQc",
         },
     },
     .paths = .{

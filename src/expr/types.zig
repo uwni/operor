@@ -217,12 +217,12 @@ pub fn appendResolvedValueText(
     switch (value) {
         .int => |v| {
             var buf: [64]u8 = undefined;
-            const text = std.fmt.bufPrint(&buf, "{d}", .{v}) catch return error.OutOfMemory;
+            const text = std.mem.print(&buf, "{d}", .{v}) catch return error.OutOfMemory;
             out.appendSlice(allocator, text) catch return error.OutOfMemory;
         },
         .float => |v| {
             var buf: [64]u8 = undefined;
-            const text = std.fmt.bufPrint(&buf, "{d}", .{v}) catch return error.OutOfMemory;
+            const text = std.mem.print(&buf, "{d}", .{v}) catch return error.OutOfMemory;
             out.appendSlice(allocator, text) catch return error.OutOfMemory;
         },
         .bool => |v| out.appendSlice(allocator, if (v) "true" else "false") catch return error.OutOfMemory,

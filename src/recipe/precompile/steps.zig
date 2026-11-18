@@ -198,13 +198,15 @@ pub fn precompileCallStep(
             }
             const object_spec = command.response.?.object;
             var field_count: usize = 0;
-            for (object_spec.segments) |seg| if (seg == .field) { field_count += 1; };
+            for (object_spec.segments) |seg| if (seg == .field) {
+                field_count += 1;
+            };
             const object_field_slots = try arena.alloc(usize, field_count);
             var idx: usize = 0;
             for (object_spec.segments) |seg| switch (seg) {
                 .literal => {},
                 .field => |f| {
-                    const field_slot_name = try std.fmt.allocPrint(arena, "{s}.{s}", .{ label, f.name });
+                    const field_slot_name = try arena.print("{s}.{s}", .{ label, f.name });
                     object_field_slots[idx] = try slot_map.varSlotIndex(diag, assign_context, field_slot_name);
                     idx += 1;
                 },
@@ -337,7 +339,7 @@ pub fn validateParallelUniqueInstruments(
     context: DiagnosticContext,
     diag: diagnostic.Reporter,
 ) !void {
-    var seen = try std.DynamicBitSetUnmanaged.initEmpty(scratch_alloc, instrument_count);
+    var seen = try std.bit_set.Dynamic.initEmpty(scratch_alloc, instrument_count);
     defer seen.deinit(scratch_alloc);
 
     for (steps) |*step| {

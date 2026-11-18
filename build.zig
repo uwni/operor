@@ -1,4 +1,5 @@
 const std = @import("std");
+const Translator = @import("translate_c").Translator;
 const pkg = @import("build.zig.zon");
 
 pub fn build(b: *std.Build) !void {
@@ -15,13 +16,14 @@ pub fn build(b: *std.Build) !void {
     });
     operor_mod.addIncludePath(b.path("include/"));
 
-    const visa_translate = b.addTranslateC(.{
-        .root_source_file = b.path("src/visa/visa_c.h"),
+    const translate_c = b.dependency("translate_c", .{});
+    const visa_c: Translator = .init(translate_c, .{
+        .c_source_file = b.path("src/visa/visa_c.h"),
         .target = target,
         .optimize = optimize,
     });
-    visa_translate.addIncludePath(b.path("include/"));
-    operor_mod.addImport("visa_c", visa_translate.createModule());
+    visa_c.addIncludePath(b.path("include/"));
+    operor_mod.addImport("visa_c", visa_c.mod);
 
     const serde_dep = b.dependency("serde", .{
         .target = target,
@@ -73,10 +75,8 @@ pub fn build(b: *std.Build) !void {
     const run_cmd = b.addRunArtifact(exe);
     run_step.dependOn(&run_cmd.step);
     run_cmd.step.dependOn(b.getInstallStep());
-
-    if (b.args) |args| {
-        run_cmd.addArgs(args);
-    }
+    // Forward `zig build run -- <args>` to the executable.
+    run_cmd.addPassthruArgs();
 
     // Tests for the operor module
     const mod_tests = b.addTest(.{

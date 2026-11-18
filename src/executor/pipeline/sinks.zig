@@ -33,7 +33,7 @@ pub const AsyncLog = struct {
     }
 
     pub fn print(self: AsyncLog, comptime fmt: []const u8, args: anytype) void {
-        const owned = std.fmt.allocPrint(self.allocator, fmt, args) catch {
+        const owned = self.allocator.print(fmt, args) catch {
             self.recordDrop();
             return;
         };

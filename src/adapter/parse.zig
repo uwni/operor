@@ -32,7 +32,7 @@ pub fn parseAdapterInDir(
     reporter: diagnostic.Reporter,
 ) anyerror!Adapter {
     var adapter_arena: std.heap.ArenaAllocator = .init(allocator);
-    errdefer |err| if (err != error.AnalysisFail) adapter_arena.deinit();
+    errdefer adapter_arena.deinit();
     const alloc = adapter_arena.allocator();
 
     const parsed = doc_parse.parseFileInDir(AdapterDoc, alloc, io, dir, file_name, max_adapter_file_size) catch |err| {

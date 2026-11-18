@@ -372,7 +372,7 @@ pub fn resolveStepArg(
 
 fn logDryRun(log_sink: session.LogSink, adapter_name: []const u8, rendered: []const u8) void {
     var buf: [1024]u8 = undefined;
-    const text = std.fmt.bufPrint(&buf, dry_run_tag ++ " {s} -> {s}\n", .{ adapter_name, rendered }) catch return;
+    const text = std.mem.print(&buf, dry_run_tag ++ " {s} -> {s}\n", .{ adapter_name, rendered }) catch return;
     log_sink.writeAll(text);
 }
 

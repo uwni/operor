@@ -23,7 +23,7 @@ fn sigintHandler(_: std.posix.SIG) callconv(.c) void {
 
 /// Installs SIGINT handling on supported platforms.
 fn installSigintHandler() void {
-    if (@import("builtin").os.tag != .windows) {
+    if (@import("builtin").target.os.tag != .windows) {
         const act = std.posix.Sigaction{
             .handler = .{ .handler = sigintHandler },
             .mask = std.mem.zeroes(std.posix.sigset_t),

@@ -245,7 +245,7 @@ fn writeMessage(writer: *std.Io.Writer, item: Diagnostic) !void {
 
     var has_source_prefix = false;
     if (item.source_kind) |sk| {
-        if (source_prefix[@intFromEnum(sk)]) |prefix| {
+        if (source_prefix[@backingInt(sk)]) |prefix| {
             try writer.writeAll(prefix);
             has_source_prefix = true;
         }

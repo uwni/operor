@@ -40,7 +40,7 @@ pub fn open(
     resource_addr: []const u8,
     options: bindings.InstrumentOptions,
 ) bindings.Error!void {
-    const resource_addr_z = allocator.dupeZ(u8, resource_addr) catch return bindings.Error.OutOfMemory;
+    const resource_addr_z = allocator.dupeSentinel(u8, resource_addr, 0) catch return bindings.Error.OutOfMemory;
     defer allocator.free(resource_addr_z);
 
     self.options = options;

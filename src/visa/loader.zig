@@ -58,7 +58,7 @@ pub const LoadDiagnostic = struct {
 };
 
 /// Platform-specific VISA shared library names tried in order when no explicit path is given.
-pub const default_lib_names: []const []const u8 = switch (builtin.os.tag) {
+pub const default_lib_names: []const []const u8 = switch (builtin.target.os.tag) {
     .macos => &.{
         "/Library/Frameworks/VISA.framework/VISA",
         "/Library/Frameworks/VISA.framework/Versions/Current/VISA",
@@ -80,7 +80,7 @@ pub const default_lib_names: []const []const u8 = switch (builtin.os.tag) {
 /// for the entire process lifetime because the returned function pointers
 /// become invalid after dlclose.
 pub fn load(path: ?[]const u8, diag: ?*LoadDiagnostic) Error!Vtable {
-    if (builtin.os.tag == .windows) {
+    if (builtin.target.os.tag == .windows) {
         return loadWindows(path, diag);
     } else {
         return loadPosix(path, diag);
@@ -129,15 +129,15 @@ fn loadWindows(path: ?[]const u8, diag: ?*LoadDiagnostic) Error!Vtable {
 
 fn resolveVtable(handle: anytype, diag: ?*LoadDiagnostic) Error!Vtable {
     var vtable: Vtable = undefined;
-    inline for (std.meta.fields(Vtable)) |field| {
-        const T = field.type;
+    const info = @typeInfo(Vtable).@"struct";
+    inline for (info.field_names, info.field_types) |name, T| {
         const ptr: ?T = switch (@TypeOf(handle)) {
-            *std.DynLib => handle.lookup(T, field.name),
-            windows.HMODULE => if (GetProcAddress(handle, field.name)) |raw| @ptrCast(@alignCast(raw)) else null,
+            *std.DynLib => handle.lookup(T, name),
+            windows.HMODULE => if (GetProcAddress(handle, name)) |raw| @ptrCast(@alignCast(raw)) else null,
             else => unreachable,
         };
-        @field(vtable, field.name) = ptr orelse {
-            if (diag) |d| d.* = .{ .symbol = field.name };
+        @field(vtable, name) = ptr orelse {
+            if (diag) |d| d.* = .{ .symbol = name };
             return error.VisaSymbolMissing;
         };
     }
