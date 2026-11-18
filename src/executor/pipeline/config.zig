@@ -9,9 +9,11 @@ pub const ResolvedConfig = struct {
     warn_usage_percent: u8,
     file_path: ?[]const u8 = null,
     api_port: ?u16 = null,
+    /// Whether frames can be subscribed to even without `api_port`.
+    frame_subscriptions: bool = false,
 };
 
-pub fn resolveConfig(recipe_pipeline: *const recipe_compiled.PipelineConfig, opts: *const session.ExecOptions) ResolvedConfig {
+pub fn resolveConfig(recipe_pipeline: *const recipe_compiled.PipelineConfig, opts: *const session.RunSpec) ResolvedConfig {
     const mode = opts.pipeline_mode orelse recipe_pipeline.mode orelse .safe;
     const requested_buffer_size = opts.pipeline_buffer_size orelse recipe_pipeline.buffer_size orelse defaultBufferSize(mode);
 
@@ -21,6 +23,7 @@ pub fn resolveConfig(recipe_pipeline: *const recipe_compiled.PipelineConfig, opt
         .warn_usage_percent = normalizeWarnUsagePercent(opts.pipeline_warn_usage_percent orelse recipe_pipeline.warn_usage_percent orelse 85),
         .file_path = recipe_pipeline.file_path,
         .api_port = recipe_pipeline.api_port,
+        .frame_subscriptions = opts.frame_subscriptions,
     };
 }
 

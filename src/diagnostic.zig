@@ -1,118 +1,20 @@
 const std = @import("std");
+const protocol = @import("protocol");
 const tty = @import("tty.zig");
 const message_formats = @import("diagnostic_messages.zon");
 
-pub const Span = struct {
-    start: usize,
-    end: usize,
-
-    pub fn at(pos: usize) Span {
-        return .{ .start = pos, .end = pos };
-    }
-
-    pub fn cover(lhs: Span, rhs: Span) Span {
-        return .{ .start = lhs.start, .end = rhs.end };
-    }
-};
-
-pub const Context = struct {
-    task_idx: ?usize = null,
-    step_idx: ?usize = null,
-    instrument_name: ?[]const u8 = null,
-    adapter_name: ?[]const u8 = null,
-    command_name: ?[]const u8 = null,
-    argument_name: ?[]const u8 = null,
-    variable_name: ?[]const u8 = null,
-};
-
-pub const Severity = enum {
-    warning,
-    fatal,
-};
+// The data types are part of the operord protocol; this file reports and
+// renders them.
+pub const Span = protocol.diagnostic.Span;
+pub const Context = protocol.diagnostic.Context;
+pub const Severity = protocol.diagnostic.Severity;
+pub const SourceKind = protocol.diagnostic.SourceKind;
+pub const Message = protocol.diagnostic.Message;
+pub const Diagnostic = protocol.diagnostic.Diagnostic;
 
 pub const Error = error{
     AnalysisFail,
     OutOfMemory,
-};
-
-pub const SourceKind = enum {
-    recipe_document,
-    adapter_document,
-    expression,
-    argument_expression,
-    adapter_write_template,
-    adapter_read_type,
-};
-
-pub const Message = union(enum) {
-    file_not_found,
-    syntax_error,
-    unsupported_format,
-    wrong_type,
-    partial_bool_map,
-    missing_pipeline,
-    missing_record_config,
-    invalid_pipeline_config,
-    nested_parallel_step,
-    duplicate_parallel_instrument: struct { instrument: []const u8 },
-    adapter_not_found,
-    instrument_not_found: struct { instrument: []const u8 },
-    command_not_found: struct {
-        instrument: []const u8,
-        command: []const u8,
-    },
-    invalid_call_format: struct { call: []const u8 },
-    missing_command_argument: struct { argument: []const u8 },
-    unexpected_command_argument: struct { argument: []const u8 },
-    record_const_not_recordable: struct { variable: []const u8 },
-    unknown_variable: struct { variable: []const u8 },
-    assign_to_const: struct { variable: []const u8 },
-    object_assign_to_var: struct { variable: []const u8 },
-    builtin_variable_conflict: struct { variable: []const u8 },
-    duplicate_variable: struct { variable: []const u8 },
-    duplicate_record_column: struct { column: []const u8 },
-    invalid_expression,
-    division_by_zero,
-
-    expected_expression,
-    expected_variable,
-    expected_token: struct { token: []const u8 },
-    unexpected_token,
-    invalid_number: struct { number: []const u8 },
-    unknown_function: struct { name: []const u8 },
-    unterminated_string,
-    unbound_variable,
-    const_runtime_value,
-    negative_list_index: struct { index: i64 },
-    list_index_out_of_bounds: struct {
-        index: i64,
-        len: usize,
-    },
-    nested_list_value,
-    invalid_stack_shape,
-    stack_too_deep,
-
-    missing_closing_brace,
-    missing_closing_bracket,
-    nested_optional_group,
-    empty_argument,
-    missing_argument_type,
-    invalid_identifier: struct { identifier: []const u8 },
-    invalid_argument_type: struct { arg_type: []const u8 },
-    invalid_read_type: struct { read_type: []const u8 },
-    missing_list_separator,
-    missing_option_values,
-    invalid_option_value,
-    conflicting_argument_type,
-};
-
-pub const Diagnostic = struct {
-    severity: Severity,
-    context: Context = .{},
-    source_kind: ?SourceKind = null,
-    source: ?[]const u8 = null,
-    span: ?Span = null,
-    message: Message,
 };
 
 pub const Reporter = struct {
@@ -188,40 +90,7 @@ pub const Diagnostics = struct {
     pub fn add(self: *Diagnostics, d: Diagnostic) error{OutOfMemory}!void {
         self.count += 1;
         const w = self.writer orelse return;
-        self.writeItem(w, d) catch {};
-    }
-
-    fn writeItem(self: *const Diagnostics, writer: *std.Io.Writer, item: Diagnostic) !void {
-        try writer.writeAll(switch (item.severity) {
-            .fatal => tty.error_prefix,
-            .warning => comptime tty.styledText("warning: ", .{.yellow}),
-        });
-        try writer.print("'{s}'", .{self.file_path});
-        if (item.context.task_idx) |task_idx| {
-            if (item.context.step_idx) |step_idx| {
-                try writer.print(" at task {d} step {d}", .{ task_idx, step_idx });
-            } else {
-                try writer.print(" at task {d}", .{task_idx});
-            }
-        }
-        if (item.context.instrument_name) |instrument_name| {
-            try writer.print(" instrument={s}", .{instrument_name});
-        }
-        if (item.context.adapter_name) |adapter_name| {
-            try writer.print(" adapter={s}", .{adapter_name});
-        }
-        if (item.context.command_name) |command_name| {
-            try writer.print(" command={s}", .{command_name});
-        }
-        if (item.context.argument_name) |argument_name| {
-            try writer.print(" arg={s}", .{argument_name});
-        }
-        if (item.context.variable_name) |variable_name| {
-            try writer.print(" var={s}", .{variable_name});
-        }
-        try writer.writeAll(": ");
-        try writeMessage(writer, item);
-        try writer.writeByte('\n');
+        write(w, self.file_path, d) catch {};
     }
 
     const reporter_vtable = Reporter.VTable{ .add = reportAdd };
@@ -231,6 +100,41 @@ pub const Diagnostics = struct {
         try self.add(d);
     }
 };
+
+/// Writes `item` as one line of user-facing text: severity, `file_path`,
+/// location, then the message.
+pub fn write(writer: *std.Io.Writer, file_path: []const u8, item: Diagnostic) !void {
+    try writer.writeAll(switch (item.severity) {
+        .fatal => tty.error_prefix,
+        .warning => comptime tty.styledText("warning: ", .{.yellow}),
+    });
+    try writer.print("'{s}'", .{file_path});
+    if (item.context.task_idx) |task_idx| {
+        if (item.context.step_idx) |step_idx| {
+            try writer.print(" at task {d} step {d}", .{ task_idx, step_idx });
+        } else {
+            try writer.print(" at task {d}", .{task_idx});
+        }
+    }
+    if (item.context.instrument_name) |instrument_name| {
+        try writer.print(" instrument={s}", .{instrument_name});
+    }
+    if (item.context.adapter_name) |adapter_name| {
+        try writer.print(" adapter={s}", .{adapter_name});
+    }
+    if (item.context.command_name) |command_name| {
+        try writer.print(" command={s}", .{command_name});
+    }
+    if (item.context.argument_name) |argument_name| {
+        try writer.print(" arg={s}", .{argument_name});
+    }
+    if (item.context.variable_name) |variable_name| {
+        try writer.print(" var={s}", .{variable_name});
+    }
+    try writer.writeAll(": ");
+    try writeMessage(writer, item);
+    try writer.writeByte('\n');
+}
 
 fn writeMessage(writer: *std.Io.Writer, item: Diagnostic) !void {
     // Comptime array: indexed by SourceKind ordinal, null means no prefix.

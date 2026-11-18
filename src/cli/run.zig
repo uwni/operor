@@ -49,21 +49,30 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, iter: *std.process.Args.
     const out = &stdout_writer.interface;
     defer out.flush() catch {};
 
+    var renderer: operor.TextRenderer = .init(allocator, out, operor.tty.isatty(io));
+    defer renderer.deinit();
+
     if (res.args.preview != 0) {
-        try operor.preview(allocator, io, adapter_dir, recipe_path, out);
+        try operor.preview(allocator, io, adapter_dir, recipe_path, renderer.sink(), out);
         return;
     }
 
-    const opts = operor.ExecOptions{
+    var env: operor.Env = .init(io, res.args.@"visa-lib");
+    defer env.deinit();
+
+    const run = try operor.Run.init(allocator, &env, .{
         .adapter_dir = adapter_dir,
         .recipe_path = recipe_path,
-        .io = io,
         .dry_run = res.args.@"dry-run" != 0,
-        .visa_lib = res.args.@"visa-lib",
-        .log = out,
-    };
+    }, renderer.sink());
+    defer run.deinit();
 
-    try operor.execute(allocator, opts);
+    // Ctrl-C stops the run at its next safe point, so buffered frames are
+    // still written and the summary is printed.
+    operor.interrupt.watch(operor.Run, run, operor.Run.cancel, .{});
+    defer operor.interrupt.unwatch();
+    try run.start();
+    try run.wait();
 }
 
 test "main parses run command" {

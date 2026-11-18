@@ -1,0 +1,71 @@
+//! Where operord's socket and lock file are (docs/daemon.md, section 5.1).
+const std = @import("std");
+const builtin = @import("builtin");
+const known_folders = @import("known_folders");
+
+pub const socket_name = "operord.sock";
+pub const lock_name = "operord.lock";
+
+/// Environment variable that overrides the runtime directory, for example in
+/// tests or when the default path is too long for a socket.
+pub const runtime_dir_env = "OPEROR_RUNTIME_DIR";
+
+/// Longest path a Unix socket address can hold on this platform.
+pub const max_socket_path_len = if (builtin.os.tag == .windows)
+    std.Io.net.UnixAddress.max_len
+else
+    @sizeOf(@FieldType(std.posix.sockaddr.un, "path")) - 1;
+
+/// Returns the directory that holds operord's socket and lock file:
+/// `$OPEROR_RUNTIME_DIR` if set, otherwise `operor` in the platform's runtime
+/// directory (`~/Library/Application Support` on macOS, `$XDG_RUNTIME_DIR` on
+/// Linux, `%LOCALAPPDATA%` on Windows). On Linux without `XDG_RUNTIME_DIR` it
+/// is `/tmp/operor-<uid>`. Caller owns the result.
+pub fn runtimeDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.process.Environ.Map) ![]u8 {
+    if (environ.get(runtime_dir_env)) |dir| {
+        if (dir.len > 0) return allocator.dupe(u8, dir);
+    }
+    // known-folders maps `runtime` to `%LOCALAPPDATA%\Temp` on Windows, which
+    // Disk Cleanup may empty; the socket of a long-running daemon must not
+    // disappear, so Windows uses the application data folder itself.
+    const folder: known_folders.KnownFolder = if (builtin.os.tag == .windows) .local_configuration else .runtime;
+    if (try known_folders.getPath(io, allocator, environ, folder)) |base| {
+        defer allocator.free(base);
+        return std.fs.path.join(allocator, &.{ base, "operor" });
+    }
+    if (builtin.os.tag == .windows) return error.RuntimeDirUnavailable;
+    const uid = if (builtin.os.tag == .linux) std.os.linux.getuid() else std.c.getuid();
+    return std.fmt.allocPrint(allocator, "/tmp/operor-{d}", .{uid});
+}
+
+/// Returns the path of operord's socket in `runtime_dir`. Fails with
+/// `error.NameTooLong` when it does not fit in a socket address.
+pub fn socketPath(allocator: std.mem.Allocator, runtime_dir: []const u8) ![]u8 {
+    const path = try std.fs.path.join(allocator, &.{ runtime_dir, socket_name });
+    if (path.len > max_socket_path_len) {
+        allocator.free(path);
+        return error.NameTooLong;
+    }
+    return path;
+}
+
+test "the environment overrides the runtime directory" {
+    const gpa = std.testing.allocator;
+    var environ: std.process.Environ.Map = .init(gpa);
+    defer environ.deinit();
+    try environ.put(runtime_dir_env, "/run/operor-test");
+
+    const dir = try runtimeDir(std.testing.io, gpa, &environ);
+    defer gpa.free(dir);
+    try std.testing.expectEqualStrings("/run/operor-test", dir);
+}
+
+test "socket paths that do not fit in a socket address are rejected" {
+    const gpa = std.testing.allocator;
+    const long_dir = "/" ++ @as([max_socket_path_len]u8, @splat('d'));
+    try std.testing.expectError(error.NameTooLong, socketPath(gpa, long_dir));
+
+    const path = try socketPath(gpa, "/run/operor");
+    defer gpa.free(path);
+    try std.testing.expectEqualStrings("/run/operor" ++ std.fs.path.sep_str ++ socket_name, path);
+}

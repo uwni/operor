@@ -1,12 +1,10 @@
 const std = @import("std");
-const tty = @import("../tty.zig");
 const instrument_types = @import("../instrument.zig");
 const recipe_mod = @import("../recipe/root.zig");
 const session = @import("session.zig");
 const expr = @import("../expr.zig");
 const parallel_mod = @import("parallel.zig");
-
-const dry_run_tag = tty.styledText("[dry-run]", .{.fuchsia});
+const EventQueue = @import("pipeline/sinks.zig").EventQueue;
 
 pub const command_stack_bytes: usize = 512;
 
@@ -42,7 +40,7 @@ pub fn executeStep(
     step: *const recipe_mod.Step,
     ctx: *session.Context,
     dry_run: bool,
-    log_sink: session.LogSink,
+    events: *EventQueue,
     scratch: *StepScratch,
     instruments: []session.InstrumentRuntime,
     float_precision: ?u8,
@@ -53,12 +51,12 @@ pub fn executeStep(
     }
 
     switch (step.action) {
-        .instrument_call => |ic| try executeInstrumentCall(allocator, instrument.?, &ic, ctx, dry_run, log_sink, scratch, float_precision),
+        .instrument_call => |ic| try executeInstrumentCall(allocator, instrument.?, &ic, ctx, dry_run, events, scratch, float_precision),
         .compute => |comp| try executeCompute(allocator, &comp, ctx),
         .sleep => |s| {
             try ctx.io.sleep(.fromNanoseconds(@as(i96, s.duration_ms) * 1_000_000), .awake);
         },
-        .parallel => |p| try parallel_mod.executeParallel(allocator, &p, instruments, ctx, dry_run, log_sink, scratch, float_precision),
+        .parallel => |p| try parallel_mod.executeParallel(allocator, &p, instruments, ctx, dry_run, events, scratch, float_precision),
     }
 }
 
@@ -174,7 +172,7 @@ fn executeInstrumentCall(
     step: *const recipe_mod.Step.InstrumentCall,
     ctx: *session.Context,
     dry_run: bool,
-    log_sink: session.LogSink,
+    events: *EventQueue,
     scratch: *StepScratch,
     float_precision: ?u8,
 ) !void {
@@ -183,7 +181,7 @@ fn executeInstrumentCall(
     defer rendered.deinit(allocator);
 
     if (dry_run) {
-        logDryRun(log_sink, step.command.instrument.adapter_name, rendered.bytes);
+        events.push(.{ .dry_run = .{ .adapter = step.command.instrument.adapter_name, .command = rendered.bytes } });
         return;
     }
 
@@ -368,12 +366,6 @@ pub fn resolveStepArg(
             break :blk .{ .list = session.Value.List.borrow(resolved) };
         },
     };
-}
-
-fn logDryRun(log_sink: session.LogSink, adapter_name: []const u8, rendered: []const u8) void {
-    var buf: [1024]u8 = undefined;
-    const text = std.mem.print(&buf, dry_run_tag ++ " {s} -> {s}\n", .{ adapter_name, rendered }) catch return;
-    log_sink.writeAll(text);
 }
 
 test "executor parses scalar responses" {

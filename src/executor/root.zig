@@ -6,8 +6,15 @@ const pipeline = @import("pipeline/root.zig");
 const scheduler = @import("scheduler.zig");
 const step = @import("step.zig");
 
-/// Runtime options for recipe execution.
+pub const event = @import("event.zig");
+pub const Env = @import("Env.zig");
+pub const Run = @import("Run.zig");
+pub const TextRenderer = @import("TextRenderer.zig");
+
+/// Options for `execute`.
 pub const ExecOptions = session.ExecOptions;
+/// What a `Run` executes and how.
+pub const RunSpec = session.RunSpec;
 
 /// Executes a recipe against its referenced instruments.
 pub fn execute(allocator: std.mem.Allocator, opts: ExecOptions) !void {

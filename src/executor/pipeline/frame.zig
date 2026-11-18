@@ -14,6 +14,22 @@ pub const Frame = struct {
         if (self.values.len > 0) allocator.free(self.values);
     }
 
+    /// Returns a copy that owns its values.
+    pub fn clone(self: *const Frame, allocator: std.mem.Allocator) !Frame {
+        if (self.values.len == 0) return .{};
+        const values = try allocator.alloc(?[]u8, self.values.len);
+        var cloned: usize = 0;
+        errdefer {
+            for (values[0..cloned]) |value| if (value) |owned| allocator.free(owned);
+            allocator.free(values);
+        }
+        for (self.values, values) |src, *dst| {
+            dst.* = if (src) |bytes| try allocator.dupe(u8, bytes) else null;
+            cloned += 1;
+        }
+        return .{ .values = values };
+    }
+
     pub fn fieldCount(self: *const Frame) usize {
         var count: usize = 0;
         for (self.values) |v| {

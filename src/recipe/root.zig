@@ -1,8 +1,7 @@
 const std = @import("std");
 const diagnostic = @import("../diagnostic.zig");
-const precompile = @import("precompile/root.zig");
+const precompile_mod = @import("precompile/root.zig");
 const recipe_ir = @import("compiled.zig");
-const tty = @import("../tty.zig");
 
 /// Executable command prepared during recipe precompilation.
 pub const PrecompiledCommand = recipe_ir.PrecompiledCommand;
@@ -27,29 +26,106 @@ pub const Diagnostics = diagnostic.Diagnostics;
 /// Fully validated recipe ready for preview or execution.
 pub const PrecompiledRecipe = recipe_ir.PrecompiledRecipe;
 
-/// Opens `adapter_dir_path`, precompiles `recipe_path`, and writes any user-facing diagnostics to `log`.
-pub fn precompilePathFromAdapterDir(
+/// Reports precompile diagnostics; see `diagnostic.Reporter`.
+pub const Reporter = diagnostic.Reporter;
+
+/// Opens an adapter directory, resolving relative paths against the current working directory.
+pub fn openAdapterDir(io: std.Io, path: []const u8) !std.Io.Dir {
+    return if (std.fs.path.isAbsolute(path))
+        std.Io.Dir.openDirAbsolute(io, path, .{})
+    else
+        std.Io.Dir.cwd().openDir(io, path, .{});
+}
+
+/// Precompiles `recipe_path` against the adapters in `adapter_dir` and hands
+/// diagnostics to `reporter`. Returns `error.Diagnosed` when the recipe has a
+/// fatal diagnostic.
+pub fn precompile(
     allocator: std.mem.Allocator,
     io: std.Io,
-    adapter_dir_path: []const u8,
+    adapter_dir: std.Io.Dir,
     recipe_path: []const u8,
-    log: *std.Io.Writer,
+    reporter: Reporter,
 ) !PrecompiledRecipe {
-    const dir = if (std.fs.path.isAbsolute(adapter_dir_path))
-        std.Io.Dir.openDirAbsolute(io, adapter_dir_path, .{})
-    else
-        std.Io.Dir.cwd().openDir(io, adapter_dir_path, .{});
-    const opened = dir catch |err| {
-        try log.writeAll(tty.error_prefix);
-        try log.print("cannot open adapter directory '{s}': {s}\n", .{ adapter_dir_path, @errorName(err) });
-        return error.Diagnosed;
-    };
-    defer opened.close(io);
-
-    return precompile.precompilePath(allocator, io, recipe_path, opened, log) catch |err| switch (err) {
+    return precompile_mod.precompilePathWithReporter(allocator, io, recipe_path, adapter_dir, reporter) catch |err| switch (err) {
         error.AnalysisFail => return error.Diagnosed,
         else => return err,
     };
+}
+
+/// Writes a human-readable description of a precompiled recipe.
+pub fn writePreview(compiled: *const PrecompiledRecipe, log: *std.Io.Writer) !void {
+    try log.print("Instruments: {d}\n", .{compiled.instruments.count()});
+    var instrument_it = compiled.instruments.iterator();
+    while (instrument_it.next()) |entry| {
+        try log.print("- {s} -> {s}\n", .{ entry.key_ptr.*, entry.value_ptr.resource });
+    }
+    if (compiled.stop_when != null) {
+        try log.print("Stop: expression-based\n", .{});
+    }
+    if (compiled.pipeline.mode != null or
+        compiled.pipeline.buffer_size != null or
+        compiled.pipeline.warn_usage_percent != null or
+        compiled.pipeline.file_path != null or
+        compiled.pipeline.api_port != null)
+    {
+        try log.print(
+            "Pipeline: mode={s} buffer_size={d} warn_usage_percent={d}\n",
+            .{
+                @tagName(compiled.pipeline.mode orelse .safe),
+                compiled.pipeline.buffer_size orelse 0,
+                compiled.pipeline.warn_usage_percent orelse 85,
+            },
+        );
+        if (compiled.pipeline.file_path) |path| {
+            try log.print("  file={s}\n", .{path});
+        }
+        if (compiled.pipeline.api_port) |port| {
+            try log.print("  api=:{d}\n", .{port});
+        }
+    }
+    try log.print("Tasks: {d}\n", .{compiled.tasks.len});
+    for (compiled.tasks, 0..) |*task, task_idx| {
+        const task_kind: []const u8 = switch (task.kind) {
+            .loop => "loop",
+            .sequential => "sequential",
+            .conditional => "conditional",
+        };
+        const task_steps = task.steps();
+        try log.print("  Task {d} '{s}': {s}, {d} steps\n", .{ task_idx, task.name, task_kind, task_steps.len });
+        for (task_steps, 0..) |*step, step_idx| {
+            switch (step.action) {
+                .instrument_call => |ic| {
+                    try log.print("    [{d}] call={s} instrument={s}", .{ step_idx, ic.call, ic.instrument });
+                    if (ic.save_result) |save| switch (save) {
+                        .scalar => |slot| try log.print(" slot={d}", .{slot}),
+                        .object => |slots| {
+                            try log.print(" object_slots=[", .{});
+                            for (slots, 0..) |s, i| {
+                                if (i > 0) try log.print(",", .{});
+                                try log.print("{d}", .{s});
+                            }
+                            try log.print("]", .{});
+                        },
+                    };
+                    try log.print("\n", .{});
+                },
+                .compute => |comp| {
+                    try log.print("    [{d}] compute -> slot={d}", .{ step_idx, comp.save_slot });
+                    try log.print("\n", .{});
+                },
+                .sleep => |s| {
+                    try log.print("    [{d}] sleep {d}ms\n", .{ step_idx, s.duration_ms });
+                },
+                .parallel => |par| {
+                    try log.print("    [{d}] parallel ({d} steps)\n", .{ step_idx, par.steps.len });
+                },
+            }
+            if (step.@"if" != null) {
+                try log.print("         if: (guard expression)\n", .{});
+            }
+        }
+    }
 }
 
 test {

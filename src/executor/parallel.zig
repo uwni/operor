@@ -3,6 +3,7 @@ const recipe_mod = @import("../recipe/root.zig");
 const session = @import("session.zig");
 const step_mod = @import("step.zig");
 const visa = @import("../visa/root.zig");
+const EventQueue = @import("pipeline/sinks.zig").EventQueue;
 
 const ns_per_ms: i96 = 1_000_000;
 
@@ -126,7 +127,7 @@ pub fn executeParallel(
     instruments: []session.InstrumentRuntime,
     ctx: *session.Context,
     dry_run: bool,
-    log_sink: session.LogSink,
+    events: *EventQueue,
     scratch: *step_mod.StepScratch,
     float_precision: ?u8,
 ) !void {
@@ -134,7 +135,7 @@ pub fn executeParallel(
     if (steps.len == 0) return;
 
     if (dry_run) {
-        return try executeSequential(allocator, parallel, instruments, ctx, dry_run, log_sink, scratch, float_precision);
+        return try executeSequential(allocator, parallel, instruments, ctx, dry_run, events, scratch, float_precision);
     }
 
     // --- Initialize session states ---
@@ -421,7 +422,7 @@ fn executeSequential(
     instruments: []session.InstrumentRuntime,
     ctx: *session.Context,
     dry_run: bool,
-    log_sink: session.LogSink,
+    events: *EventQueue,
     scratch: *step_mod.StepScratch,
     float_precision: ?u8,
 ) anyerror!void {
@@ -430,7 +431,7 @@ fn executeSequential(
             .instrument_call => |ic| &instruments[ic.instrument_idx],
             .compute, .sleep, .parallel => null,
         };
-        try step_mod.executeStep(allocator, instrument, s, ctx, dry_run, log_sink, scratch, instruments, float_precision);
+        try step_mod.executeStep(allocator, instrument, s, ctx, dry_run, events, scratch, instruments, float_precision);
     }
 }
 

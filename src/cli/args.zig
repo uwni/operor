@@ -6,6 +6,9 @@ const tty = @import("operor").tty;
 /// The executable name as set in build.zig (e.g. "operor").
 pub const exe_name = build_options.exe_name;
 
+/// Name of the daemon's executable, for messages that point the user to it.
+pub const daemon_exe_name = build_options.daemon_exe_name;
+
 /// The package version from build.zig.zon, injected at build time.
 pub const version = build_options.version;
 
@@ -13,6 +16,10 @@ pub const version = build_options.version;
 pub const Command = enum {
     run,
     repl,
+    submit,
+    ps,
+    attach,
+    stop,
 };
 
 /// Prints "Usage: <name> <usage>" followed by the full help text to `file`.
@@ -41,35 +48,31 @@ pub const CliDiagnostic = struct {
         MissingAdapterDirectory,
         MissingRecipePath,
         MissingResourceAddress,
+        MissingRunId,
     };
 
     /// The unrecognised token typed by the user (set for `UnknownCommand`).
     command: ?[]const u8 = null,
+    /// The command whose arguments are being checked, for pointing to its help.
+    subcommand: ?Command = null,
 
     pub fn write(self: *const CliDiagnostic, writer: *std.Io.Writer, err: Error) !void {
         try writer.writeAll(tty.error_prefix);
         switch (err) {
-            error.MissingCommand => try writer.print(
+            error.MissingCommand => return writer.print(
                 "missing command. Run '{s} --help' for usage.\n",
                 .{exe_name},
             ),
-            error.UnknownCommand => try writer.print(
+            error.UnknownCommand => return writer.print(
                 "unknown command '{s}'. Run '{s} --help' for usage.\n",
                 .{ self.command orelse "<unknown>", exe_name },
             ),
-            error.MissingAdapterDirectory => try writer.print(
-                "missing required option '--adapter-dir'. Run '{s} run --help' for usage.\n",
-                .{exe_name},
-            ),
-            error.MissingRecipePath => try writer.print(
-                "missing required argument '<recipe>'. Run '{s} run --help' for usage.\n",
-                .{exe_name},
-            ),
-            error.MissingResourceAddress => try writer.print(
-                "missing required option '--resource'. Run '{s} repl --help' for usage.\n",
-                .{exe_name},
-            ),
+            error.MissingAdapterDirectory => try writer.writeAll("missing required option '--adapter-dir'."),
+            error.MissingRecipePath => try writer.writeAll("missing required argument '<recipe>'."),
+            error.MissingResourceAddress => try writer.writeAll("missing required option '--resource'."),
+            error.MissingRunId => try writer.writeAll("missing required argument '<run>'."),
         }
+        try writer.print(" Run '{s} {s} --help' for usage.\n", .{ exe_name, @tagName(self.subcommand.?) });
     }
 };
 
@@ -84,7 +87,7 @@ pub const root_parsers = .{
 pub const root_params = clap.parseParamsComptime(
     \\-h, --help  Display this help and exit.
     \\<command>
-    \\        Command to run. Currently supported: run, repl.
+    \\        Command to run: run, repl, submit, ps, attach, stop.
     \\
 );
 

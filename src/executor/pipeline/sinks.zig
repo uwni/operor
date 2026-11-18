@@ -1,83 +1,70 @@
 const std = @import("std");
-const session = @import("../session.zig");
-const ring_buffer_mod = @import("ring_buffer.zig");
+const event = @import("../event.zig");
 const frame_mod = @import("frame.zig");
 
-/// Queue message: either a regular log line or a live echo-area snapshot.
-pub const LogMessage = union(enum) {
-    /// Regular log text written directly to the output stream.
-    log: []u8,
-    /// Pre-rendered echo area; the log worker replaces the live display with this.
-    echo: []u8,
+/// Hands copies of events from the threads of a run to its event thread.
+///
+/// The sampler, monitor and frame-consumer threads push events; the
+/// pipeline's event thread takes them and passes them to the run's sink.
+/// Pushing never waits for the consumer: when the queue is full the event is
+/// dropped and counted.
+pub const EventQueue = struct {
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    buffer: []event.Event,
+    queue: std.Io.Queue(event.Event),
+    /// Events that were not queued because the queue was full or copying failed.
+    dropped: std.atomic.Value(u64) = .init(0),
 
-    pub fn deinit(self: *LogMessage, allocator: std.mem.Allocator) void {
-        switch (self.*) {
-            inline else => |bytes| if (bytes.len > 0) allocator.free(bytes),
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, capacity: usize) !EventQueue {
+        const buffer = try allocator.alloc(event.Event, capacity);
+        return .{
+            .allocator = allocator,
+            .io = io,
+            .buffer = buffer,
+            .queue = .init(buffer),
+        };
+    }
+
+    /// Frees the queue and the events still in it.
+    pub fn deinit(self: *EventQueue) void {
+        self.close();
+        while (self.pop()) |ev| {
+            var owned = ev;
+            owned.deinit(self.allocator);
+        }
+        self.allocator.free(self.buffer);
+    }
+
+    /// Queues a copy of `ev`. Safe to call from any thread.
+    pub fn push(self: *EventQueue, ev: event.Event) void {
+        var owned = ev.clone(self.allocator) catch {
+            _ = self.dropped.fetchAdd(1, .monotonic);
+            return;
+        };
+        const queued = self.queue.putUncancelable(self.io, &.{owned}, 0) catch 0;
+        if (queued == 0) {
+            owned.deinit(self.allocator);
+            _ = self.dropped.fetchAdd(1, .monotonic);
         }
     }
-};
 
-pub const LogQueue = ring_buffer_mod.SpscRingBuffer(LogMessage);
-
-pub const AsyncLog = struct {
-    allocator: std.mem.Allocator,
-    queue: *LogQueue,
-    dropped_count: *std.atomic.Value(u64),
-
-    pub fn writeAll(self: AsyncLog, bytes: []const u8) void {
-        const owned = self.allocator.dupe(u8, bytes) catch {
-            self.recordDrop();
-            return;
-        };
-        self.enqueueOwned(owned);
-    }
-
-    pub fn print(self: AsyncLog, comptime fmt: []const u8, args: anytype) void {
-        const owned = self.allocator.print(fmt, args) catch {
-            self.recordDrop();
-            return;
-        };
-        self.enqueueOwned(owned);
-    }
-
-    pub fn echoAll(self: AsyncLog, bytes: []const u8) void {
-        const owned = self.allocator.dupe(u8, bytes) catch {
-            self.recordDrop();
-            return;
-        };
-        self.enqueueEchoOwned(owned);
-    }
-
-    fn enqueueOwned(self: AsyncLog, owned: []u8) void {
-        var message = LogMessage{ .log = owned };
-        self.queue.push(&message) catch {
-            message.deinit(self.allocator);
-            return;
+    /// Waits for the next event, which the caller then owns. Returns null
+    /// once the queue is closed and empty.
+    pub fn pop(self: *EventQueue) ?event.Event {
+        return self.queue.getOneUncancelable(self.io) catch |err| switch (err) {
+            error.Closed => null,
         };
     }
 
-    fn enqueueEchoOwned(self: AsyncLog, owned: []u8) void {
-        var message = LogMessage{ .echo = owned };
-        self.queue.push(&message) catch {
-            message.deinit(self.allocator);
-            return;
-        };
+    /// Ends the queue: later pushes are dropped, and `pop` returns null once
+    /// the queued events are taken.
+    pub fn close(self: *EventQueue) void {
+        self.queue.close(self.io);
     }
 
-    fn recordDrop(self: AsyncLog) void {
-        _ = self.dropped_count.fetchAdd(1, .monotonic);
-    }
-
-    pub fn logSink(self: *AsyncLog) session.LogSink {
-        return .{
-            .context = @ptrCast(self),
-            .writeFn = struct {
-                fn write(ctx: *anyopaque, bytes: []const u8) void {
-                    const log: *AsyncLog = @ptrCast(@alignCast(ctx));
-                    log.writeAll(bytes);
-                }
-            }.write,
-        };
+    pub fn droppedCount(self: *const EventQueue) u64 {
+        return self.dropped.load(.monotonic);
     }
 };
 
@@ -252,4 +239,42 @@ test "file sink escapes csv quotes commas and newlines in frame values" {
     defer gpa.free(file_data);
 
     try std.testing.expect(std.mem.containsAtLeast(u8, file_data, 1, "\"1,\"\"2\"\"\n3\""));
+}
+
+test "event queue accepts concurrent producers" {
+    const gpa = std.testing.allocator;
+    var queue: EventQueue = try .init(gpa, std.testing.io, 4096);
+    defer queue.deinit();
+
+    const producer_count = 4;
+    const events_per_producer = 500;
+    var threads: [producer_count]std.Thread = undefined;
+    for (&threads, 0..) |*thread, producer| {
+        thread.* = try std.Thread.spawn(.{}, pushTaskEvents, .{ &queue, producer, events_per_producer });
+    }
+    for (threads) |thread| thread.join();
+    queue.close();
+
+    var seen: usize = 0;
+    while (queue.pop()) |popped| {
+        var ev = popped;
+        defer ev.deinit(gpa);
+        try std.testing.expect(ev == .task);
+        seen += 1;
+    }
+    try std.testing.expectEqual(@as(usize, producer_count * events_per_producer), seen);
+    try std.testing.expectEqual(@as(u64, 0), queue.droppedCount());
+}
+
+test "event queue drops events when full" {
+    const gpa = std.testing.allocator;
+    var queue: EventQueue = try .init(gpa, std.testing.io, 2);
+    defer queue.deinit();
+
+    pushTaskEvents(&queue, 0, 3);
+    try std.testing.expectEqual(@as(u64, 1), queue.droppedCount());
+}
+
+fn pushTaskEvents(queue: *EventQueue, producer: usize, count: usize) void {
+    for (0..count) |i| queue.push(.{ .task = .{ .index = producer * count + i, .name = "task" } });
 }

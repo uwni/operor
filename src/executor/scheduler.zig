@@ -4,36 +4,11 @@ const session = @import("session.zig");
 const pipeline_mod = @import("pipeline/root.zig");
 const step_mod = @import("step.zig");
 const expr = @import("../expr.zig");
-const tty = @import("../tty.zig");
+const event = @import("event.zig");
 
-const task_tag = tty.styledText("[task]", .{.aqua});
-
-var stop_requested: std.atomic.Value(bool) = .init(false);
-
-/// Resets the stop flag and installs SIGINT handling before an execution run.
-pub fn initializeStopHandling() void {
-    stop_requested.store(false, .seq_cst);
-    installSigintHandler();
-}
-
-/// Signal handler that asks the scheduler loop to stop at the next safe point.
-fn sigintHandler(_: std.posix.SIG) callconv(.c) void {
-    stop_requested.store(true, .seq_cst);
-}
-
-/// Installs SIGINT handling on supported platforms.
-fn installSigintHandler() void {
-    if (@import("builtin").target.os.tag != .windows) {
-        const act = std.posix.Sigaction{
-            .handler = .{ .handler = sigintHandler },
-            .mask = std.mem.zeroes(std.posix.sigset_t),
-            .flags = 0,
-        };
-        _ = std.posix.sigaction(std.posix.SIG.INT, &act, null);
-    }
-}
-
-/// Executes tasks sequentially in declaration order.
+/// Executes tasks sequentially in declaration order until they are done or
+/// `stop_requested` is set. Sets `stop_requested` itself when the frame
+/// buffer overflows.
 pub fn runTasks(
     allocator: std.mem.Allocator,
     compiled_recipe: *const recipe_mod.PrecompiledRecipe,
@@ -41,6 +16,7 @@ pub fn runTasks(
     ctx: *session.Context,
     pipeline_runtime: *pipeline_mod.Runtime,
     dry_run: bool,
+    stop_requested: *std.atomic.Value(bool),
 ) !void {
     if (compiled_recipe.tasks.len == 0) return;
 
@@ -52,31 +28,31 @@ pub fn runTasks(
     defer scratch.deinit();
 
     for (compiled_recipe.tasks, 0..) |*task, task_idx| {
-        if (stop_requested.load(.seq_cst)) break;
+        if (stop_requested.load(.acquire)) break;
         if (try shouldStop(compiled_recipe, ctx, allocator)) break;
 
         switch (task.kind) {
             .sequential => {
-                logTask(pipeline_runtime, task.name);
-                try runTask(allocator, compiled_recipe, task_idx, instruments, ctx, pipeline_runtime, dry_run, task.iter, &scratch);
+                emitTask(pipeline_runtime, task_idx, task.name);
+                try runTask(allocator, compiled_recipe, task_idx, instruments, ctx, pipeline_runtime, dry_run, stop_requested, task.iter, &scratch);
                 if (task.iter) ctx.iteration += 1;
             },
             .conditional => |cond| {
                 if (try cond.@"if".isTruthy(ctx.resolver(), allocator)) {
-                    logTask(pipeline_runtime, task.name);
-                    try runTask(allocator, compiled_recipe, task_idx, instruments, ctx, pipeline_runtime, dry_run, task.iter, &scratch);
+                    emitTask(pipeline_runtime, task_idx, task.name);
+                    try runTask(allocator, compiled_recipe, task_idx, instruments, ctx, pipeline_runtime, dry_run, stop_requested, task.iter, &scratch);
                     if (task.iter) ctx.iteration += 1;
                 }
             },
             .loop => |loop_task| {
-                logTask(pipeline_runtime, task.name);
+                emitTask(pipeline_runtime, task_idx, task.name);
                 while (true) {
-                    if (stop_requested.load(.seq_cst)) break;
+                    if (stop_requested.load(.acquire)) break;
                     if (try shouldStop(compiled_recipe, ctx, allocator)) break;
 
                     if (!try loop_task.condition.isTruthy(ctx.resolver(), allocator)) break;
 
-                    try runTask(allocator, compiled_recipe, task_idx, instruments, ctx, pipeline_runtime, dry_run, task.iter, &scratch);
+                    try runTask(allocator, compiled_recipe, task_idx, instruments, ctx, pipeline_runtime, dry_run, stop_requested, task.iter, &scratch);
                     if (task.iter) ctx.iteration += 1;
                 }
             },
@@ -93,6 +69,7 @@ fn runTask(
     ctx: *session.Context,
     pipeline_runtime: *pipeline_mod.Runtime,
     dry_run: bool,
+    stop_requested: *std.atomic.Value(bool),
     emit_frame: bool,
     scratch: *step_mod.StepScratch,
 ) !void {
@@ -105,14 +82,13 @@ fn runTask(
             .instrument_call => |ic| &instruments[ic.instrument_idx],
             .compute, .sleep, .parallel => null,
         };
-        var async_log = pipeline_runtime.asyncLog();
         try step_mod.executeStep(
             allocator,
             instrument,
             step,
             ctx,
             dry_run,
-            async_log.logSink(),
+            &pipeline_runtime.events,
             scratch,
             instruments,
             compiled_recipe.float_precision,
@@ -123,19 +99,18 @@ fn runTask(
         if (try captureRecordFrame(allocator, compiled_recipe.record_bindings, ctx)) |frame| {
             var owned_frame = frame;
             if (!pipeline_runtime.publish(&owned_frame)) {
-                stop_requested.store(true, .seq_cst);
+                stop_requested.store(true, .release);
                 return;
             }
             // After push, ownership has moved to the ring buffer slot.
         }
     }
 
-    echoCurrentValues(allocator, compiled_recipe, task_idx, ctx, pipeline_runtime);
+    emitLiveValues(allocator, compiled_recipe, task_idx, ctx, pipeline_runtime);
 }
 
-/// Renders the current task header and echo variables to a single async-log
-/// echo message, which the log worker displays as a persistent live display.
-fn echoCurrentValues(
+/// Reports the current values of the recipe's echo variables.
+fn emitLiveValues(
     allocator: std.mem.Allocator,
     compiled_recipe: *const recipe_mod.PrecompiledRecipe,
     task_idx: usize,
@@ -146,27 +121,22 @@ fn echoCurrentValues(
     const columns = compiled_recipe.pipeline.echo.?.explicit;
     if (columns.len == 0) return;
 
-    // Compute max column name width for alignment.
-    var max_col_len: usize = 0;
-    for (columns) |col| if (col.len > max_col_len) {
-        max_col_len = col.len;
-    };
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    const scratch = arena.allocator();
 
-    var buf: std.Io.Writer.Allocating = .init(allocator);
-    defer buf.deinit();
-    const w = &buf.writer;
-
-    // Task header line.
-    w.print(task_tag ++ " {d} · {s}\n", .{ task_idx + 1, compiled_recipe.tasks[task_idx].name }) catch return;
-
-    // One line per echo variable, column names left-aligned to max width.
-    for (columns, compiled_recipe.echo_bindings) |col, binding| {
-        w.print("  {s:<[1]}  =  ", .{ col, max_col_len }) catch return;
-        ctx.resolveBinding(binding).format(w) catch return;
-        w.writeAll("\n") catch return;
+    const values = scratch.alloc(event.Live.Value, columns.len) catch return;
+    for (columns, compiled_recipe.echo_bindings, values) |name, binding, *value| {
+        var text: std.Io.Writer.Allocating = .init(scratch);
+        ctx.resolveBinding(binding).format(&text.writer) catch return;
+        value.* = .{ .name = name, .value = text.written() };
     }
 
-    pipeline_runtime.asyncLog().echoAll(buf.written());
+    pipeline_runtime.emit(.{ .live = .{
+        .task_index = task_idx,
+        .task_name = compiled_recipe.tasks[task_idx].name,
+        .values = values,
+    } });
 }
 
 fn captureRecordFrame(
@@ -239,12 +209,15 @@ pub const SamplerState = struct {
     ctx: *session.Context,
     pipeline_runtime: *pipeline_mod.Runtime,
     dry_run: bool,
-    done: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    /// Asks the sampler to stop at the next task or loop iteration.
+    stop_requested: std.atomic.Value(bool) = .init(false),
+    /// Set when the sampler thread is about to exit.
+    finished: std.Io.Event = .unset,
     result: ?anyerror = null,
 };
 
-fn logTask(pipeline_runtime: *pipeline_mod.Runtime, name: []const u8) void {
-    pipeline_runtime.asyncLog().print(task_tag ++ " {s}\n", .{name});
+fn emitTask(pipeline_runtime: *pipeline_mod.Runtime, task_idx: usize, name: []const u8) void {
+    pipeline_runtime.emit(.{ .task = .{ .index = task_idx, .name = name } });
 }
 
 fn shouldStop(compiled_recipe: *const recipe_mod.PrecompiledRecipe, ctx: *session.Context, allocator: std.mem.Allocator) !bool {
@@ -253,7 +226,7 @@ fn shouldStop(compiled_recipe: *const recipe_mod.PrecompiledRecipe, ctx: *sessio
 }
 
 pub fn runTasksThread(state: *SamplerState) void {
-    defer state.done.store(true, .seq_cst);
+    defer state.finished.set(state.ctx.io);
     runTasks(
         state.allocator,
         state.compiled_recipe,
@@ -261,6 +234,7 @@ pub fn runTasksThread(state: *SamplerState) void {
         state.ctx,
         state.pipeline_runtime,
         state.dry_run,
+        &state.stop_requested,
     ) catch |err| {
         state.result = err;
     };

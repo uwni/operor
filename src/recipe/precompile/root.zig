@@ -22,6 +22,7 @@ pub const compileCommand = adapter_mod.compileCommand;
 
 const max_recipe_size: usize = 512 * 1024;
 
+/// Precompiles the recipe at `recipe_path` and writes diagnostics to `log`, if given.
 pub fn precompilePath(
     gpa: std.mem.Allocator,
     io: std.Io,
@@ -30,8 +31,18 @@ pub fn precompilePath(
     log: ?*std.Io.Writer,
 ) !recipe_ir.PrecompiledRecipe {
     var diagnostics: diagnostic.Diagnostics = .init(log, recipe_path);
-    const reporter = diagnostics.reporter();
+    return precompilePathWithReporter(gpa, io, recipe_path, adapter_dir, diagnostics.reporter());
+}
 
+/// Precompiles the recipe at `recipe_path` and hands diagnostics to `reporter`.
+/// Returns `error.AnalysisFail` when a fatal diagnostic was reported.
+pub fn precompilePathWithReporter(
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    recipe_path: []const u8,
+    adapter_dir: std.Io.Dir,
+    reporter: diagnostic.Reporter,
+) !recipe_ir.PrecompiledRecipe {
     var precompile_arena: std.heap.ArenaAllocator = .init(gpa);
     defer precompile_arena.deinit();
     const precompile_allocator = precompile_arena.allocator();

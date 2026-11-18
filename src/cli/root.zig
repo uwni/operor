@@ -3,6 +3,10 @@ const clap = @import("clap");
 const args_mod = @import("args.zig");
 const repl = @import("repl.zig");
 const run = @import("run.zig");
+const submit = @import("submit.zig");
+const ps = @import("ps.zig");
+const attach = @import("attach.zig");
+const stop = @import("stop.zig");
 
 /// Parses top-level CLI arguments and dispatches to the selected subcommand.
 pub fn main(init: std.process.Init) !void {
@@ -10,13 +14,14 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
 
     var cli_diag: args_mod.CliDiagnostic = .{};
-    return dispatch(allocator, io, init.minimal.args, &cli_diag) catch |err| {
+    return dispatch(allocator, io, init.minimal.args, init.environ_map, &cli_diag) catch |err| {
         switch (err) {
             error.MissingCommand,
             error.UnknownCommand,
             error.MissingAdapterDirectory,
             error.MissingRecipePath,
             error.MissingResourceAddress,
+            error.MissingRunId,
             => |cli_err| {
                 var buf: [256]u8 = undefined;
                 var w = std.Io.File.stderr().writer(io, &buf);
@@ -30,7 +35,13 @@ pub fn main(init: std.process.Init) !void {
     };
 }
 
-fn dispatch(allocator: std.mem.Allocator, io: std.Io, args: anytype, cli_diag: *args_mod.CliDiagnostic) !void {
+fn dispatch(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    args: anytype,
+    environ: *const std.process.Environ.Map,
+    cli_diag: *args_mod.CliDiagnostic,
+) !void {
     var iter = try std.process.Args.Iterator.initAllocator(args, allocator);
     defer iter.deinit();
     _ = iter.next();
@@ -57,9 +68,14 @@ fn dispatch(allocator: std.mem.Allocator, io: std.Io, args: anytype, cli_diag: *
         return error.UnknownCommand;
     };
 
+    cli_diag.subcommand = command;
     switch (command) {
         .run => try run.handle(allocator, io, &iter),
         .repl => try repl.handle(allocator, io, &iter),
+        .submit => try submit.handle(allocator, io, environ, &iter),
+        .ps => try ps.handle(allocator, io, environ, &iter),
+        .attach => try attach.handle(allocator, io, environ, &iter),
+        .stop => try stop.handle(allocator, io, environ, &iter),
     }
 }
 

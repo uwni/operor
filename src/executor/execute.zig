@@ -1,136 +1,22 @@
 const std = @import("std");
 const tty = @import("../tty.zig");
-const recipe_mod = @import("../recipe/root.zig");
 const testing = @import("../testing.zig");
-const visa = @import("../visa/root.zig");
 const session = @import("session.zig");
-const pipeline_mod = @import("pipeline/root.zig");
-const scheduler = @import("scheduler.zig");
+const Env = @import("Env.zig");
+const Run = @import("Run.zig");
+const TextRenderer = @import("TextRenderer.zig");
 
-const plan_tag = tty.styledText("[PLAN]", .{.aqua});
-
-/// Precompiles a recipe, opens instrument sessions, and runs tasks until completion.
+/// Runs a recipe to completion and writes its output to `opts.log`.
 pub fn execute(allocator: std.mem.Allocator, opts: session.ExecOptions) !void {
-    const log = opts.log;
+    var env: Env = .init(opts.io, opts.visa_lib);
+    defer env.deinit();
+    var renderer: TextRenderer = .init(allocator, opts.log, tty.isatty(opts.io));
+    defer renderer.deinit();
 
-    scheduler.initializeStopHandling();
-
-    var vtable: visa.loader.Vtable = undefined;
-    var rm: ?visa.ResourceManager = null;
-    defer if (rm) |*mgr| mgr.deinit();
-    if (!opts.dry_run) {
-        var visa_diag: visa.loader.LoadDiagnostic = undefined;
-        vtable = visa.loader.load(opts.visa_lib, &visa_diag) catch |err| {
-            try visa_diag.write(log, err);
-            return error.Diagnosed;
-        };
-        rm = try visa.ResourceManager.init(&vtable);
-    }
-
-    var compiled = try recipe_mod.precompilePathFromAdapterDir(allocator, opts.io, opts.adapter_dir, opts.recipe_path, log);
-    defer compiled.deinit();
-
-    if (compiled.expected_iterations) |total| {
-        try log.print(plan_tag ++ " Expected iterations: {d}\n", .{total});
-    } else {
-        try log.print(plan_tag ++ " Expected iterations: Unknown (running until manual stop or time limit)\n", .{});
-    }
-
-    const instruments = try allocator.alloc(session.InstrumentRuntime, compiled.instruments.count());
-
-    var ctx: session.Context = try .init(allocator, opts.io, compiled.initial_values, compiled.list_slot_capacities);
-
-    defer {
-        for (instruments) |*runtime| {
-            if (runtime.handle) |*instr| instr.deinit();
-        }
-        allocator.free(instruments);
-        ctx.deinit();
-    }
-
-    for (instruments) |*runtime| {
-        runtime.* = .{ .handle = null };
-    }
-
-    try prepareRuntime(allocator, &compiled.instruments, instruments, rm);
-
-    var pipeline_config = pipeline_mod.resolveConfig(&compiled.pipeline, &opts);
-    var resolved_file_path: ?[]u8 = null;
-    defer if (resolved_file_path) |path| allocator.free(path);
-    if (pipeline_config.file_path) |path| {
-        resolved_file_path = try resolveConfiguredPath(allocator, opts.recipe_path, path);
-        pipeline_config.file_path = resolved_file_path.?;
-    }
-
-    const frame_columns = compiled.pipeline.record.?.explicit;
-
-    var pipeline_runtime: pipeline_mod.Runtime = try .init(allocator, opts.io, pipeline_config, frame_columns, log, tty.isatty(opts.io));
-    defer pipeline_runtime.deinit();
-    try pipeline_runtime.start();
-
-    var sampler_state = scheduler.SamplerState{
-        .allocator = allocator,
-        .compiled_recipe = &compiled,
-        .instruments = instruments,
-        .ctx = &ctx,
-        .pipeline_runtime = &pipeline_runtime,
-        .dry_run = opts.dry_run,
-    };
-
-    var monitor_state = pipeline_mod.MonitorState{};
-    const sampler_thread = try std.Thread.spawn(.{}, scheduler.runTasksThread, .{&sampler_state});
-    var finalized = false;
-    defer if (!finalized) {
-        sampler_thread.join();
-        finalizePipeline(&pipeline_runtime, &monitor_state);
-    };
-    while (!sampler_state.done.load(.seq_cst)) {
-        pipeline_runtime.emitWarnings(&monitor_state);
-        opts.io.sleep(.fromNanoseconds(pipeline_mod.monitor_interval_ns), .awake) catch break;
-    }
-
-    sampler_thread.join();
-    finalizePipeline(&pipeline_runtime, &monitor_state);
-    finalized = true;
-
-    if (sampler_state.result) |err| return err;
-    if (pipeline_runtime.workerResult()) |err| return err;
-}
-
-fn finalizePipeline(
-    pipeline_runtime: *pipeline_mod.Runtime,
-    monitor_state: *pipeline_mod.MonitorState,
-) void {
-    pipeline_runtime.markProducerDone();
-    pipeline_runtime.emitWarnings(monitor_state);
-    pipeline_runtime.join();
-    pipeline_runtime.writeSummary();
-    pipeline_runtime.finishLogs();
-}
-
-fn resolveConfiguredPath(allocator: std.mem.Allocator, recipe_path: []const u8, configured_path: []const u8) ![]u8 {
-    if (std.fs.path.isAbsolute(configured_path)) {
-        return allocator.dupe(u8, configured_path);
-    }
-
-    const recipe_dir = std.fs.path.dirname(recipe_path) orelse ".";
-    return std.fs.path.join(allocator, &.{ recipe_dir, configured_path });
-}
-
-/// Opens VISA sessions for every precompiled instrument when not running in dry-run mode.
-fn prepareRuntime(
-    allocator: std.mem.Allocator,
-    precompiled_instruments: *const std.StringArrayHashMapUnmanaged(recipe_mod.PrecompiledInstrument),
-    instruments: []session.InstrumentRuntime,
-    rm: ?visa.ResourceManager,
-) !void {
-    const mgr = rm orelse return;
-    for (precompiled_instruments.values(), 0..) |*compiled_instrument, idx| {
-        const runtime = &instruments[idx];
-        var instr: visa.Instrument = .init(mgr.session, mgr.vtable);
-        try instr.open(allocator, compiled_instrument.resource, compiled_instrument.options);
-        runtime.handle = instr;
-    }
+    const run = try Run.init(allocator, &env, opts.spec(), renderer.sink());
+    defer run.deinit();
+    try run.start();
+    try run.wait();
 }
 
 const vendor_psu_adapter =
