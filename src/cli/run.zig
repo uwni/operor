@@ -45,7 +45,7 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, iter: *std.process.Args.
     const adapter_dir = res.args.@"adapter-dir" orelse return error.MissingAdapterDirectory;
     const recipe_path = res.positionals[0] orelse return error.MissingRecipePath;
     var stdout_buffer: [1024]u8 = undefined;
-    var stdout_writer = std.Io.File.stdout().writer(io, &stdout_buffer);
+    var stdout_writer = std.Io.File.stdout().writerStreaming(io, &stdout_buffer);
     const out = &stdout_writer.interface;
     defer out.flush() catch {};
 

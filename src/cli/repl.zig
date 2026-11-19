@@ -42,7 +42,7 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, iter: *std.process.Args.
     var stdin_reader = std.Io.File.stdin().reader(io, &stdin_buffer);
 
     var stdout_buffer: [1024]u8 = undefined;
-    var stdout_writer = std.Io.File.stdout().writer(io, &stdout_buffer);
+    var stdout_writer = std.Io.File.stdout().writerStreaming(io, &stdout_buffer);
     try operor.repl(allocator, io, resource_addr, res.args.@"visa-lib", &stdin_reader.interface, &stdout_writer.interface);
 }
 

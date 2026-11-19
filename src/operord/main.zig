@@ -52,7 +52,7 @@ fn run(init: std.process.Init) !void {
 
     if (args.args.help != 0) {
         var buffer: [512]u8 = undefined;
-        var stdout = std.Io.File.stdout().writer(io, &buffer);
+        var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
         const w = &stdout.interface;
         try w.print("{s} runs recipes for operor clients and keeps them running when clients exit. ({s})\n\n", .{ exe_name, build_options.version });
         try w.print("Usage: {s} ", .{exe_name});

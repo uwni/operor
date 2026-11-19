@@ -31,7 +31,7 @@ pub fn usageAndHelpToFile(
     comptime params: []const clap.Param(Id),
 ) !void {
     var buf: [512]u8 = undefined;
-    var w = file.writer(io, &buf);
+    var w = file.writerStreaming(io, &buf);
     try w.interface.print("{s} is an automated experimental workflow engine for VISA-controlled instruments. ({s})\n\n", .{ exe_name, version });
     try w.interface.print("Usage: {s} ", .{name});
     try clap.usage(&w.interface, Id, params);

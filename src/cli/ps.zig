@@ -37,7 +37,7 @@ pub fn handle(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.En
     };
 
     var buffer: [1024]u8 = undefined;
-    var stdout = std.Io.File.stdout().writer(io, &buffer);
+    var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
     const out = &stdout.interface;
     if (res.args.json != 0) {
         for (runs) |run| try protocol.rpc.write(out, run);

@@ -50,7 +50,7 @@ pub fn reportFailure(io: std.Io, failure: protocol.rpc.Error(api.ErrorData)) err
     if (events.len == 0) return printError(io, "{s}", .{failure.message});
 
     var buffer: [1024]u8 = undefined;
-    var stdout = std.Io.File.stdout().writer(io, &buffer);
+    var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
     for (events) |ev| operor.TextRenderer.write(&stdout.interface, ev) catch break;
     stdout.interface.flush() catch {};
     return error.Diagnosed;
@@ -58,7 +58,7 @@ pub fn reportFailure(io: std.Io, failure: protocol.rpc.Error(api.ErrorData)) err
 
 pub fn printError(io: std.Io, comptime format: []const u8, args: anytype) error{Diagnosed} {
     var buffer: [512]u8 = undefined;
-    var stderr = std.Io.File.stderr().writer(io, &buffer);
+    var stderr = std.Io.File.stderr().writerStreaming(io, &buffer);
     stderr.interface.print(operor.tty.error_prefix ++ format ++ "\n", args) catch {};
     stderr.interface.flush() catch {};
     return error.Diagnosed;

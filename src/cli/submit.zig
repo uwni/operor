@@ -68,7 +68,7 @@ pub fn handle(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.En
         return attach.follow(gpa, io, &client, run_id, .text);
     }
     var buffer: [128]u8 = undefined;
-    var stdout = std.Io.File.stdout().writer(io, &buffer);
+    var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
     try stdout.interface.print("{s}\n", .{run_id});
     try stdout.interface.flush();
 }

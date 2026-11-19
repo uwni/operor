@@ -24,7 +24,7 @@ pub fn main(init: std.process.Init) !void {
             error.MissingRunId,
             => |cli_err| {
                 var buf: [256]u8 = undefined;
-                var w = std.Io.File.stderr().writer(io, &buf);
+                var w = std.Io.File.stderr().writerStreaming(io, &buf);
                 cli_diag.write(&w.interface, cli_err) catch {};
                 w.interface.flush() catch {};
                 return error.Diagnosed;
