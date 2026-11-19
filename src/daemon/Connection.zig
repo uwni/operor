@@ -1,5 +1,6 @@
-//! One client of operord: reads its requests and answers them, and pushes
-//! the events and frames of the runs it subscribed to.
+//! One client of operord: reads its requests and answers them, pushes the
+//! events and frames of the runs it subscribed to, and owns the interactive
+//! sessions it opened.
 const Connection = @This();
 
 const std = @import("std");
@@ -9,6 +10,8 @@ const Server = @import("Server.zig");
 const Runs = @import("Runs.zig");
 const EventLog = @import("EventLog.zig");
 const Run = @import("../executor/Run.zig");
+const InstrumentRegistry = @import("../executor/InstrumentRegistry.zig");
+const InstrumentSession = @import("../executor/InstrumentSession.zig");
 const pipeline = @import("../executor/pipeline/root.zig");
 const recipe = @import("../recipe/root.zig");
 
@@ -28,6 +31,9 @@ greeted: bool = false,
 client: ?[]u8 = null,
 /// Only the connection's own task touches this list.
 subscriptions: std.ArrayList(*Subscription) = .empty,
+/// The client's interactive sessions, by number. They are closed when the
+/// client disconnects. Only the connection's own task touches them.
+sessions: std.AutoArrayHashMapUnmanaged(u64, InstrumentSession) = .empty,
 
 const Subscription = struct {
     record: *Runs.Record,
@@ -59,6 +65,7 @@ pub fn serve(server: *Server, stream: std.Io.net.Stream) std.Io.Cancelable!void 
         std.log.info("client {s} disconnected", .{client});
         server.gpa.free(client);
     };
+    defer conn.closeSessions();
 
     while (true) {
         const message = reader.interface.takeDelimiter('\n') catch |err| switch (err) {
@@ -106,10 +113,7 @@ fn handle(conn: *Connection, arena: std.mem.Allocator, message: []const u8) !voi
                 else => api.Reply(m){ .failure = .{ .code = .internal_error, .message = @errorName(err) } },
             };
             switch (reply) {
-                .result => |result| {
-                    try conn.send(rpc.Response(m.Result()){ .id = id, .result = result });
-                    conn.afterResponse(m);
-                },
+                .result => |result| if (try conn.sendResult(arena, id, m, result)) conn.afterResponse(m),
                 .failure => |failure| try conn.send(rpc.ErrorResponse(api.ErrorData){ .id = id, .@"error" = failure }),
             }
         },
@@ -137,6 +141,12 @@ fn call(conn: *Connection, comptime method: api.Method, arena: std.mem.Allocator
         .@"run.subscribe" => conn.subscribe(arena, params),
         .@"run.unsubscribe" => conn.unsubscribe(params),
         .@"run.remove" => conn.removeRun(arena, params),
+        .@"session.open" => conn.openSession(arena, params),
+        .@"session.close" => conn.closeSession(arena, params),
+        .@"session.set" => conn.setSession(arena, params),
+        .@"session.write" => conn.writeSession(arena, params),
+        .@"session.read" => conn.readSession(arena, params),
+        .@"session.query" => conn.querySession(arena, params),
     };
 }
 
@@ -217,6 +227,11 @@ fn startRun(conn: *Connection, arena: std.mem.Allocator, params: api.run_start.P
         server.gpa.destroy(log);
     };
 
+    // The run has its ID while it is prepared, so that a run that wants one
+    // of its instruments learns which run has it.
+    const reservation = try server.runs.reserve();
+    var reserved = true;
+    defer if (reserved) server.runs.unreserve(reservation);
     const run = run: {
         try server.env_mutex.lock(server.io);
         defer server.env_mutex.unlock(server.io);
@@ -225,16 +240,18 @@ fn startRun(conn: *Connection, arena: std.mem.Allocator, params: api.run_start.P
             .recipe_path = params.recipe,
             .dry_run = params.dry_run,
             .frame_subscriptions = true,
+            .owner = try arena.print("run {s}", .{reservation.id}),
         }, log.sink()) catch |err| switch (err) {
             // The events outlive the log, which is freed before the response is written.
             error.Diagnosed => return .{ .failure = setupFailure("the run could not be prepared", try cloneEvents(arena, log.pending.items)) },
             else => |e| return e,
         };
     };
-    const record = server.runs.add(run, log, params) catch |err| {
+    const record = server.runs.add(reservation, run, log, params) catch |err| {
         run.deinit();
         return err;
     };
+    reserved = false;
     log_owned = false;
     defer record.release();
 
@@ -322,6 +339,81 @@ fn unsubscribeAll(conn: *Connection) void {
     conn.subscriptions.deinit(conn.server.gpa);
 }
 
+fn openSession(conn: *Connection, arena: std.mem.Allocator, params: api.session_open.Params) !api.Reply(.@"session.open") {
+    const server = conn.server;
+    var log: EventLog = .init(arena, server.io);
+    const resource_manager = rm: {
+        try server.env_mutex.lock(server.io);
+        defer server.env_mutex.unlock(server.io);
+        break :rm Run.loadVisa(server.env, log.sink()) catch |err| switch (err) {
+            error.Diagnosed => return .{ .failure = setupFailure("VISA could not be loaded", log.pending.items) },
+            else => |e| return e,
+        };
+    };
+
+    const id = server.next_session.fetchAdd(1, .monotonic);
+    const owner = try arena.print(session_name, .{ id, conn.client.? });
+    try conn.sessions.ensureUnusedCapacity(server.gpa, 1);
+    var conflict: InstrumentRegistry.Conflict = undefined;
+    const session = InstrumentSession.open(server.gpa, resource_manager, &server.env.registry, params.resource, owner, arena, &conflict) catch |err| return .{ .failure = .{
+        .code = switch (err) {
+            error.OutOfMemory => |e| return e,
+            error.InUse => .instrument_in_use,
+            else => .instrument_error,
+        },
+        .message = try InstrumentSession.describeOpenError(arena, params.resource, err, conflict),
+    } };
+    conn.sessions.putAssumeCapacityNoClobber(id, session);
+    std.log.info("{s} opened {s}", .{ owner, params.resource });
+    return .{ .result = .{ .session = id } };
+}
+
+fn closeSession(conn: *Connection, arena: std.mem.Allocator, params: api.SessionRef) !api.Reply(.@"session.close") {
+    var entry = conn.sessions.fetchSwapRemove(params.session) orelse return .{ .failure = try sessionNotFound(arena, params.session) };
+    conn.dropSession(entry.key, &entry.value);
+    return .{ .result = .{} };
+}
+
+fn setSession(conn: *Connection, arena: std.mem.Allocator, params: api.session_set.Params) !api.Reply(.@"session.set") {
+    const session = conn.sessions.getPtr(params.session) orelse return .{ .failure = try sessionNotFound(arena, params.session) };
+    session.set(params.settings) catch |err| return .{ .failure = try instrumentFailure(err) };
+    return .{ .result = .{} };
+}
+
+fn writeSession(conn: *Connection, arena: std.mem.Allocator, params: api.session_write.Params) !api.Reply(.@"session.write") {
+    const session = conn.sessions.getPtr(params.session) orelse return .{ .failure = try sessionNotFound(arena, params.session) };
+    const data = params.data.decode(arena) catch |err| return .{ .failure = try invalidData(err) };
+    session.write(data) catch |err| return .{ .failure = try instrumentFailure(err) };
+    return .{ .result = .{} };
+}
+
+fn readSession(conn: *Connection, arena: std.mem.Allocator, params: api.SessionRef) !api.Reply(.@"session.read") {
+    const session = conn.sessions.getPtr(params.session) orelse return .{ .failure = try sessionNotFound(arena, params.session) };
+    const response = session.read(arena) catch |err| return .{ .failure = try instrumentFailure(err) };
+    return .{ .result = .{ .data = try .encode(arena, response) } };
+}
+
+fn querySession(conn: *Connection, arena: std.mem.Allocator, params: api.session_query.Params) !api.Reply(.@"session.query") {
+    const session = conn.sessions.getPtr(params.session) orelse return .{ .failure = try sessionNotFound(arena, params.session) };
+    const data = params.data.decode(arena) catch |err| return .{ .failure = try invalidData(err) };
+    const response = session.query(arena, data) catch |err| return .{ .failure = try instrumentFailure(err) };
+    return .{ .result = .{ .data = try .encode(arena, response) } };
+}
+
+fn dropSession(conn: *Connection, id: u64, session: *InstrumentSession) void {
+    session.close();
+    std.log.info(session_name ++ " closed", .{ id, conn.client.? });
+}
+
+fn closeSessions(conn: *Connection) void {
+    for (conn.sessions.keys(), conn.sessions.values()) |id, *session| conn.dropSession(id, session);
+    conn.sessions.deinit(conn.server.gpa);
+}
+
+/// How a session is named to the runs and sessions that want its
+/// instrument: by its number and the client's name.
+const session_name = "session {d} ({s})";
+
 /// Sends the run's events, starting at `from_seq`, until the final one.
 fn pushEvents(conn: *Connection, sub: *Subscription) void {
     sub.ready.wait(conn.server.io) catch return;
@@ -380,6 +472,21 @@ fn send(conn: *Connection, message: anytype) !void {
     w.flush() catch return conn.writer.err.?;
 }
 
+/// Sends the result of a request, unless it is longer than a message may
+/// be, which the client would not accept; then sends an error instead and
+/// returns false.
+fn sendResult(conn: *Connection, arena: std.mem.Allocator, id: u64, comptime method: api.Method, result: method.Result()) !bool {
+    var out: std.Io.Writer.Allocating = .init(arena);
+    try rpc.write(&out.writer, rpc.Response(method.Result()){ .id = id, .result = result });
+    const len = out.written().len - 1;
+    if (len > rpc.max_message_len) {
+        try conn.sendError(id, .internal_error, try arena.print("the result has {d} bytes, more than the {d} that a message may have", .{ len, rpc.max_message_len }));
+        return false;
+    }
+    try conn.sendBytes(out.written());
+    return true;
+}
+
 /// Writes messages that are already serialized, and flushes them.
 fn sendBytes(conn: *Connection, bytes: []const u8) !void {
     const io = conn.server.io;
@@ -400,6 +507,26 @@ fn setupFailure(message: []const u8, events: []const protocol.event.Event) Failu
 
 fn runNotFound(arena: std.mem.Allocator, run_id: []const u8) !Failure {
     return .{ .code = .run_not_found, .message = try arena.print("no run '{s}'", .{run_id}) };
+}
+
+fn sessionNotFound(arena: std.mem.Allocator, id: u64) !Failure {
+    return .{ .code = .session_not_found, .message = try arena.print("no session {d} on this connection", .{id}) };
+}
+
+/// The failure of a session's operation; errors that are not the
+/// instrument's own are passed on.
+fn instrumentFailure(err: anyerror) anyerror!Failure {
+    return switch (err) {
+        error.OutOfMemory, error.Canceled => err,
+        else => .{ .code = .instrument_error, .message = InstrumentSession.describeError(err) },
+    };
+}
+
+fn invalidData(err: error{ OutOfMemory, InvalidBase64 }) error{OutOfMemory}!Failure {
+    return switch (err) {
+        error.OutOfMemory => |e| e,
+        error.InvalidBase64 => .{ .code = .invalid_params, .message = "data is not valid base64" },
+    };
 }
 
 /// operord's working directory is not the client's, so paths must be absolute.

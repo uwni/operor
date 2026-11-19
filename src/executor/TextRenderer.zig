@@ -10,7 +10,9 @@ const event = @import("event.zig");
 const pipeline = @import("pipeline/root.zig");
 
 const plan_tag = tty.styledText("[PLAN]", .{.aqua});
+const scheduler = @import("scheduler.zig");
 const task_tag = tty.styledText("[task]", .{.aqua});
+const teardown_tag = tty.styledText("[teardown]", .{.aqua});
 const dry_run_tag = tty.styledText("[dry-run]", .{.fuchsia});
 const warn_tag = tty.styledText("[WARN]", .{.yellow});
 const error_tag = tty.styledText("[ERROR]", .{.red});
@@ -115,11 +117,28 @@ pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
                 const load_diag: visa_loader.LoadDiagnostic = .{ .path = e.path, .symbol = e.symbol };
                 try load_diag.write(writer, if (e.symbol != null) error.VisaSymbolMissing else error.VisaLibraryNotFound);
             },
+            .instrument_in_use => |e| try writer.print(
+                tty.error_prefix ++ "cannot use instrument '{s}' at '{s}': {s} is using it\n",
+                .{ e.instrument, e.resource, e.owner },
+            ),
+            .instrument_open => |e| if (std.mem.eql(u8, e.err, "InstrumentLocked")) try writer.print(
+                tty.error_prefix ++ "cannot open instrument '{s}' at '{s}': another program or VISA session is using it\n",
+                .{ e.instrument, e.resource },
+            ) else try writer.print(
+                tty.error_prefix ++ "cannot open instrument '{s}' at '{s}': {s}\n",
+                .{ e.instrument, e.resource, e.err },
+            ),
         },
         .diagnostic => |d| try diagnostic.write(writer, d.file_path, d.item),
         .run_error => |run_error| switch (run_error) {
             .file_sink_write_failed => |e| try writer.print(error_tag ++ " file sink write failed: {s}\n", .{e.err}),
+            .teardown_step_failed => |e| try writer.print(error_tag ++ " teardown step {d} failed: {s}\n", .{ e.step, e.err }),
+            .teardown_timed_out => |e| try writer.print(error_tag ++ " teardown took longer than {d} s; steps from {d} on did not run\n", .{
+                scheduler.teardown_timeout.toSeconds(),
+                e.step,
+            }),
         },
+        .teardown => try writer.writeAll(teardown_tag ++ "\n"),
         .summary => |s| {
             try writer.writeAll(summary_tag ++ " overflow strategy: warn_and_stop\n");
             try writer.print(summary_tag ++ " buffer capacity: {d}\n", .{s.buffer_capacity});

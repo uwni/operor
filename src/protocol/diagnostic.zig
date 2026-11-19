@@ -20,6 +20,8 @@ pub const Span = struct {
 pub const Context = struct {
     task_idx: ?usize = null,
     step_idx: ?usize = null,
+    /// The problem is in the recipe's `teardown`; `step_idx` counts its steps.
+    teardown: bool = false,
     instrument_name: ?[]const u8 = null,
     adapter_name: ?[]const u8 = null,
     command_name: ?[]const u8 = null,

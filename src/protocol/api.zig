@@ -1,6 +1,7 @@
 //! operord's methods and notifications: their names and the types of their
 //! parameters and results. See docs/daemon.md, section 5.
 const std = @import("std");
+const serde = @import("serde");
 const event = @import("event.zig");
 const rpc = @import("rpc.zig");
 
@@ -23,6 +24,12 @@ pub const Method = enum {
     @"run.subscribe",
     @"run.unsubscribe",
     @"run.remove",
+    @"session.open",
+    @"session.close",
+    @"session.set",
+    @"session.write",
+    @"session.read",
+    @"session.query",
 
     /// Whether the method may only be called after a successful `hello`.
     /// `daemon.status` and `daemon.shutdown` may always be called, so that a
@@ -57,6 +64,12 @@ pub const Method = enum {
             .@"run.get" => run_get,
             .@"run.cancel", .@"run.unsubscribe", .@"run.remove" => run_action,
             .@"run.subscribe" => run_subscribe,
+            .@"session.open" => session_open,
+            .@"session.close" => session_close,
+            .@"session.set" => session_set,
+            .@"session.write" => session_write,
+            .@"session.read" => session_read,
+            .@"session.query" => session_query,
         };
     }
 };
@@ -226,6 +239,110 @@ pub const Frame = struct {
     };
 };
 
+/// Opens an interactive session: an instrument that the client drives
+/// command by command, as `operor repl` does. Like a run, the session claims
+/// its instrument, which fails with `instrument_in_use` while a run or
+/// another session has it, and holds the instrument's VISA lock, which fails
+/// with `instrument_error` while another program has it. The session belongs
+/// to the connection: it is closed when the client disconnects.
+pub const session_open = struct {
+    pub const Params = struct {
+        /// VISA resource address.
+        resource: []const u8,
+    };
+    pub const Result = SessionRef;
+};
+
+/// Closes the session, which gives the instrument back.
+pub const session_close = struct {
+    pub const Params = SessionRef;
+    pub const Result = Empty;
+};
+
+/// Changes some of the session's settings.
+pub const session_set = struct {
+    pub const Params = struct {
+        session: u64,
+        settings: SessionSettings,
+    };
+    pub const Result = Empty;
+};
+
+/// Sends `data`, followed by the session's write termination.
+pub const session_write = struct {
+    pub const Params = struct {
+        session: u64,
+        data: Data,
+    };
+    pub const Result = Empty;
+};
+
+/// Reads one response, without its read termination.
+pub const session_read = struct {
+    pub const Params = SessionRef;
+    pub const Result = Response;
+};
+
+/// Writes like `session.write`, waits the session's query delay, then reads
+/// like `session.read`.
+pub const session_query = struct {
+    pub const Params = session_write.Params;
+    pub const Result = Response;
+};
+
+pub const SessionRef = struct {
+    session: u64,
+};
+
+/// Settings of a session's instrument. Fields left out keep their values.
+pub const SessionSettings = struct {
+    /// How long one read or write may take.
+    timeout_ms: ?u32 = null,
+    /// What ends a response; at most 4 bytes. An empty one reads until the
+    /// instrument stops sending.
+    read_termination: ?[]const u8 = null,
+    /// What follows each write; at most 4 bytes.
+    write_termination: ?[]const u8 = null,
+    /// How long `session.query` waits between writing and reading.
+    query_delay_ms: ?u32 = null,
+    /// How many bytes one VISA read asks for.
+    chunk_size: ?u32 = null,
+};
+
+pub const Response = struct {
+    data: Data,
+};
+
+/// Bytes sent to or received from an instrument. JSON strings hold text, so
+/// bytes that are not valid UTF-8 travel in base64.
+pub const Data = union(enum) {
+    text: []const u8,
+    base64: []const u8,
+
+    /// Holds `bytes` as text when they are valid UTF-8, else in base64,
+    /// which is allocated in `arena`.
+    pub fn encode(arena: std.mem.Allocator, bytes: []const u8) std.mem.Allocator.Error!Data {
+        if (std.unicode.utf8ValidateSlice(bytes)) return .{ .text = bytes };
+        const encoder = std.base64.standard.Encoder;
+        const encoded = try arena.alloc(u8, encoder.calcSize(bytes.len));
+        return .{ .base64 = encoder.encode(encoded, bytes) };
+    }
+
+    /// The bytes that `data` holds, decoded into `arena` when they are in
+    /// base64. Fails with `error.InvalidBase64` when they are not.
+    pub fn decode(data: Data, arena: std.mem.Allocator) error{ OutOfMemory, InvalidBase64 }![]const u8 {
+        const encoded = switch (data) {
+            .text => |text| return text,
+            .base64 => |encoded| encoded,
+        };
+        const decoder = std.base64.standard.Decoder;
+        const len = decoder.calcSizeForSlice(encoded) catch return error.InvalidBase64;
+        const bytes = try arena.alloc(u8, len);
+        decoder.decode(bytes, encoded) catch return error.InvalidBase64;
+        return bytes;
+    }
+};
+
 /// Messages operord sends without being asked, to subscribed clients.
 pub const Notification = union(enum) {
     /// One event of the run.
@@ -245,6 +362,29 @@ pub const Notification = union(enum) {
         frames: []const Frame,
     },
 };
+
+test "data that is not UTF-8 travels in base64 and comes back unchanged" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const text: Data = try .encode(arena, "VOLT 1.5\r\n");
+    try std.testing.expectEqualStrings("VOLT 1.5\r\n", text.text);
+
+    // A definite-length block with binary samples.
+    const block = "#14\x00\xff\x80\x01";
+    const binary: Data = try .encode(arena, block);
+    try std.testing.expectEqualStrings("IzE0AP+AAQ==", binary.base64);
+    try std.testing.expectEqualStrings(block, try binary.decode(arena));
+
+    var json: std.Io.Writer.Allocating = .init(arena);
+    try serde.json.toWriter(&json.writer, Response{ .data = binary });
+    try std.testing.expectEqualStrings("{\"data\":{\"base64\":\"IzE0AP+AAQ==\"}}", json.written());
+    const parsed = try serde.json.fromSlice(Response, arena, json.written());
+    try std.testing.expectEqualStrings(block, try parsed.data.decode(arena));
+
+    try std.testing.expectError(error.InvalidBase64, (Data{ .base64 = "not base64!" }).decode(arena));
+}
 
 test {
     std.testing.refAllDecls(@This());

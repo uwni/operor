@@ -19,7 +19,8 @@ pub const interrupt = @import("interrupt.zig");
 pub const process_init = @import("process_init.zig");
 /// operord's server, which runs recipes for its clients.
 pub const daemon = @import("daemon/root.zig");
-const repl_mod = @import("repl.zig");
+/// The interactive prompt of `operor repl`.
+pub const repl = @import("repl.zig");
 
 /// Execution options re-exported from the executor module.
 pub const ExecOptions = executor.ExecOptions;
@@ -34,9 +35,6 @@ pub const TextRenderer = executor.TextRenderer;
 /// Resource listing result re-exported from the VISA layer.
 pub const ResourceList = visa.ResourceList;
 
-/// Recommended stdin buffer size for the interactive REPL.
-pub const repl_stdin_buffer_bytes = repl_mod.stdin_buffer_bytes;
-
 /// Executes a recipe against its referenced instruments.
 pub fn execute(allocator: std.mem.Allocator, opts: ExecOptions) !void {
     try executor.execute(allocator, opts);
@@ -50,19 +48,6 @@ pub fn listResources(allocator: std.mem.Allocator, visa_lib: ?[]const u8) !Resou
     defer rm.deinit();
 
     return try rm.listResources(allocator);
-}
-
-/// Opens the interactive VISA REPL against a single resource address.
-/// `visa_lib` optionally overrides the VISA shared library path.
-pub fn repl(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    resource_addr: ?[]const u8,
-    visa_lib: ?[]const u8,
-    reader: *std.Io.Reader,
-    out: *std.Io.Writer,
-) !void {
-    try repl_mod.run(allocator, io, resource_addr, visa_lib, reader, out);
 }
 
 /// Precompiles a recipe and writes the preview `operor run --preview` prints,

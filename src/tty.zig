@@ -103,6 +103,8 @@ pub fn styledPlaceholders(comptime fmt: []const u8, comptime attrs: anytype) []c
 
 /// Standard styled prefix for error messages, usable by any diagnostic.
 pub const error_prefix = styledText("error: ", .{.red});
+/// Styled prefix for warnings.
+pub const warning_prefix = styledText("warning: ", .{.yellow});
 
 // ── Cursor movement ─────────────────────────────────────────────────────
 

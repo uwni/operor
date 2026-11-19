@@ -68,6 +68,13 @@ pub const Code = enum(i32) {
     /// The run or recipe could not be prepared; `data.events` says why.
     setup_failed = -32004,
     already_subscribed = -32005,
+    /// The connection has no interactive session with that number.
+    session_not_found = -32006,
+    /// A run or another session uses the instrument; the message says which.
+    instrument_in_use = -32007,
+    /// VISA could not open the instrument, also when another program uses
+    /// it, or an operation on it failed; the message says what happened.
+    instrument_error = -32008,
     _,
 
     pub const serde = .{ .enum_repr = .integer };

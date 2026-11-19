@@ -1,24 +1,29 @@
-//! Process-wide resources that runs share: the I/O implementation and the
-//! VISA library, which is loaded on first use and then stays loaded.
+//! Process-wide resources that runs and interactive sessions share: the I/O
+//! implementation, the VISA library, which is loaded on first use and then
+//! stays loaded, and the registry of the instruments in use.
 const Env = @This();
 
 const std = @import("std");
 const visa = @import("../visa/root.zig");
+const InstrumentRegistry = @import("InstrumentRegistry.zig");
 
 io: std.Io,
+/// Which runs and sessions use which instruments. Thread-safe.
+registry: InstrumentRegistry,
 /// Path of the VISA shared library; null searches the platform defaults.
 visa_lib: ?[]const u8,
 visa_vtable: visa.loader.Vtable = undefined,
 /// Open once VISA has been loaded.
 resource_manager: ?visa.ResourceManager = null,
 
-pub fn init(io: std.Io, visa_lib: ?[]const u8) Env {
-    return .{ .io = io, .visa_lib = visa_lib };
+pub fn init(allocator: std.mem.Allocator, io: std.Io, visa_lib: ?[]const u8) Env {
+    return .{ .io = io, .registry = .init(allocator, io), .visa_lib = visa_lib };
 }
 
-/// Closes the VISA resource manager. Runs using it must be gone.
+/// Closes the VISA resource manager. Runs and sessions using it must be gone.
 pub fn deinit(env: *Env) void {
     if (env.resource_manager) |*resource_manager| resource_manager.deinit();
+    env.registry.deinit();
     env.* = undefined;
 }
 

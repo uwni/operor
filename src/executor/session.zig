@@ -19,6 +19,9 @@ pub const RunSpec = struct {
     pipeline_warn_usage_percent: ?u8 = null,
     /// Allow `Run.subscribeFrames`. Recipes with `pipeline.api_port` always allow it.
     frame_subscriptions: bool = false,
+    /// How the run is named to other runs and sessions of the process that
+    /// want one of its instruments, e.g. "run 20261119-101530-1".
+    owner: []const u8 = "a run",
 };
 
 /// Options for `execute`, which runs one recipe to completion and prints its output.

@@ -134,6 +134,10 @@ pub const RecipeConfig = struct {
     instruments: std.array_hash_map.String(InstrumentConfig),
     /// Ordered task list executed by the scheduler.
     tasks: []TaskConfig,
+    /// Steps that run after the tasks however they ended, also when the run
+    /// failed or was cancelled, for example to switch outputs off. They do
+    /// not run when the run could not be prepared.
+    teardown: ?[]StepConfig = null,
     /// Optional sampling pipeline configuration.
     pipeline: ?PipelineConfig = null,
     /// Optional global stop condition checked between task iterations.

@@ -169,11 +169,35 @@ pub fn deinit(runs: *Runs) void {
     runs.* = undefined;
 }
 
-/// Gives a prepared run an ID and a directory with its record, and starts
+/// The ID and directory of a run that is being prepared, so that it can be
+/// named while it is, for example to a run that wants one of its
+/// instruments. `add` or `unreserve` follows.
+pub const Reservation = struct {
+    /// Owned.
+    id: []u8,
+    /// Milliseconds since the Unix epoch; the ID is this time.
+    created_at: i64,
+};
+
+/// Gives the next run an ID and creates its directory. A directory without
+/// a `run.json`, left when operord stopped during the preparation, is
+/// removed when operord starts.
+pub fn reserve(runs: *Runs) !Reservation {
+    const created_at = std.Io.Clock.real.now(runs.io).toMilliseconds();
+    return .{ .id = try runs.createDir(runs.gpa, created_at), .created_at = created_at };
+}
+
+/// Gives back the reservation of a run that could not be prepared.
+pub fn unreserve(runs: *Runs, reservation: Reservation) void {
+    runs.dir.deleteTree(runs.io, reservation.id) catch {};
+    runs.gpa.free(reservation.id);
+}
+
+/// Lists a prepared run under its reservation, writes its record and starts
 /// persisting `log`, which must be the run's sink. On success, takes
-/// ownership of `run` and `log` and returns the record with a reference for
-/// the caller.
-pub fn add(runs: *Runs, run: *Run, log: *EventLog, spec: api.run_start.Params) !*Record {
+/// ownership of `reservation`, `run` and `log`, and returns the record with
+/// a reference for the caller.
+pub fn add(runs: *Runs, reservation: Reservation, run: *Run, log: *EventLog, spec: api.run_start.Params) !*Record {
     const record = try runs.gpa.create(Record);
     errdefer runs.gpa.destroy(record);
     record.* = .{
@@ -184,7 +208,7 @@ pub fn add(runs: *Runs, run: *Run, log: *EventLog, spec: api.run_start.Params) !
         .adapter_dir = "",
         .recipe = "",
         .dry_run = spec.dry_run,
-        .created_at = std.Io.Clock.real.now(runs.io).toMilliseconds(),
+        .created_at = reservation.created_at,
         .run = run,
         .log = log,
     };
@@ -192,8 +216,7 @@ pub fn add(runs: *Runs, run: *Run, log: *EventLog, spec: api.run_start.Params) !
     const arena = record.arena.allocator();
     record.adapter_dir = try arena.dupe(u8, spec.adapter_dir);
     record.recipe = try arena.dupe(u8, spec.recipe);
-    record.id = try runs.createDir(arena, record.created_at);
-    errdefer runs.dir.deleteTree(runs.io, record.id) catch {};
+    record.id = try arena.dupe(u8, reservation.id);
 
     try log.persist(runs.dir, record.id);
     {
@@ -205,6 +228,7 @@ pub fn add(runs: *Runs, run: *Run, log: *EventLog, spec: api.run_start.Params) !
     runs.mutex.lockUncancelable(runs.io);
     defer runs.mutex.unlock(runs.io);
     try runs.records.putNoClobber(runs.gpa, record.id, record);
+    runs.gpa.free(reservation.id);
     return record.acquire();
 }
 
@@ -309,13 +333,16 @@ fn finish(runs: *Runs, record: *Record) void {
 
 /// Creates the directory of a new run and returns the run's ID. Numbers
 /// that runs recorded before operord restarted already use are skipped.
-fn createDir(runs: *Runs, allocator: std.mem.Allocator, created_at: i64) ![]const u8 {
+fn createDir(runs: *Runs, allocator: std.mem.Allocator, created_at: i64) ![]u8 {
     while (true) {
         const number = runs.started.fetchAdd(1, .monotonic) + 1;
         const id = try formatId(allocator, created_at, number);
-        runs.dir.createDir(runs.io, id, .default_dir) catch |err| switch (err) {
-            error.PathAlreadyExists => continue,
-            else => |e| return e,
+        runs.dir.createDir(runs.io, id, .default_dir) catch |err| {
+            allocator.free(id);
+            switch (err) {
+                error.PathAlreadyExists => continue,
+                else => |e| return e,
+            }
         };
         return id;
     }
@@ -327,6 +354,8 @@ fn load(runs: *Runs) !void {
         if (entry.kind != .directory) continue;
         runs.loadRecord(entry.name) catch |err| switch (err) {
             error.OutOfMemory => |e| return e,
+            // A reservation that operord stopped during: the run never started.
+            error.NotStarted => runs.dir.deleteTree(runs.io, entry.name) catch {},
             else => std.log.warn("ignoring the record of run {s}: {t}", .{ entry.name, err }),
         };
     }
@@ -352,7 +381,10 @@ fn loadRecord(runs: *Runs, name: []const u8) !void {
     errdefer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const json = try runs.dir.readFileAlloc(io, try std.fs.path.join(arena, &.{ name, record_name }), arena, .limited(protocol.rpc.max_message_len));
+    const json = runs.dir.readFileAlloc(io, try std.fs.path.join(arena, &.{ name, record_name }), arena, .limited(protocol.rpc.max_message_len)) catch |err| switch (err) {
+        error.FileNotFound => return error.NotStarted,
+        else => |e| return e,
+    };
     var result = try serde.json.fromSlice(api.run_get.Result, arena, json);
     if (!std.mem.eql(u8, result.run.id, name)) return error.WrongRunId;
     const stopped_at: ?i64 = if (result.run.status.isFinal()) null else stopped_at: {

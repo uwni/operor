@@ -202,6 +202,11 @@ test "record frame is omitted when no columns are configured" {
     try std.testing.expect(try captureRecordFrame(std.testing.allocator, &.{}, &ctx) == null);
 }
 
+/// How long a run's teardown may take. It is checked between steps; an
+/// instrument call takes at most the instrument's timeout. operord waits
+/// longer than this for its runs when it shuts down.
+pub const teardown_timeout: std.Io.Duration = .fromSeconds(20);
+
 pub const SamplerState = struct {
     allocator: std.mem.Allocator,
     compiled_recipe: *const recipe_mod.PrecompiledRecipe,
@@ -214,6 +219,8 @@ pub const SamplerState = struct {
     /// Set when the sampler thread is about to exit.
     finished: std.Io.Event = .unset,
     result: ?anyerror = null,
+    /// A teardown step failed or the teardown ran out of time.
+    teardown_failed: bool = false,
 };
 
 fn emitTask(pipeline_runtime: *pipeline_mod.Runtime, task_idx: usize, name: []const u8) void {
@@ -238,4 +245,44 @@ pub fn runTasksThread(state: *SamplerState) void {
     ) catch |err| {
         state.result = err;
     };
+    runTeardown(state);
+}
+
+/// Runs the recipe's teardown steps, however the tasks ended and also when
+/// the run was asked to stop. A step that fails is reported and the steps
+/// after it still run; steps that would start after `teardown_timeout` do not.
+fn runTeardown(state: *SamplerState) void {
+    const steps = state.compiled_recipe.teardown;
+    if (steps.len == 0) return;
+    const ctx = state.ctx;
+    state.pipeline_runtime.emit(.{ .teardown = .{} });
+
+    var scratch: step_mod.StepScratch = .init(state.allocator);
+    defer scratch.deinit();
+    const deadline: std.Io.Clock.Timestamp = .fromNow(ctx.io, .{ .raw = teardown_timeout, .clock = .awake });
+    for (steps, 0..) |*step, step_idx| {
+        if (deadline.durationFromNow(ctx.io).raw.nanoseconds <= 0) {
+            state.pipeline_runtime.emit(.{ .run_error = .{ .teardown_timed_out = .{ .step = step_idx } } });
+            state.teardown_failed = true;
+            return;
+        }
+        const instrument: ?*session.InstrumentRuntime = switch (step.action) {
+            .instrument_call => |ic| &state.instruments[ic.instrument_idx],
+            .compute, .sleep, .parallel => null,
+        };
+        step_mod.executeStep(
+            state.allocator,
+            instrument,
+            step,
+            ctx,
+            state.dry_run,
+            &state.pipeline_runtime.events,
+            &scratch,
+            state.instruments,
+            state.compiled_recipe.float_precision,
+        ) catch |err| {
+            state.pipeline_runtime.emit(.{ .run_error = .{ .teardown_step_failed = .{ .step = step_idx, .err = @errorName(err) } } });
+            state.teardown_failed = true;
+        };
+    }
 }

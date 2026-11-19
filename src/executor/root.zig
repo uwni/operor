@@ -8,6 +8,8 @@ const step = @import("step.zig");
 
 pub const event = @import("event.zig");
 pub const Env = @import("Env.zig");
+pub const InstrumentRegistry = @import("InstrumentRegistry.zig");
+pub const InstrumentSession = @import("InstrumentSession.zig");
 pub const Run = @import("Run.zig");
 pub const TextRenderer = @import("TextRenderer.zig");
 

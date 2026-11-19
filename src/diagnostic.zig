@@ -109,7 +109,13 @@ pub fn write(writer: *std.Io.Writer, file_path: []const u8, item: Diagnostic) !v
         .warning => comptime tty.styledText("warning: ", .{.yellow}),
     });
     try writer.print("'{s}'", .{file_path});
-    if (item.context.task_idx) |task_idx| {
+    if (item.context.teardown) {
+        if (item.context.step_idx) |step_idx| {
+            try writer.print(" at teardown step {d}", .{step_idx});
+        } else {
+            try writer.writeAll(" in teardown");
+        }
+    } else if (item.context.task_idx) |task_idx| {
         if (item.context.step_idx) |step_idx| {
             try writer.print(" at task {d} step {d}", .{ task_idx, step_idx });
         } else {

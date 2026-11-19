@@ -44,6 +44,9 @@ runs: Runs,
 activity: *Activity,
 connections: std.Io.Group = .init,
 shutdown_requested: std.Io.Event = .unset,
+/// Interactive sessions are numbered across connections, so that each one
+/// is named uniquely to the runs and sessions that want its instrument.
+next_session: std.atomic.Value(u64) = .init(1),
 
 /// Lists the runs recorded in `options.runs_dir`, to serve the clients that
 /// connect to `listener`. The server closes `listener`, also when this fails.
@@ -157,6 +160,8 @@ const RuntimeDir = @import("RuntimeDir.zig");
 const TestServer = struct {
     workspace: testing.TestWorkspace,
     runtime_dir: RuntimeDir,
+    /// The VISA library the server loads; null: the platform's.
+    visa_lib: ?[]const u8,
     safe_allocator: std.heap.SafeAllocator,
     threaded: std.Io.Threaded,
     env: Env,
@@ -166,6 +171,7 @@ const TestServer = struct {
     fn init(self: *TestServer) !void {
         self.workspace = .init(std.testing.allocator);
         errdefer self.workspace.deinit();
+        self.visa_lib = null;
         try self.workspace.makePath("run");
         try self.workspace.makePath("state");
     }
@@ -190,7 +196,7 @@ const TestServer = struct {
         self.threaded = .init(server_gpa, .{});
         errdefer self.threaded.deinit();
         const io = self.threaded.io();
-        self.env = .init(io, null);
+        self.env = .init(server_gpa, io, self.visa_lib);
         errdefer self.env.deinit();
         self.server = try .init(server_gpa, io, &self.env, try self.runtime_dir.listen(io), .{
             .runs_dir = runs_dir,
@@ -395,6 +401,33 @@ test "requests that cannot be served are answered with errors" {
     const cancelled = try collectEvents(&client, arena);
     try std.testing.expectEqual(std.meta.Tag(protocol.event.Event).state, cancelled.kinds[cancelled.kinds.len - 1]);
     try std.testing.expectEqual(protocol.event.Status.cancelled, (try client.call(arena, .@"run.get", .{ .run = run_id })).result.run.status);
+}
+
+test "sessions need VISA, and only their own connection can use them" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var t: TestServer = undefined;
+    try t.init();
+    defer t.deinit();
+    t.visa_lib = "/nonexistent/visa";
+    try t.start(null);
+    defer t.stop() catch |err| std.debug.panic("server failed: {s}", .{@errorName(err)});
+
+    var client = try t.connect();
+    defer client.deinit();
+    // The events say why, as they do when a run cannot start.
+    const opened = (try client.call(arena, .@"session.open", .{ .resource = "GPIB0::1::INSTR" })).failure;
+    try std.testing.expectEqual(protocol.rpc.Code.setup_failed, opened.code);
+    try std.testing.expectEqualStrings("/nonexistent/visa", opened.data.?.events[0].setup_error.visa_library.path.?);
+
+    const not_found = protocol.rpc.Code.session_not_found;
+    try std.testing.expectEqual(not_found, (try client.call(arena, .@"session.write", .{ .session = 1, .data = .{ .text = "*RST" } })).failure.code);
+    try std.testing.expectEqual(not_found, (try client.call(arena, .@"session.query", .{ .session = 1, .data = .{ .base64 = "KklETj8=" } })).failure.code);
+    try std.testing.expectEqual(not_found, (try client.call(arena, .@"session.read", .{ .session = 1 })).failure.code);
+    try std.testing.expectEqual(not_found, (try client.call(arena, .@"session.set", .{ .session = 1, .settings = .{ .timeout_ms = 100 } })).failure.code);
+    try std.testing.expectEqual(not_found, (try client.call(arena, .@"session.close", .{ .session = 1 })).failure.code);
 }
 
 test "shutting down cancels runs and disconnects clients" {

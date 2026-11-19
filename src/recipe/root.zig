@@ -93,37 +93,45 @@ pub fn writePreview(compiled: *const PrecompiledRecipe, log: *std.Io.Writer) !vo
         };
         const task_steps = task.steps();
         try log.print("  Task {d} '{s}': {s}, {d} steps\n", .{ task_idx, task.name, task_kind, task_steps.len });
-        for (task_steps, 0..) |*step, step_idx| {
-            switch (step.action) {
-                .instrument_call => |ic| {
-                    try log.print("    [{d}] call={s} instrument={s}", .{ step_idx, ic.call, ic.instrument });
-                    if (ic.save_result) |save| switch (save) {
-                        .scalar => |slot| try log.print(" slot={d}", .{slot}),
-                        .object => |slots| {
-                            try log.print(" object_slots=[", .{});
-                            for (slots, 0..) |s, i| {
-                                if (i > 0) try log.print(",", .{});
-                                try log.print("{d}", .{s});
-                            }
-                            try log.print("]", .{});
-                        },
-                    };
-                    try log.print("\n", .{});
-                },
-                .compute => |comp| {
-                    try log.print("    [{d}] compute -> slot={d}", .{ step_idx, comp.save_slot });
-                    try log.print("\n", .{});
-                },
-                .sleep => |s| {
-                    try log.print("    [{d}] sleep {d}ms\n", .{ step_idx, s.duration_ms });
-                },
-                .parallel => |par| {
-                    try log.print("    [{d}] parallel ({d} steps)\n", .{ step_idx, par.steps.len });
-                },
-            }
-            if (step.@"if" != null) {
-                try log.print("         if: (guard expression)\n", .{});
-            }
+        try writeSteps(log, task_steps);
+    }
+    if (compiled.teardown.len > 0) {
+        try log.print("Teardown: {d} steps\n", .{compiled.teardown.len});
+        try writeSteps(log, compiled.teardown);
+    }
+}
+
+fn writeSteps(log: *std.Io.Writer, steps: []const recipe_ir.Step) !void {
+    for (steps, 0..) |*step, step_idx| {
+        switch (step.action) {
+            .instrument_call => |ic| {
+                try log.print("    [{d}] call={s} instrument={s}", .{ step_idx, ic.call, ic.instrument });
+                if (ic.save_result) |save| switch (save) {
+                    .scalar => |slot| try log.print(" slot={d}", .{slot}),
+                    .object => |slots| {
+                        try log.print(" object_slots=[", .{});
+                        for (slots, 0..) |s, i| {
+                            if (i > 0) try log.print(",", .{});
+                            try log.print("{d}", .{s});
+                        }
+                        try log.print("]", .{});
+                    },
+                };
+                try log.print("\n", .{});
+            },
+            .compute => |comp| {
+                try log.print("    [{d}] compute -> slot={d}", .{ step_idx, comp.save_slot });
+                try log.print("\n", .{});
+            },
+            .sleep => |s| {
+                try log.print("    [{d}] sleep {d}ms\n", .{ step_idx, s.duration_ms });
+            },
+            .parallel => |par| {
+                try log.print("    [{d}] parallel ({d} steps)\n", .{ step_idx, par.steps.len });
+            },
+        }
+        if (step.@"if" != null) {
+            try log.print("         if: (guard expression)\n", .{});
         }
     }
 }

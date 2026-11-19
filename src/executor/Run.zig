@@ -8,6 +8,7 @@ const recipe_mod = @import("../recipe/root.zig");
 const visa = @import("../visa/root.zig");
 const testing = @import("../testing.zig");
 const Env = @import("Env.zig");
+const InstrumentRegistry = @import("InstrumentRegistry.zig");
 const event = @import("event.zig");
 const session = @import("session.zig");
 const pipeline_mod = @import("pipeline/root.zig");
@@ -24,6 +25,8 @@ ctx: session.Context,
 /// `pipeline.file_path` resolved against the recipe's directory.
 file_path: ?[]u8,
 pipeline: pipeline_mod.Runtime,
+/// Canonical names of the instruments claimed in `env.registry`. Owned.
+claims: [][]u8 = &.{},
 sampler: scheduler.SamplerState,
 sampler_thread: ?std.Thread = null,
 monitor_thread: ?std.Thread = null,
@@ -57,12 +60,13 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
     run.compiled = try precompile(allocator, env.io, spec.adapter_dir, spec.recipe_path, sink);
     errdefer run.compiled.deinit();
 
-    sink.emit(&.{ .plan = .{ .expected_iterations = run.compiled.expected_iterations } });
-
     run.instruments = try allocator.alloc(session.InstrumentRuntime, run.compiled.instruments.count());
     @memset(run.instruments, .{ .handle = null });
     errdefer run.closeInstruments();
-    if (resource_manager) |rm| try run.openInstruments(rm);
+    if (resource_manager) |rm| {
+        try run.claimInstruments(rm, spec.owner);
+        try run.openInstruments(rm);
+    }
 
     run.ctx = try .init(allocator, env.io, run.compiled.initial_values, run.compiled.list_slot_capacities);
     errdefer run.ctx.deinit();
@@ -83,6 +87,7 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
         .pipeline_runtime = &run.pipeline,
         .dry_run = spec.dry_run,
     };
+    sink.emit(&.{ .plan = .{ .expected_iterations = run.compiled.expected_iterations } });
     return run;
 }
 
@@ -198,10 +203,16 @@ fn finish(run: *Run, monitor: *pipeline_mod.MonitorState, start_err: ?anyerror) 
         run.sampler_thread = null;
     }
     run.pipeline.finish(monitor);
+    // Before the final state is reported: once a client sees the run ended,
+    // its instruments are free for the next run.
+    run.closeInstruments();
 
     var err = start_err;
     if (err == null) err = run.sampler.result;
     if (err == null) err = run.pipeline.workerResult();
+    // A failed teardown may have left an instrument in an unsafe state, so
+    // the run fails, unless it already failed for another reason.
+    if (err == null and run.sampler.teardown_failed) err = error.TeardownFailed;
     const final_status: Status = if (err != null)
         .failed
     else if (run.cancel_requested.load(.acquire))
@@ -253,21 +264,73 @@ pub fn precompile(
     return recipe_mod.precompile(allocator, io, adapter_dir, recipe_path, diagnostics.reporter());
 }
 
-/// Opens a VISA session for every instrument of the recipe.
+/// Claims the recipe's instruments in the process's registry, as `owner`.
+/// One that another run or session of the process uses is reported as a
+/// `setup_error` event, followed by `error.Diagnosed`.
+fn claimInstruments(run: *Run, rm: *const visa.ResourceManager, owner: []const u8) !void {
+    const compiled = &run.compiled.instruments;
+    const names = try run.allocator.alloc([]u8, compiled.count());
+    var named: usize = 0;
+    errdefer {
+        for (names[0..named]) |name| run.allocator.free(name);
+        run.allocator.free(names);
+    }
+    for (compiled.values(), names) |*instrument, *name| {
+        name.* = try rm.canonicalName(run.allocator, instrument.resource);
+        named += 1;
+    }
+
+    var arena: std.heap.ArenaAllocator = .init(run.allocator);
+    defer arena.deinit();
+    var conflict: InstrumentRegistry.Conflict = undefined;
+    run.env.registry.claim(names, owner, arena.allocator(), &conflict) catch |err| switch (err) {
+        error.InUse => {
+            run.sink.emit(&.{ .setup_error = .{ .instrument_in_use = .{
+                .instrument = compiled.keys()[conflict.index],
+                .resource = compiled.values()[conflict.index].resource,
+                .owner = conflict.owner,
+            } } });
+            return error.Diagnosed;
+        },
+        else => |e| return e,
+    };
+    run.claims = names;
+}
+
+/// Opens a VISA session for every instrument of the recipe, each with the
+/// instrument's exclusive lock. An instrument that cannot be opened is
+/// reported as a `setup_error` event, followed by `error.Diagnosed`.
 fn openInstruments(run: *Run, rm: *const visa.ResourceManager) !void {
-    for (run.compiled.instruments.values(), run.instruments) |*compiled_instrument, *runtime| {
+    const compiled = &run.compiled.instruments;
+    for (compiled.keys(), compiled.values(), run.instruments) |name, *compiled_instrument, *runtime| {
         var instr: visa.Instrument = .init(rm.session, rm.vtable);
-        try instr.open(run.allocator, compiled_instrument.resource, compiled_instrument.options);
+        instr.open(run.allocator, compiled_instrument.resource, compiled_instrument.options) catch |err| switch (err) {
+            error.OutOfMemory => |e| return e,
+            else => {
+                run.sink.emit(&.{ .setup_error = .{ .instrument_open = .{
+                    .instrument = name,
+                    .resource = compiled_instrument.resource,
+                    .err = @errorName(err),
+                } } });
+                return error.Diagnosed;
+            },
+        };
         runtime.handle = instr;
     }
 }
 
+/// Closes the instruments, which releases their locks, and gives back their
+/// claims. Once the run has ended there are none left.
 fn closeInstruments(run: *Run) void {
     for (run.instruments) |*runtime| {
         if (runtime.handle) |*instr| instr.deinit();
     }
     run.allocator.free(run.instruments);
     run.instruments = &.{};
+    run.env.registry.release(run.claims);
+    for (run.claims) |name| run.allocator.free(name);
+    run.allocator.free(run.claims);
+    run.claims = &.{};
 }
 
 fn resolveConfiguredPath(allocator: std.mem.Allocator, recipe_path: []const u8, configured_path: []const u8) ![]u8 {
@@ -355,7 +418,7 @@ test "dry run reports its events in order" {
     const recipe_path = try workspace.realpathAlloc("recipes/r.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, null);
     defer env.deinit();
     var recording: RecordingSink = .{ .allocator = gpa };
     defer recording.deinit();
@@ -373,6 +436,109 @@ test "dry run reports its events in order" {
     try std.testing.expectEqual(Status.finished, recording.finalStatus().?);
 }
 
+/// Writes a dry-run adapter and a recipe, and returns their absolute paths.
+fn writeTeardownRecipe(workspace: *testing.TestWorkspace, recipe: []const u8) !struct { adapter_dir: [:0]u8, recipe_path: [:0]u8 } {
+    try workspace.writeFile("adapters/psu.yaml",
+        \\metadata: {}
+        \\commands:
+        \\  set_voltage:
+        \\    write: "VOLT {voltage:float}"
+    );
+    try workspace.writeFile("recipes/r.yaml", recipe);
+    const adapter_dir = try workspace.realpathAlloc("adapters");
+    errdefer workspace.allocator.free(adapter_dir);
+    return .{ .adapter_dir = adapter_dir, .recipe_path = try workspace.realpathAlloc("recipes/r.yaml") };
+}
+
+test "teardown runs after the tasks, also after a cancel" {
+    const gpa = std.testing.allocator;
+    var workspace: testing.TestWorkspace = .init(gpa);
+    defer workspace.deinit();
+    const paths = try writeTeardownRecipe(&workspace,
+        \\instruments:
+        \\  d1:
+        \\    adapter: psu.yaml
+        \\    resource: "USB0::1::INSTR"
+        \\pipeline:
+        \\  record: all
+        \\tasks:
+        \\  - name: forever
+        \\    while: true
+        \\    steps:
+        \\      - sleep_ms: 1
+        \\teardown:
+        \\  - call: d1.set_voltage
+        \\    args:
+        \\      voltage: 0
+    );
+    defer gpa.free(paths.adapter_dir);
+    defer gpa.free(paths.recipe_path);
+
+    var env: Env = .init(std.testing.allocator, std.testing.io, null);
+    defer env.deinit();
+    var recording: RecordingSink = .{ .allocator = gpa };
+    defer recording.deinit();
+    const run = try Run.init(gpa, &env, .{ .adapter_dir = paths.adapter_dir, .recipe_path = paths.recipe_path }, recording.sink());
+    defer run.deinit();
+    try run.start();
+    run.cancel();
+    try run.wait();
+
+    var buffer: [16]RecordingSink.Kind = undefined;
+    const kinds = recording.kinds(&buffer);
+    try std.testing.expectEqualSlices(RecordingSink.Kind, &.{ .teardown, .dry_run, .summary, .state }, kinds[kinds.len - 4 ..]);
+    try std.testing.expectEqualStrings("VOLT 0", recording.events.items[kinds.len - 3].dry_run.command);
+    try std.testing.expectEqual(Status.cancelled, recording.finalStatus().?);
+}
+
+test "a failing teardown step is reported, the rest still runs, and the run fails" {
+    const gpa = std.testing.allocator;
+    var workspace: testing.TestWorkspace = .init(gpa);
+    defer workspace.deinit();
+    const paths = try writeTeardownRecipe(&workspace,
+        \\instruments:
+        \\  d1:
+        \\    adapter: psu.yaml
+        \\    resource: "USB0::1::INSTR"
+        \\pipeline:
+        \\  record: all
+        \\vars:
+        \\  zero: 0
+        \\  q: 0
+        \\tasks:
+        \\  - name: once
+        \\    steps:
+        \\      - call: d1.set_voltage
+        \\        args:
+        \\          voltage: 5
+        \\teardown:
+        \\  - compute: "1 / ${zero}"
+        \\    assign: q
+        \\  - call: d1.set_voltage
+        \\    args:
+        \\      voltage: 0
+    );
+    defer gpa.free(paths.adapter_dir);
+    defer gpa.free(paths.recipe_path);
+
+    var env: Env = .init(std.testing.allocator, std.testing.io, null);
+    defer env.deinit();
+    var recording: RecordingSink = .{ .allocator = gpa };
+    defer recording.deinit();
+    const run = try Run.init(gpa, &env, .{ .adapter_dir = paths.adapter_dir, .recipe_path = paths.recipe_path }, recording.sink());
+    defer run.deinit();
+    try run.start();
+    try std.testing.expectError(error.TeardownFailed, run.wait());
+
+    var buffer: [16]RecordingSink.Kind = undefined;
+    try std.testing.expectEqualSlices(RecordingSink.Kind, &.{ .plan, .state, .task, .dry_run, .teardown, .run_error, .dry_run, .summary, .state }, recording.kinds(&buffer));
+    try std.testing.expectEqual(@as(usize, 0), recording.events.items[5].run_error.teardown_step_failed.step);
+    try std.testing.expectEqualStrings("VOLT 0", recording.events.items[6].dry_run.command);
+    const final = recording.events.items[8].state;
+    try std.testing.expectEqual(Status.failed, final.status);
+    try std.testing.expectEqualStrings("TeardownFailed", final.err.?);
+}
+
 test "cancelling one run leaves another running" {
     const gpa = std.testing.allocator;
     var workspace: testing.TestWorkspace = .init(gpa);
@@ -384,7 +550,7 @@ test "cancelling one run leaves another running" {
     const recipe_path = try workspace.realpathAlloc("recipes/forever.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, null);
     defer env.deinit();
     const spec: session.RunSpec = .{ .adapter_dir = adapter_dir, .recipe_path = recipe_path };
 
@@ -422,7 +588,7 @@ test "run cancelled before start finishes as cancelled" {
     const recipe_path = try workspace.realpathAlloc("recipes/forever.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, null);
     defer env.deinit();
     const run = try Run.init(gpa, &env, .{ .adapter_dir = adapter_dir, .recipe_path = recipe_path }, .discard);
     defer run.deinit();
@@ -444,7 +610,7 @@ test "deinit stops a running run" {
     const recipe_path = try workspace.realpathAlloc("recipes/forever.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, null);
     defer env.deinit();
     const run = try Run.init(gpa, &env, .{ .adapter_dir = adapter_dir, .recipe_path = recipe_path }, .discard);
     try run.start();
@@ -470,7 +636,7 @@ test "recipe problems are reported as diagnostic events" {
     const recipe_path = try workspace.realpathAlloc("recipes/bad.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, null);
     defer env.deinit();
     var recording: RecordingSink = .{ .allocator = gpa };
     defer recording.deinit();
@@ -488,7 +654,7 @@ test "recipe problems are reported as diagnostic events" {
 
 test "missing adapter directory is reported as a setup error" {
     const gpa = std.testing.allocator;
-    var env: Env = .init(std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, null);
     defer env.deinit();
     var recording: RecordingSink = .{ .allocator = gpa };
     defer recording.deinit();
@@ -524,7 +690,7 @@ test "frame subscribers receive every frame of the run" {
     const recipe_path = try workspace.realpathAlloc("recipes/count.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, null);
     defer env.deinit();
 
     {
@@ -596,7 +762,7 @@ test "many runs in one process leave nothing behind" {
     const recipe_path = try workspace.realpathAlloc("recipes/r.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, null);
     defer env.deinit();
     for (0..20) |_| {
         var recording: RecordingSink = .{ .allocator = gpa };

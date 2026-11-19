@@ -27,7 +27,7 @@ pub fn precompileTasks(
     var has_error = false;
 
     for (recipe.tasks, 0..) |*task_cfg, task_idx| {
-        const steps = precompileSteps(scratch_alloc, arena, task_cfg.steps, slot_map, loaded_adapters, precompiled_instruments, task_idx, diag) catch |err| switch (err) {
+        const steps = precompileSteps(scratch_alloc, arena, task_cfg.steps, slot_map, loaded_adapters, precompiled_instruments, .{ .task_idx = task_idx }, diag) catch |err| switch (err) {
             error.AnalysisFail => {
                 has_error = true;
                 continue;
@@ -78,6 +78,8 @@ pub fn precompileTasks(
     return try tasks.toOwnedSlice(arena);
 }
 
+/// Compiles the steps of a task or of the teardown, which `owner` names for
+/// diagnostics.
 pub fn precompileSteps(
     scratch_alloc: std.mem.Allocator,
     arena: std.mem.Allocator,
@@ -85,7 +87,7 @@ pub fn precompileSteps(
     slot_map: *SlotMap,
     loaded_adapters: *const std.StringHashMap(Adapter),
     precompiled_instruments: *std.StringArrayHashMapUnmanaged(recipe_ir.PrecompiledInstrument),
-    task_idx: usize,
+    owner: DiagnosticContext,
     diag: diagnostic.Reporter,
 ) ![]recipe_ir.Step {
     var steps: std.ArrayList(recipe_ir.Step) = .empty;
@@ -93,15 +95,10 @@ pub fn precompileSteps(
     var has_error = false;
 
     for (step_cfgs, 0..) |*step_cfg, step_idx| {
+        var step_context = owner;
+        step_context.step_idx = step_idx;
         const step = switch (step_cfg.*) {
-            .compute => |*cfg| precompileComputeStep(
-                arena,
-                slot_map,
-                cfg,
-                task_idx,
-                step_idx,
-                diag,
-            ),
+            .compute => |*cfg| precompileComputeStep(arena, slot_map, cfg, step_context, diag),
             .call => |*cfg| precompileCallStep(
                 scratch_alloc,
                 arena,
@@ -109,11 +106,10 @@ pub fn precompileSteps(
                 loaded_adapters,
                 precompiled_instruments,
                 cfg,
-                task_idx,
-                step_idx,
+                step_context,
                 diag,
             ),
-            .sleep_ms => |*cfg| precompileSleepStep(arena, slot_map, cfg, task_idx, step_idx, diag),
+            .sleep_ms => |*cfg| precompileSleepStep(arena, slot_map, cfg, step_context, diag),
             .parallel => |*cfg| precompileParallelStep(
                 scratch_alloc,
                 arena,
@@ -121,8 +117,7 @@ pub fn precompileSteps(
                 loaded_adapters,
                 precompiled_instruments,
                 cfg,
-                task_idx,
-                step_idx,
+                step_context,
                 diag,
             ),
         } catch |err| switch (err) {
@@ -145,12 +140,9 @@ pub fn precompileCallStep(
     loaded_adapters: *const std.StringHashMap(Adapter),
     precompiled_instruments: *std.StringArrayHashMapUnmanaged(recipe_ir.PrecompiledInstrument),
     cfg: *const config.CallStepConfig,
-    task_idx: usize,
-    step_idx: usize,
+    step_context: DiagnosticContext,
     diag: diagnostic.Reporter,
 ) !recipe_ir.Step {
-    const step_context: DiagnosticContext = .{ .task_idx = task_idx, .step_idx = step_idx };
-
     const dot_pos = std.mem.findScalar(u8, cfg.call, '.') orelse {
         return diag.withContext(step_context).fail(null, .{ .invalid_call_format = .{ .call = cfg.call } });
     };
@@ -160,12 +152,9 @@ pub fn precompileCallStep(
         return diag.withContext(step_context).fail(null, .{ .invalid_call_format = .{ .call = cfg.call } });
     }
 
-    var call_context: DiagnosticContext = .{
-        .task_idx = task_idx,
-        .step_idx = step_idx,
-        .instrument_name = instrument_name,
-        .command_name = command_name,
-    };
+    var call_context = step_context;
+    call_context.instrument_name = instrument_name;
+    call_context.command_name = command_name;
 
     const if_expr = try precompileIf(arena, slot_map, diag, call_context, cfg.@"if");
 
@@ -236,15 +225,13 @@ pub fn precompileComputeStep(
     arena: std.mem.Allocator,
     slot_map: *const SlotMap,
     cfg: *const config.ComputeStepConfig,
-    task_idx: usize,
-    step_idx: usize,
+    step_context: DiagnosticContext,
     diag: diagnostic.Reporter,
 ) !recipe_ir.Step {
-    const step_context: DiagnosticContext = .{ .task_idx = task_idx, .step_idx = step_idx };
-
     const if_expr = try precompileIf(arena, slot_map, diag, step_context, cfg.@"if");
 
-    const assign_context: DiagnosticContext = .{ .task_idx = task_idx, .step_idx = step_idx, .variable_name = cfg.assign };
+    var assign_context = step_context;
+    assign_context.variable_name = cfg.assign;
     const save_slot = try slot_map.varSlotIndex(diag, assign_context, cfg.assign);
 
     const compute_expr = try expr_compile.compileExpr(slot_map, arena, diag, assign_context, cfg.compute, .expression);
@@ -275,11 +262,9 @@ pub fn precompileSleepStep(
     arena: std.mem.Allocator,
     slot_map: *const SlotMap,
     cfg: *const config.SleepStepConfig,
-    task_idx: usize,
-    step_idx: usize,
+    step_context: DiagnosticContext,
     diag: diagnostic.Reporter,
 ) !recipe_ir.Step {
-    const step_context: DiagnosticContext = .{ .task_idx = task_idx, .step_idx = step_idx };
     const if_expr = try precompileIf(arena, slot_map, diag, step_context, cfg.@"if");
     return .{
         .action = .{ .sleep = .{ .duration_ms = cfg.sleep_ms } },
@@ -294,12 +279,9 @@ pub fn precompileParallelStep(
     loaded_adapters: *const std.StringHashMap(Adapter),
     precompiled_instruments: *std.StringArrayHashMapUnmanaged(recipe_ir.PrecompiledInstrument),
     cfg: *const config.ParallelStepConfig,
-    task_idx: usize,
-    step_idx: usize,
+    step_context: DiagnosticContext,
     diag: diagnostic.Reporter,
 ) anyerror!recipe_ir.Step {
-    const step_context: DiagnosticContext = .{ .task_idx = task_idx, .step_idx = step_idx };
-
     // Reject nested parallel steps.
     for (cfg.parallel) |*inner| {
         if (inner.* == .parallel) {
@@ -307,6 +289,9 @@ pub fn precompileParallelStep(
         }
     }
 
+    // The inner steps are numbered on their own, within the same owner.
+    var owner = step_context;
+    owner.step_idx = null;
     const inner_steps = try precompileSteps(
         scratch_alloc,
         arena,
@@ -314,7 +299,7 @@ pub fn precompileParallelStep(
         slot_map,
         loaded_adapters,
         precompiled_instruments,
-        task_idx,
+        owner,
         diag,
     );
     try validateParallelUniqueInstruments(

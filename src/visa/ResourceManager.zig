@@ -77,6 +77,25 @@ pub fn listResources(self: *ResourceManager, allocator: std.mem.Allocator) bindi
     return .{ .arena = arena, .items = try resources.toOwnedSlice(alloc) };
 }
 
+/// Returns the name VISA resolves `resource` to: aliases replaced,
+/// abbreviations expanded (`GPIB::1` becomes `GPIB0::1::INSTR`) and in upper
+/// case, so that two names for one instrument are equal. A name VISA cannot
+/// parse is returned in upper case as it is; opening it fails later.
+pub fn canonicalName(self: *const ResourceManager, allocator: std.mem.Allocator, resource: []const u8) ![]u8 {
+    const resource_z = try allocator.dupeSentinel(u8, resource, 0);
+    defer allocator.free(resource_z);
+    var interface_type: c.ViUInt16 = undefined;
+    var interface_number: c.ViUInt16 = undefined;
+    var class: [c.VI_FIND_BUFLEN]u8 = undefined;
+    var expanded: [c.VI_FIND_BUFLEN]u8 = undefined;
+    var alias: [c.VI_FIND_BUFLEN]u8 = undefined;
+    const status = self.vtable.viParseRsrcEx(self.session, resource_z.ptr, &interface_type, &interface_number, &class, &expanded, &alias);
+    const name = if (status < c.VI_SUCCESS) resource else expanded[0 .. std.mem.indexOfScalar(u8, &expanded, 0) orelse expanded.len];
+    const canonical = try allocator.alloc(u8, name.len);
+    _ = std.ascii.upperString(canonical, name);
+    return canonical;
+}
+
 /// Copies one NUL-terminated VISA buffer into allocator-owned memory.
 fn copyBufferString(allocator: std.mem.Allocator, buffer: []const u8) ![]const u8 {
     const end = std.mem.indexOfScalar(u8, buffer, 0) orelse buffer.len;

@@ -57,7 +57,7 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, iter: *std.process.Args.
         return;
     }
 
-    var env: operor.Env = .init(io, res.args.@"visa-lib");
+    var env: operor.Env = .init(allocator, io, res.args.@"visa-lib");
     defer env.deinit();
 
     const run = try operor.Run.init(allocator, &env, .{
@@ -72,7 +72,15 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, iter: *std.process.Args.
     operor.interrupt.watch(operor.Run, run, operor.Run.cancel, .{});
     defer operor.interrupt.unwatch();
     try run.start();
-    try run.wait();
+    run.wait() catch |err| {
+        // The events printed above say what went wrong; this is the result,
+        // worded as `operor attach` words it.
+        var buffer: [256]u8 = undefined;
+        var stderr = std.Io.File.stderr().writerStreaming(io, &buffer);
+        stderr.interface.print(operor.tty.error_prefix ++ "the run failed: {t}\n", .{err}) catch {};
+        stderr.interface.flush() catch {};
+        return error.Diagnosed;
+    };
 }
 
 test "main parses run command" {

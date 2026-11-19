@@ -62,14 +62,20 @@ pub fn connect(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.E
     };
     errdefer client.deinit();
 
-    var arena_state: std.heap.ArenaAllocator = .init(gpa);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    _ = try hello(io, arena.allocator(), &client);
+    return client;
+}
+
+/// Says hello on a new connection. Its strings are allocated in `arena`.
+/// Problems are printed, followed by `error.Diagnosed`.
+pub fn hello(io: std.Io, arena: std.mem.Allocator, client: *protocol.Client) !api.hello.Result {
     const failure = switch (try client.call(arena, .hello, .{
         .protocol = api.version,
         .client = args_mod.exe_name ++ " " ++ args_mod.version,
     })) {
-        .result => return client,
+        .result => |result| return result,
         .failure => |failure| failure,
     };
     if (failure.code != .protocol_mismatch) return reportFailure(io, failure);

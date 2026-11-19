@@ -82,7 +82,7 @@ Command behavior:
 - `run` loads adapters, precompiles the recipe, and executes scheduled tasks.
 - `run --preview` validates the recipe, adapters, commands, variables, and pipeline configuration without instrument I/O.
 - `run --dry-run` renders commands and logs them instead of writing to the instrument.
-- `repl` opens a stateful interactive session. Use `-r` to connect on startup, or discover instruments with `list` and `open` inside the REPL.
+- `repl` opens a prompt for sending commands to instruments by hand, through `operord` when it is running (see [REPL](#repl)). Use `-r` to connect on startup, or discover instruments with `list` and `open` inside the REPL.
 - Press Ctrl-C during `run` to stop it gracefully: no new task or loop iteration starts, buffered frames are still written, and the summary is printed.
 
 ### Background runs with operord
@@ -118,6 +118,24 @@ Set `OPEROR_RUNTIME_DIR` to move the socket and lock, and `OPEROR_STATE_DIR` to 
 
 > [!WARNING]
 > Prevent your device from sleeping during experiments while running a recipe. Unexpected sleep can interrupt a running workflow; for example, on macOS you can use `caffeinate` to keep the system awake.
+
+### Instruments in use
+
+A run opens the instruments of its recipe when it starts and closes them when it ends, after its [teardown](#teardown). While they are open, nothing else can use them:
+
+- The runs of `operord` and the REPLs that go through it check with each other. The one that comes second fails and says who has the instrument:
+
+  ```text
+  error: cannot use instrument 'psu' at 'TCPIP0::192.168.1.20::5025::SOCKET': run 20261119-092230-1 is using it
+  ```
+
+- Other programs, such as NI MAX, a pyvisa script, or `operor run` in another terminal, are kept out by the instrument's VISA lock, which is held while the instrument is open:
+
+  ```text
+  error: cannot open instrument 'psu' at 'TCPIP0::192.168.1.20::5025::SOCKET': another program or VISA session is using it
+  ```
+
+Where VISA cannot lock a kind of instrument, it is opened without the lock.
 
 
 ## Core Concepts
@@ -204,6 +222,7 @@ Recipe documents are YAML files with these top-level sections:
 - `consts`: optional compile-time constant values used by expressions
 - `vars`: initial variable values used by expressions and `assign` slots
 - `tasks`: ordered list of task definitions
+- `teardown`: optional steps that run after the tasks however they ended, see [Teardown](#teardown)
 - `pipeline`: optional CSV and TCP sink configuration
 - `stop_when`: optional stop condition expression
 
@@ -251,6 +270,23 @@ Recipe notes:
 - Variables referenced by `${name}` or `assign` must be declared in `vars`.
 - `consts` are resolved at compile time; they cannot be reassigned at runtime.
 - `float_precision` at the recipe top level sets a global default for float rendering that applies to all adapters used by this recipe.
+
+### Teardown
+
+`teardown` lists steps that run after the tasks, whether they finished, failed, or were stopped with Ctrl-C or `operor stop`. Use it to leave the instruments in a safe state:
+
+```yaml
+teardown:
+  - call: psu.set_voltage
+    args:
+      voltage: 0
+      channels: [1, 2]
+```
+
+- The steps are written like a task's steps and can use the recipe's variables.
+- When a step fails, the error is reported and the remaining steps still run. The run then fails, also when it was stopped, unless it had already failed for another reason.
+- All teardown steps together may take 20 seconds; steps that have not started by then are skipped.
+- A run whose instruments could not be opened has not started, so it has no teardown.
 
 ## Iterations
 
@@ -389,28 +425,36 @@ Notes:
 
 ## REPL
 
-The REPL is a stateful interactive session with two modes: **disconnected** and **connected**.
-
-In disconnected mode:
+`operor repl` sends commands to instruments by hand. Open instruments with `open`, each under a name, and select one to talk to it without naming it:
 
 ```text
-list              List available VISA instruments.
-open [<resource>]  Connect by address, or scan and pick interactively.
-help              Show available commands.
-quit              Leave the REPL.
+list                List the VISA instruments; open ones show their name.
+open [<resource>]   Open an instrument, or pick one from a list.
+                    'open <resource> as <name>' names it; otherwise it is d1, d2, ...
+select [<name>]     Select an instrument, or deselect.
+write <command>     Send a command to the selected instrument.
+read                Read a response from it.
+query <command>     Send a command and read the response.
+set <key> <value>   Change a setting of the selected instrument.
+close [<name>]      Close an instrument (default: the selected one).
+help                Show the commands that apply right now.
+quit                Leave the REPL.
 ```
 
-In connected mode, instrument I/O commands become available:
+`<name>.write`, `<name>.read`, `<name>.query` and `<name>.set` do the same for the instrument with that name. The first instrument you open is selected. `set` changes `timeout_ms`, `read_termination`, `write_termination`, `query_delay_ms` and `chunk_size`; terminations have at most 4 bytes, written with `\n`, `\r`, `\t` and `\\` for control characters:
 
 ```text
-write <command>   Send a command to the instrument.
-read              Read a response from the instrument.
-query <command>   Send a command and then read the response.
-list              List available VISA instruments.
-close             Disconnect from the current instrument.
-help              Show available commands.
-quit              Leave the REPL.
+repl> open TCPIP0::192.168.1.20::5025::SOCKET as psu
+Connected to TCPIP0::192.168.1.20::5025::SOCKET (psu)
+repl[psu]> set read_termination \n
+ok
+repl[psu]> set write_termination \n
+ok
+repl[psu]> query *IDN?
+Keysight Technologies,E36312A,MY12345678,1.10
 ```
+
+When `operord` is running, or the service manager starts it on demand, the REPL has `operord` open the instruments, and says so when it starts. Then a run and the REPL never use an instrument at the same time (see [Instruments in use](#instruments-in-use)), and the instruments are given back when the REPL ends, also when it is killed. `--visa-lib` is ignored then, since `operord` loads VISA itself. Without `operord`, the REPL opens the instruments itself.
 
 Examples:
 

@@ -30,7 +30,7 @@ pub const Status = enum(u8) {
 };
 
 pub const Event = union(enum) {
-    /// Emitted once before the run starts.
+    /// Emitted once the run is prepared, before it starts.
     plan: Plan,
     /// A task started executing.
     task: Task,
@@ -47,6 +47,8 @@ pub const Event = union(enum) {
     run_error: RunError,
     /// Pipeline statistics, emitted once after the run stopped.
     summary: Summary,
+    /// The recipe's teardown steps start, after the tasks however they ended.
+    teardown: Teardown,
     /// The run changed state. A final state is always the run's last event.
     state: State,
 
@@ -110,9 +112,17 @@ pub const SetupError = union(enum) {
     /// tried, or null when the platform defaults were searched. `symbol` is
     /// set when the library was found but lacks that function.
     visa_library: struct { path: ?[]const u8, symbol: ?[]const u8 },
+    /// An instrument of the recipe could not be opened; `err` is the error
+    /// name, `InstrumentLocked` when another session uses the instrument.
+    instrument_open: struct { instrument: []const u8, resource: []const u8, err: []const u8 },
+    /// An instrument of the recipe is used by another run or session of the
+    /// same process, which `owner` names.
+    instrument_in_use: struct { instrument: []const u8, resource: []const u8, owner: []const u8 },
 
     pub const serde = .{ .tag = .internal, .tag_field = "kind" };
 };
+
+pub const Teardown = struct {};
 
 pub const Diagnostic = struct {
     /// Recipe the diagnostic belongs to.
@@ -123,6 +133,12 @@ pub const Diagnostic = struct {
 pub const RunError = union(enum) {
     /// Writing to `pipeline.file_path` failed; `err` is the error name.
     file_sink_write_failed: struct { err: []const u8 },
+    /// Teardown step `step` failed; the steps after it still ran. `err` is
+    /// the error name.
+    teardown_step_failed: struct { step: usize, err: []const u8 },
+    /// The teardown took longer than allowed, so steps from `step` on did
+    /// not run.
+    teardown_timed_out: struct { step: usize },
 
     pub const serde = .{ .tag = .internal, .tag_field = "kind" };
 };

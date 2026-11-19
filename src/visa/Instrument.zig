@@ -33,7 +33,11 @@ pub fn init(rm: ViSession, vtable: *const loader.Vtable) Instrument {
     };
 }
 
-/// Opens the instrument session for the given VISA resource address.
+/// Opens the instrument session for the given VISA resource address and
+/// takes the instrument's exclusive lock: until the session is closed, no
+/// other session, of this process or of another VISA program such as NI MAX
+/// or a pyvisa script, can use the instrument. Fails with
+/// `error.InstrumentLocked`, without waiting, when another session holds it.
 pub fn open(
     self: *Instrument,
     allocator: std.mem.Allocator,
@@ -44,7 +48,12 @@ pub fn open(
     defer allocator.free(resource_addr_z);
 
     self.options = options;
-    try bindings.checkStatus(self.vtable.viOpen(self.rm, resource_addr_z.ptr, c.VI_NULL, c.VI_NULL, &self.instrument));
+    const locked = self.vtable.viOpen(self.rm, resource_addr_z.ptr, c.VI_EXCLUSIVE_LOCK, c.VI_TMO_IMMEDIATE, &self.instrument);
+    switch (locked) {
+        // A VISA implementation that cannot lock this kind of resource.
+        c.VI_ERROR_NSUP_OPER => try bindings.checkStatus(self.vtable.viOpen(self.rm, resource_addr_z.ptr, c.VI_NO_LOCK, c.VI_TMO_IMMEDIATE, &self.instrument)),
+        else => try bindings.checkStatus(locked),
+    }
     self.applyOptions() catch |err| {
         self.close(self.instrument) catch {};
         return err;

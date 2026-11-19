@@ -73,7 +73,7 @@ fn dispatch(
     cli_diag.subcommand = command;
     switch (command) {
         .run => try run.handle(allocator, io, &iter),
-        .repl => try repl.handle(allocator, io, &iter),
+        .repl => try repl.handle(allocator, io, environ, &iter),
         .submit => try submit.handle(allocator, io, environ, &iter),
         .ps => try ps.handle(allocator, io, environ, &iter),
         .attach => try attach.handle(allocator, io, environ, &iter),

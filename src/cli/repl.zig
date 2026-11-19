@@ -2,6 +2,7 @@ const std = @import("std");
 const clap = @import("clap");
 const operor = @import("operor");
 const args_mod = @import("args.zig");
+const daemon_client = @import("daemon_client.zig");
 
 /// Parser table for the `repl` command.
 const parsers = .{
@@ -19,8 +20,11 @@ const params = clap.parseParamsComptime(
 /// Parsed result type for the `repl` command.
 const Args = clap.ResultEx(clap.Help, &params, parsers);
 
-/// Parses and executes the `repl` command.
-pub fn handle(allocator: std.mem.Allocator, io: std.Io, iter: *std.process.Args.Iterator) !void {
+/// Parses and executes the `repl` command. When operord is running, or the
+/// service manager starts it on demand, operord opens the instruments, so
+/// that the REPL never uses one that a run uses; otherwise this process
+/// opens them.
+pub fn handle(allocator: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, iter: *std.process.Args.Iterator) !void {
     var diag = clap.Diagnostic{};
     var res: Args = clap.parseEx(clap.Help, &params, parsers, iter, .{
         .allocator = allocator,
@@ -36,14 +40,53 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, iter: *std.process.Args.
         return;
     }
 
-    const resource_addr = res.args.resource;
-
-    var stdin_buffer: [operor.repl_stdin_buffer_bytes]u8 = undefined;
+    var stdin_buffer: [operor.repl.stdin_buffer_bytes]u8 = undefined;
     var stdin_reader = std.Io.File.stdin().reader(io, &stdin_buffer);
-
     var stdout_buffer: [1024]u8 = undefined;
     var stdout_writer = std.Io.File.stdout().writerStreaming(io, &stdout_buffer);
-    try operor.repl(allocator, io, resource_addr, res.args.@"visa-lib", &stdin_reader.interface, &stdout_writer.interface);
+    const in = &stdin_reader.interface;
+    const out = &stdout_writer.interface;
+    defer out.flush() catch {};
+    const resource = res.args.resource;
+    const visa_lib = res.args.@"visa-lib";
+
+    const location: daemon_client.Location = try .init(allocator, io, environ);
+    defer location.deinit(allocator);
+    var client = daemon_client.connectExisting(allocator, io, location) catch |err| switch (err) {
+        error.NotRunning => {
+            var env: operor.Env = .init(allocator, io, visa_lib);
+            defer env.deinit();
+            var renderer: operor.TextRenderer = .init(allocator, out, false);
+            defer renderer.deinit();
+            var backend: operor.repl.LocalBackend = try .init(allocator, &env, renderer.sink());
+            return operor.repl.run(allocator, io, &backend, resource, in, out);
+        },
+        else => |e| return e,
+    };
+    defer client.deinit();
+
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    const greeting = try daemon_client.hello(io, arena.allocator(), &client);
+    const daemon = args_mod.daemon_exe_name;
+    if (visa_lib != null) printWarning(io, "{s} is running and loads VISA itself, so --visa-lib is ignored", .{daemon});
+    try out.print("Instruments are opened by {s} {s} (pid {d}).\n", .{ daemon, greeting.version, greeting.pid });
+
+    var backend: operor.repl.RemoteBackend = .{ .gpa = allocator, .client = &client };
+    operor.repl.run(allocator, io, &backend, resource, in, out) catch |err| switch (err) {
+        error.Disconnected => {
+            out.flush() catch {};
+            return daemon_client.printError(io, "lost the connection to {s}", .{daemon});
+        },
+        else => |e| return e,
+    };
+}
+
+fn printWarning(io: std.Io, comptime format: []const u8, args: anytype) void {
+    var buffer: [256]u8 = undefined;
+    var stderr = std.Io.File.stderr().writerStreaming(io, &buffer);
+    stderr.interface.print(operor.tty.warning_prefix ++ format ++ "\n", args) catch {};
+    stderr.interface.flush() catch {};
 }
 
 test "main parses repl command with resource flag" {

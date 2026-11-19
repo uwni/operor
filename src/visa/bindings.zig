@@ -33,6 +33,9 @@ pub const Error = error{
     TimeoutError,
     InvalidSession,
     ResourceNotFound,
+    /// Another session, of this process or of another VISA program, holds
+    /// the instrument's exclusive lock.
+    InstrumentLocked,
 };
 
 pub const Termination = instrument.Termination;
@@ -47,6 +50,7 @@ pub fn checkStatus(status: ViStatus) Error!void {
         c.VI_ERROR_CONN_LOST => Error.ConnectionError,
         c.VI_ERROR_INV_OBJECT => Error.InvalidSession,
         c.VI_ERROR_RSRC_NFOUND, c.VI_ERROR_INV_RSRC_NAME => Error.ResourceNotFound,
+        c.VI_ERROR_RSRC_LOCKED => Error.InstrumentLocked,
         else => Error.VisaError,
     };
 }

@@ -100,8 +100,17 @@ fn precompileInternal(
     // 3. Compile instrument metadata from loaded adapters.
     var precompiled_instruments = try precompileInstruments(arena, recipe, loaded_adapters);
 
-    // 3-5. Normalize tasks and steps, resolving commands and validating arguments.
-    const tasks = try steps_mod.precompileTasks(scratch_alloc, arena, recipe, &slot_map, loaded_adapters, &precompiled_instruments, reporter);
+    // 3-5. Normalize tasks and steps, resolving commands and validating
+    // arguments; the teardown's steps too, so that both are diagnosed.
+    const tasks = steps_mod.precompileTasks(scratch_alloc, arena, recipe, &slot_map, loaded_adapters, &precompiled_instruments, reporter) catch |err| switch (err) {
+        error.AnalysisFail => null,
+        else => return err,
+    };
+    const teardown = steps_mod.precompileSteps(scratch_alloc, arena, recipe.teardown orelse &.{}, &slot_map, loaded_adapters, &precompiled_instruments, .{ .teardown = true }, reporter) catch |err| switch (err) {
+        error.AnalysisFail => null,
+        else => return err,
+    };
+    if (tasks == null or teardown == null) return error.AnalysisFail;
 
     // 6. Validate and resolve pipeline record and echo configuration.
     const record_resolution = try pipeline_mod.resolvePipelineConfig(scratch_alloc, arena, recipe, &slot_map, reporter);
@@ -123,7 +132,8 @@ fn precompileInternal(
     return .{
         .arena = result_arena,
         .instruments = precompiled_instruments,
-        .tasks = tasks,
+        .tasks = tasks.?,
+        .teardown = teardown.?,
         .pipeline = record_resolution.pipeline,
         .record_bindings = record_resolution.record_bindings,
         .echo_bindings = record_resolution.echo_bindings,
@@ -1276,6 +1286,49 @@ test "precompile diagnostic includes step context" {
     };
 
     return error.TestUnexpectedResult;
+}
+
+test "precompile diagnoses the teardown's steps along with the tasks'" {
+    const gpa = std.testing.allocator;
+
+    var workspace: testing.TestWorkspace = .init(gpa);
+    defer workspace.deinit();
+
+    try workspace.writeFile("adapters/psu0.yaml", vendor_psu_adapter);
+    try workspace.writeFile("recipes/teardown.yaml",
+        \\instruments:
+        \\  d1:
+        \\    adapter: psu0.yaml
+        \\    resource: "USB0::1::INSTR"
+        \\pipeline:
+        \\  record: all
+        \\tasks:
+        \\  - name: task
+        \\    steps:
+        \\      - call: d1.missing
+        \\teardown:
+        \\  - call: d1.set_voltage
+        \\    args:
+        \\      voltage: 0
+        \\      channels: [1]
+        \\  - call: d1.off
+    );
+
+    const adapter_dir = try workspace.realpathAlloc("adapters");
+    defer gpa.free(adapter_dir);
+    const recipe_path = try workspace.realpathAlloc("recipes/teardown.yaml");
+    defer gpa.free(recipe_path);
+
+    var dir = try std.Io.Dir.openDirAbsolute(std.testing.io, adapter_dir, .{});
+    defer dir.close(std.testing.io);
+
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+
+    try std.testing.expectError(error.AnalysisFail, precompilePath(gpa, std.testing.io, recipe_path, dir, &out.writer));
+    try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "at task 0 step 0"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "at teardown step 1"));
+    try std.testing.expect(!std.mem.containsAtLeast(u8, out.written(), 1, "teardown step 0"));
 }
 
 test "precompile compute step" {

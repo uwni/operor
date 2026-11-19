@@ -1,8 +1,18 @@
+//! `operor repl`: a prompt for sending commands to instruments by hand. The
+//! instruments are reached through a backend: `LocalBackend` opens them in
+//! this process, and `RemoteBackend` has operord open them as interactive
+//! sessions, so that no run of operord uses them at the same time.
 const std = @import("std");
+const protocol = @import("protocol");
 const tty = @import("tty.zig");
-const visa = @import("visa/root.zig");
+const TextRenderer = @import("executor/TextRenderer.zig");
+const Termination = @import("instrument.zig").Termination;
 const repl_parser = @import("repl/parser.zig");
 const LineEditor = @import("repl/LineEditor.zig");
+
+pub const LocalBackend = @import("repl/LocalBackend.zig");
+pub const RemoteBackend = @import("repl/RemoteBackend.zig");
+
 const repl_prompt = tty.styledText("repl> ", .{.aqua});
 const err_label = tty.styledText("error:", .{.red});
 const repl_whitespace = repl_parser.whitespace;
@@ -12,243 +22,189 @@ const Command = repl_parser.Command;
 const ParseError = repl_parser.ParseError;
 const parseCommand = repl_parser.parseCommand;
 const isValidName = repl_parser.isValidName;
+const Settings = protocol.api.SessionSettings;
 
 /// Recommended stdin buffer size for line-oriented REPL input.
 pub const stdin_buffer_bytes: usize = LineEditor.repl_max_line_bytes + 1;
 
-/// Configurable instrument settings exposed by the `set` command.
-const Setting = enum {
-    timeout_ms,
-    read_termination,
-    write_termination,
-    query_delay_ms,
-    chunk_size,
-
-    const map = std.StaticStringMap(Setting).initComptime(.{
-        .{ "timeout_ms", .timeout_ms },
-        .{ "read_termination", .read_termination },
-        .{ "write_termination", .write_termination },
-        .{ "query_delay_ms", .query_delay_ms },
-        .{ "chunk_size", .chunk_size },
-    });
-
-    fn parse(key: []const u8) ?Setting {
-        return map.get(key);
-    }
+/// Why an operation of a backend failed.
+///
+/// A backend reaches the instruments for the REPL. It has a `Handle` type
+/// for an open instrument, a `failure` field of this type, and these
+/// methods, which allocate what they return in `arena`:
+///
+///     list(backend, arena) ![]const []const u8
+///     open(backend, arena, resource) !Handle
+///     close(backend, *Handle) void
+///     write(backend, arena, *Handle, data) !void
+///     read(backend, arena, *Handle) ![]const u8
+///     query(backend, arena, *Handle, data) ![]const u8
+///     set(backend, arena, *Handle, Settings) !void
+///
+/// When an operation fails with `error.Failed`, `failure` says why, and the
+/// REPL prints it and carries on. Other errors end the REPL.
+pub const Failure = union(enum) {
+    /// Printed after "error:".
+    message: []const u8,
+    /// Printed the way `operor run` prints them.
+    events: []const protocol.event.Event,
 };
 
-const Termination = @import("instrument.zig").Termination;
-
-/// Tagged value for a parsed `set` command, ready for application.
-const SettingValue = union(Setting) {
-    timeout_ms: u32,
-    read_termination: Termination,
-    write_termination: Termination,
-    query_delay_ms: u32,
-    chunk_size: usize,
-};
-
-/// Opens a VISA resource manager and starts the interactive REPL loop.
+/// Reads commands from `reader` until `quit` or the end of the input, and
+/// runs them on the instruments that `backend` reaches. Opens `resource`
+/// first when it is given; when that fails, says why and returns
+/// `error.Diagnosed`.
 pub fn run(
-    allocator: std.mem.Allocator,
+    gpa: std.mem.Allocator,
     io: std.Io,
-    resource_addr: ?[]const u8,
-    visa_lib: ?[]const u8,
+    backend: anytype,
+    resource: ?[]const u8,
     reader: *std.Io.Reader,
     out: *std.Io.Writer,
 ) !void {
-    var visa_diag: visa.loader.LoadDiagnostic = undefined;
-    const vtable = visa.loader.load(visa_lib, &visa_diag) catch |err| {
-        out.writeAll(err_label ++ " ") catch {};
-        visa_diag.write(out, err) catch {};
-        return err;
-    };
-    var rm: visa.ResourceManager = try .init(&vtable);
-    defer rm.deinit();
+    var repl: Repl(@TypeOf(backend.*)) = .{ .gpa = gpa, .backend = backend };
+    defer repl.deinit();
+    defer out.flush() catch {};
 
-    var ctx = ReplContext{
-        .allocator = allocator,
-        .rm = &rm,
-    };
-    defer ctx.closeAll();
-
-    if (resource_addr) |addr| {
-        const name = try ctx.openConnection(addr, null);
+    if (resource) |addr| {
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        const name = repl.open(arena.allocator(), addr, null) catch |err| switch (err) {
+            error.Failed => {
+                try printFailure(out, backend.failure);
+                return error.Diagnosed;
+            },
+            else => |e| return e,
+        };
         try out.print(comptime tty.styledText("Connected to {s} ({s})", .{.green}) ++ "\n", .{ addr, name });
     }
 
-    try printHelp(out, ctx.state());
+    try printHelp(out, repl.state());
     try out.flush();
-    defer out.flush() catch {};
-    if ((std.Io.File.stdin().isTty(io) catch false)) {
-        var editor = LineEditor.init(allocator, std.Io.File.stdin(), out);
+    if (std.Io.File.stdin().isTty(io) catch false) {
+        var editor = LineEditor.init(gpa, std.Io.File.stdin(), out);
         defer editor.deinit();
-        try runLoop(allocator, reader, out, &ctx, &editor);
+        try runLoop(gpa, reader, out, &repl, &editor);
     } else {
-        try runLoop(allocator, reader, out, &ctx, null);
+        try runLoop(gpa, reader, out, &repl, null);
     }
 }
 
-/// A named connection to a VISA instrument.
-const NamedConnection = struct {
-    name: []u8,
-    addr: []u8,
-    instrument: visa.Instrument,
-    /// Write termination override. Null means no termination.
-    write_termination: ?Termination = null,
-};
+/// The REPL's open instruments, each under a name, and the selected one.
+fn Repl(comptime Backend: type) type {
+    return struct {
+        const Self = @This();
 
-/// Production REPL context wrapping a VISA resource manager and multiple instruments.
-const ReplContext = struct {
-    allocator: std.mem.Allocator,
-    rm: *visa.ResourceManager,
-    connections: std.ArrayList(NamedConnection) = .empty,
-    selected: ?usize = null,
-    next_id: usize = 1,
+        gpa: std.mem.Allocator,
+        backend: *Backend,
+        connections: std.ArrayList(Connection) = .empty,
+        selected: ?usize = null,
+        /// Number of the next automatic name, `d<n>`.
+        next_id: usize = 1,
 
-    fn state(self: *const ReplContext) State {
-        if (self.selected != null) return .selected;
-        if (self.connections.items.len > 0) return .connected;
-        return .disconnected;
-    }
-
-    fn selectedName(self: *const ReplContext) ?[]const u8 {
-        if (self.selected) |idx| return self.connections.items[idx].name;
-        return null;
-    }
-
-    fn openConnection(self: *ReplContext, addr: []const u8, name: ?[]const u8) ![]const u8 {
-        var inst: visa.Instrument = .init(self.rm.session, self.rm.vtable);
-        try inst.open(self.allocator, addr, .{});
-        errdefer inst.deinit();
-        const addr_copy = try self.allocator.dupe(u8, addr);
-        errdefer self.allocator.free(addr_copy);
-        const name_copy = if (name) |n|
-            try self.allocator.dupe(u8, n)
-        else blk: {
-            const auto = try self.allocator.print("d{d}", .{self.next_id});
-            self.next_id += 1;
-            break :blk auto;
+        const Connection = struct {
+            name: []u8,
+            resource: []u8,
+            handle: Backend.Handle,
         };
-        errdefer self.allocator.free(name_copy);
-        try self.connections.append(self.allocator, .{ .name = name_copy, .addr = addr_copy, .instrument = inst });
-        if (self.selected == null) self.selected = self.connections.items.len - 1;
-        return name_copy;
-    }
 
-    fn closeByName(self: *ReplContext, target: []const u8) bool {
-        for (self.connections.items, 0..) |conn, i| {
-            if (std.mem.eql(u8, conn.name, target)) {
-                if (self.selected) |sel| {
-                    if (sel == i) {
-                        self.selected = null;
-                    } else if (sel > i) {
-                        self.selected = sel - 1;
-                    }
+        fn deinit(self: *Self) void {
+            for (self.connections.items) |*connection| self.free(connection);
+            self.connections.deinit(self.gpa);
+            self.* = undefined;
+        }
+
+        fn state(self: *const Self) State {
+            if (self.selected != null) return .selected;
+            if (self.connections.items.len > 0) return .connected;
+            return .disconnected;
+        }
+
+        fn selectedName(self: *const Self) ?[]const u8 {
+            const index = self.selected orelse return null;
+            return self.connections.items[index].name;
+        }
+
+        fn handle(self: *Self, index: usize) *Backend.Handle {
+            return &self.connections.items[index].handle;
+        }
+
+        /// Opens `resource` under `name`, or else under the next free name
+        /// `d<n>`, and selects it when nothing is selected. Returns the name.
+        fn open(self: *Self, arena: std.mem.Allocator, resource: []const u8, name: ?[]const u8) ![]const u8 {
+            try self.connections.ensureUnusedCapacity(self.gpa, 1);
+            const owned_resource = try self.gpa.dupe(u8, resource);
+            errdefer self.gpa.free(owned_resource);
+            var opened = try self.backend.open(arena, resource);
+            errdefer self.backend.close(&opened);
+            const owned_name = if (name) |n| try self.gpa.dupe(u8, n) else try self.automaticName();
+            self.connections.appendAssumeCapacity(.{ .name = owned_name, .resource = owned_resource, .handle = opened });
+            if (self.selected == null) self.selected = self.connections.items.len - 1;
+            return owned_name;
+        }
+
+        /// The next name `d<n>` that no connection has.
+        fn automaticName(self: *Self) ![]u8 {
+            while (true) {
+                const name = try self.gpa.print("d{d}", .{self.next_id});
+                self.next_id += 1;
+                if (self.find(name) == null) return name;
+                self.gpa.free(name);
+            }
+        }
+
+        fn close(self: *Self, index: usize) void {
+            if (self.selected) |selected| {
+                if (selected == index) {
+                    self.selected = null;
+                } else if (selected > index) {
+                    self.selected = selected - 1;
                 }
-                var removed = self.connections.orderedRemove(i);
-                removed.instrument.deinit();
-                self.allocator.free(removed.addr);
-                self.allocator.free(removed.name);
-                return true;
             }
+            var connection = self.connections.orderedRemove(index);
+            self.free(&connection);
         }
-        return false;
-    }
 
-    fn closeAll(self: *ReplContext) void {
-        for (self.connections.items) |*conn| {
-            conn.instrument.deinit();
-            self.allocator.free(conn.addr);
-            self.allocator.free(conn.name);
+        fn free(self: *Self, connection: *Connection) void {
+            self.backend.close(&connection.handle);
+            self.gpa.free(connection.name);
+            self.gpa.free(connection.resource);
         }
-        self.connections.deinit(self.allocator);
-        self.selected = null;
-    }
 
-    fn findByName(self: *const ReplContext, target: []const u8) ?usize {
-        for (self.connections.items, 0..) |conn, i| {
-            if (std.mem.eql(u8, conn.name, target)) return i;
-        }
-        return null;
-    }
-
-    fn findByAddr(self: *const ReplContext, addr: []const u8) ?usize {
-        for (self.connections.items, 0..) |conn, i| {
-            if (std.mem.eql(u8, conn.addr, addr)) return i;
-        }
-        return null;
-    }
-
-    fn selectByName(self: *ReplContext, target: []const u8) bool {
-        for (self.connections.items, 0..) |conn, i| {
-            if (std.mem.eql(u8, conn.name, target)) {
-                self.selected = i;
-                return true;
+        fn find(self: *const Self, name: []const u8) ?usize {
+            for (self.connections.items, 0..) |connection, i| {
+                if (std.mem.eql(u8, connection.name, name)) return i;
             }
+            return null;
         }
-        return false;
-    }
 
-    fn listResources(self: *ReplContext, allocator: std.mem.Allocator) !visa.ResourceList {
-        return self.rm.listResources(allocator);
-    }
-
-    fn writeAt(self: *ReplContext, idx: usize, payload: []const u8) !void {
-        var conn = &self.connections.items[idx];
-        if (conn.write_termination) |wt| {
-            const suffix = wt.constSlice();
-            const full = try self.allocator.alloc(u8, payload.len + suffix.len);
-            defer self.allocator.free(full);
-            @memcpy(full[0..payload.len], payload);
-            @memcpy(full[payload.len..][0..suffix.len], suffix);
-            return conn.instrument.write(full);
+        fn findResource(self: *const Self, resource: []const u8) ?usize {
+            for (self.connections.items, 0..) |connection, i| {
+                if (std.mem.eql(u8, connection.resource, resource)) return i;
+            }
+            return null;
         }
-        return conn.instrument.write(payload);
-    }
-
-    fn readAt(self: *ReplContext, allocator: std.mem.Allocator, idx: usize) ![]u8 {
-        return self.connections.items[idx].instrument.readToOwned(allocator);
-    }
-
-    fn queryAt(self: *ReplContext, allocator: std.mem.Allocator, idx: usize, payload: []const u8) ![]u8 {
-        try self.writeAt(idx, payload);
-        try self.connections.items[idx].instrument.waitQueryDelay();
-        return self.readAt(allocator, idx);
-    }
-
-    fn applyOption(self: *ReplContext, _: std.mem.Allocator, idx: usize, sv: SettingValue) !void {
-        var conn = &self.connections.items[idx];
-        switch (sv) {
-            .timeout_ms => |v| {
-                conn.instrument.options.timeout_ms = v;
-                try conn.instrument.applyOptions();
-            },
-            .read_termination => |v| {
-                conn.instrument.options.read_termination = v;
-                try conn.instrument.applyOptions();
-            },
-            .write_termination => |v| conn.write_termination = v,
-            .query_delay_ms => |v| conn.instrument.options.query_delay_ms = v,
-            .chunk_size => |v| conn.instrument.options.chunk_size = v,
-        }
-    }
-};
+    };
+}
 
 /// Runs the command prompt loop until EOF or a quit command is received.
 /// When `editor` is non-null, uses interactive line editing via tty;
 /// otherwise falls back to plain line-oriented reading from `reader`.
 fn runLoop(
-    allocator: std.mem.Allocator,
+    gpa: std.mem.Allocator,
     reader: *std.Io.Reader,
     out: *std.Io.Writer,
-    ctx: anytype,
+    repl: anytype,
     editor: ?*LineEditor,
 ) !void {
+    // Holds what one command allocates.
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
     var running = true;
     while (running) {
+        _ = arena.reset(.retain_capacity);
         var prompt_buf: [128]u8 = undefined;
-        const prompt = buildPrompt(ctx, &prompt_buf);
+        const prompt = buildPrompt(repl, &prompt_buf);
 
         const line: ?[]const u8 = if (editor) |ed|
             try ed.editLine(prompt)
@@ -277,15 +233,18 @@ fn runLoop(
             continue;
         };
 
-        running = executeCommand(allocator, ctx, command, reader, out) catch |err| {
-            try out.print(err_label ++ " {any}\n", .{err});
-            continue;
+        running = executeCommand(arena.allocator(), repl, command, reader, out) catch |err| switch (err) {
+            error.Failed => {
+                try printFailure(out, repl.backend.failure);
+                continue;
+            },
+            else => |e| return e,
         };
     }
 }
 
-fn buildPrompt(ctx: anytype, buf: []u8) []const u8 {
-    if (ctx.selectedName()) |name| {
+fn buildPrompt(repl: anytype, buf: []u8) []const u8 {
+    if (repl.selectedName()) |name| {
         return std.mem.print(buf, comptime tty.styledText("repl[{s}]> ", .{.aqua}), .{
             name,
         }) catch repl_prompt;
@@ -295,30 +254,30 @@ fn buildPrompt(ctx: anytype, buf: []u8) []const u8 {
 
 /// Executes one parsed command and returns whether the REPL should continue running.
 fn executeCommand(
-    allocator: std.mem.Allocator,
-    ctx: anytype,
+    arena: std.mem.Allocator,
+    repl: anytype,
     command: Command,
     reader: *std.Io.Reader,
     out: *std.Io.Writer,
 ) !bool {
     switch (command) {
-        .help => try printHelp(out, ctx.state()),
+        .help => try printHelp(out, repl.state()),
         .quit => return false,
-        .list => try handleList(allocator, ctx, out),
-        .open => |o| try handleOpen(allocator, ctx, o, reader, out),
-        .close => |name| try handleClose(ctx, name, out),
-        .select => |name| try handleSelect(ctx, name, out),
-        .write => |w| try handleWrite(ctx, w.target, w.payload, out),
-        .read => |target| try handleRead(allocator, ctx, target, out),
-        .query => |q| try handleQuery(allocator, ctx, q.target, q.payload, out),
-        .set => |s| try handleSet(allocator, ctx, s.target, s.payload, out),
+        .list => try handleList(arena, repl, out),
+        .open => |o| try handleOpen(arena, repl, o, reader, out),
+        .close => |name| try handleClose(repl, name, out),
+        .select => |name| try handleSelect(repl, name, out),
+        .write => |w| try handleWrite(arena, repl, w.target, w.payload, out),
+        .read => |target| try handleRead(arena, repl, target, out),
+        .query => |q| try handleQuery(arena, repl, q.target, q.payload, out),
+        .set => |s| try handleSet(arena, repl, s.target, s.payload, out),
     }
     return true;
 }
 
 fn handleOpen(
-    allocator: std.mem.Allocator,
-    ctx: anytype,
+    arena: std.mem.Allocator,
+    repl: anytype,
     args: Open,
     reader: *std.Io.Reader,
     out: *std.Io.Writer,
@@ -328,133 +287,118 @@ fn handleOpen(
             try out.print(err_label ++ " invalid name '{s}'; use [a-zA-Z][a-zA-Z0-9_]*, must not be a command name\n", .{n});
             return;
         }
-        if (ctx.findByName(n) != null) {
+        if (repl.find(n) != null) {
             try out.print(err_label ++ " name '{s}' is already in use\n", .{n});
             return;
         }
     }
-    if (args.addr) |addr| {
-        if (ctx.findByAddr(addr) != null) {
-            try out.print(err_label ++ " already connected to {s}\n", .{addr});
-            return;
-        }
-        const name = try ctx.openConnection(addr, args.name);
-        try out.print(comptime tty.styledText("Connected to {s} ({s})", .{.green}) ++ "\n", .{ addr, name });
+    const resource = args.addr orelse try pickResource(arena, repl, reader, out) orelse return;
+    if (repl.findResource(resource) != null) {
+        try out.print(err_label ++ " already connected to {s}\n", .{resource});
         return;
     }
-    // Interactive mode: scan and prompt for index.
-    const count = try printOpenCandidates(allocator, ctx, out);
-    if (count == 0) return;
+    const name = try repl.open(arena, resource, args.name);
+    try out.print(comptime tty.styledText("Connected to {s} ({s})", .{.green}) ++ "\n", .{ resource, name });
+}
+
+/// Lists the instruments that are not connected, numbered, and asks for the
+/// number of the one to open. Returns null when there is nothing to open or
+/// the answer is not a number on the list, which it says.
+fn pickResource(arena: std.mem.Allocator, repl: anytype, reader: *std.Io.Reader, out: *std.Io.Writer) !?[]const u8 {
+    const resources = try repl.backend.list(arena);
+    if (resources.len == 0) {
+        try out.writeAll("No instruments found.\n");
+        return null;
+    }
+    var candidates: std.ArrayList([]const u8) = .empty;
+    for (resources) |resource| {
+        if (repl.findResource(resource) != null) continue;
+        try candidates.append(arena, resource);
+        try out.print("  {d}) {s}\n", .{ candidates.items.len, resource });
+    }
+    if (candidates.items.len == 0) {
+        try out.writeAll("All instruments already connected.\n");
+        return null;
+    }
+
     try out.writeAll("Enter index: ");
     try out.flush();
-    const idx_line = readLine(reader) catch |err| switch (err) {
+    const line = readLine(reader) catch |err| switch (err) {
         error.ReadFailed => return error.ReadFailed,
         error.StreamTooLong => {
             try out.writeAll(err_label ++ " input too long\n");
-            return;
+            return null;
         },
-    } orelse return;
-    const idx_trimmed = std.mem.trim(u8, idx_line, repl_whitespace);
-    const index = std.fmt.parseInt(usize, idx_trimmed, 10) catch {
+    } orelse return null;
+    const index = std.fmt.parseInt(usize, std.mem.trim(u8, line, repl_whitespace), 10) catch {
         try out.writeAll(err_label ++ " invalid index\n");
-        return;
+        return null;
     };
-    if (index == 0 or index > count) {
+    if (index == 0 or index > candidates.items.len) {
         try out.writeAll(err_label ++ " index out of range\n");
-        return;
+        return null;
     }
-    var resources = try ctx.listResources(allocator);
-    defer resources.deinit();
-    // Map the user index to the nth unconnected resource.
-    var n: usize = 0;
-    var addr: ?[]const u8 = null;
-    for (resources.items) |resource| {
-        if (ctx.findByAddr(resource) != null) continue;
-        n += 1;
-        if (n == index) {
-            addr = resource;
-            break;
-        }
-    }
-    const target_addr = addr orelse {
-        try out.writeAll(err_label ++ " instrument list changed; try again\n");
-        return;
-    };
-    const name = try ctx.openConnection(target_addr, args.name);
-    try out.print(comptime tty.styledText("Connected to {s} ({s})", .{.green}) ++ "\n", .{ target_addr, name });
+    return candidates.items[index - 1];
 }
 
-fn handleClose(ctx: anytype, target: ?[]const u8, out: *std.Io.Writer) !void {
-    if (target) |name| {
-        if (!ctx.closeByName(name)) {
-            try out.print(err_label ++ " unknown connection '{s}'\n", .{name});
-            return;
-        }
-        try out.print("Disconnected from {s}.\n", .{name});
+fn handleClose(repl: anytype, target: ?[]const u8, out: *std.Io.Writer) !void {
+    const index = if (target) |name| repl.find(name) orelse {
+        try out.print(err_label ++ " unknown connection '{s}'\n", .{name});
         return;
-    }
-    // Close selected — save name before freeing.
-    const sel = ctx.selectedName() orelse {
+    } else repl.selected orelse {
         try out.writeAll(err_label ++ " no instrument selected; use 'close <name>'\n");
         return;
     };
-    var name_buf: [64]u8 = undefined;
-    const len = @min(sel.len, name_buf.len);
-    @memcpy(name_buf[0..len], sel[0..len]);
-    _ = ctx.closeByName(name_buf[0..len]);
-    try out.print("Disconnected from {s}.\n", .{name_buf[0..len]});
+    try out.print("Disconnected from {s}.\n", .{repl.connections.items[index].name});
+    repl.close(index);
 }
 
-fn handleSelect(ctx: anytype, target: ?[]const u8, out: *std.Io.Writer) !void {
+fn handleSelect(repl: anytype, target: ?[]const u8, out: *std.Io.Writer) !void {
     const name = target orelse {
-        ctx.selected = null;
+        repl.selected = null;
         try out.writeAll("Deselected.\n");
         return;
     };
-    if (!ctx.selectByName(name)) {
+    repl.selected = repl.find(name) orelse {
         try out.print(err_label ++ " unknown connection '{s}'\n", .{name});
         return;
-    }
+    };
     try out.print("Selected {s}.\n", .{name});
 }
 
 const no_target_msg = err_label ++ " no instrument selected; use 'select <name>' or '<name>.command ...'\n";
 
-fn resolveTarget(ctx: anytype, target: ?[]const u8, out: *std.Io.Writer) !?usize {
+fn resolveTarget(repl: anytype, target: ?[]const u8, out: *std.Io.Writer) !?usize {
     if (target) |name| {
-        return ctx.findByName(name) orelse {
+        return repl.find(name) orelse {
             try out.print(err_label ++ " unknown connection '{s}'\n", .{name});
             return null;
         };
     }
-    return ctx.selected orelse {
+    return repl.selected orelse {
         try out.writeAll(no_target_msg);
         return null;
     };
 }
 
-fn handleWrite(ctx: anytype, target: ?[]const u8, payload: []const u8, out: *std.Io.Writer) !void {
-    const idx = try resolveTarget(ctx, target, out) orelse return;
-    try ctx.writeAt(idx, payload);
+fn handleWrite(arena: std.mem.Allocator, repl: anytype, target: ?[]const u8, payload: []const u8, out: *std.Io.Writer) !void {
+    const index = try resolveTarget(repl, target, out) orelse return;
+    try repl.backend.write(arena, repl.handle(index), payload);
     try out.writeAll("ok\n");
 }
 
-fn handleRead(allocator: std.mem.Allocator, ctx: anytype, target: ?[]const u8, out: *std.Io.Writer) !void {
-    const idx = try resolveTarget(ctx, target, out) orelse return;
-    const response = try ctx.readAt(allocator, idx);
-    defer allocator.free(response);
-    try printResponse(out, response);
+fn handleRead(arena: std.mem.Allocator, repl: anytype, target: ?[]const u8, out: *std.Io.Writer) !void {
+    const index = try resolveTarget(repl, target, out) orelse return;
+    try printResponse(out, try repl.backend.read(arena, repl.handle(index)));
 }
 
-fn handleQuery(allocator: std.mem.Allocator, ctx: anytype, target: ?[]const u8, payload: []const u8, out: *std.Io.Writer) !void {
-    const idx = try resolveTarget(ctx, target, out) orelse return;
-    const response = try ctx.queryAt(allocator, idx, payload);
-    defer allocator.free(response);
-    try printResponse(out, response);
+fn handleQuery(arena: std.mem.Allocator, repl: anytype, target: ?[]const u8, payload: []const u8, out: *std.Io.Writer) !void {
+    const index = try resolveTarget(repl, target, out) orelse return;
+    try printResponse(out, try repl.backend.query(arena, repl.handle(index), payload));
 }
 
-fn handleSet(allocator: std.mem.Allocator, ctx: anytype, target: ?[]const u8, payload: []const u8, out: *std.Io.Writer) !void {
-    const idx = try resolveTarget(ctx, target, out) orelse return;
+fn handleSet(arena: std.mem.Allocator, repl: anytype, target: ?[]const u8, payload: []const u8, out: *std.Io.Writer) !void {
+    const index = try resolveTarget(repl, target, out) orelse return;
     const space = std.mem.indexOfAny(u8, payload, repl_whitespace) orelse {
         try out.writeAll(err_label ++ " usage: set <key> <value>\n");
         return;
@@ -465,39 +409,35 @@ fn handleSet(allocator: std.mem.Allocator, ctx: anytype, target: ?[]const u8, pa
         try out.writeAll(err_label ++ " usage: set <key> <value>\n");
         return;
     }
-    const setting = Setting.parse(key) orelse {
+    const setting = std.meta.stringToEnum(std.meta.FieldEnum(Settings), key) orelse {
         try out.print(err_label ++ " unknown setting '{s}'\n", .{key});
         return;
     };
-    const sv: SettingValue = switch (setting) {
-        .timeout_ms => .{ .timeout_ms = std.fmt.parseInt(u32, raw_value, 10) catch {
-            try out.print(err_label ++ " invalid integer '{s}'\n", .{raw_value});
-            return;
-        } },
-        .query_delay_ms => .{ .query_delay_ms = std.fmt.parseInt(u32, raw_value, 10) catch {
-            try out.print(err_label ++ " invalid integer '{s}'\n", .{raw_value});
-            return;
-        } },
-        .chunk_size => .{ .chunk_size = std.fmt.parseInt(usize, raw_value, 10) catch {
-            try out.print(err_label ++ " invalid integer '{s}'\n", .{raw_value});
-            return;
-        } },
-        .read_termination, .write_termination => blk: {
-            const t = unescape(raw_value) catch |err| {
-                const msg = switch (err) {
-                    error.InvalidEscape => "invalid escape sequence",
-                    error.Overflow => "termination too long (max 4 bytes)",
-                };
-                try out.print(err_label ++ " {s}: '{s}'\n", .{ msg, raw_value });
-                return;
+    var settings: Settings = .{};
+    switch (setting) {
+        inline else => |field| {
+            const Value = @typeInfo(@FieldType(Settings, @tagName(field))).optional.child;
+            @field(settings, @tagName(field)) = switch (Value) {
+                u32 => std.fmt.parseInt(u32, raw_value, 10) catch {
+                    try out.print(err_label ++ " invalid integer '{s}'\n", .{raw_value});
+                    return;
+                },
+                []const u8 => termination: {
+                    const parsed = unescape(raw_value) catch |err| {
+                        const msg = switch (err) {
+                            error.InvalidEscape => "invalid escape sequence",
+                            error.Overflow => "termination too long (max 4 bytes)",
+                        };
+                        try out.print(err_label ++ " {s}: '{s}'\n", .{ msg, raw_value });
+                        return;
+                    };
+                    break :termination try arena.dupe(u8, parsed.constSlice());
+                },
+                else => @compileError("no parser for setting " ++ @tagName(field)),
             };
-            break :blk if (setting == .read_termination)
-                .{ .read_termination = t }
-            else
-                .{ .write_termination = t };
         },
-    };
-    try ctx.applyOption(allocator, idx, sv);
+    }
+    try repl.backend.set(arena, repl.handle(index), settings);
     try out.writeAll("ok\n");
 }
 
@@ -524,47 +464,24 @@ fn unescape(input: []const u8) error{ InvalidEscape, Overflow }!Termination {
 
 /// Handles the `list` command: shows all resources without numbering.
 /// Connected resources display their name; selected one is highlighted.
-fn handleList(allocator: std.mem.Allocator, ctx: anytype, out: *std.Io.Writer) !void {
-    var resources = try ctx.listResources(allocator);
-    defer resources.deinit();
-    if (resources.items.len == 0) {
+fn handleList(arena: std.mem.Allocator, repl: anytype, out: *std.Io.Writer) !void {
+    const resources = try repl.backend.list(arena);
+    if (resources.len == 0) {
         try out.writeAll("No instruments found.\n");
         return;
     }
-    for (resources.items) |resource| {
-        if (ctx.findByAddr(resource)) |ci| {
-            const conn = ctx.connections.items[ci];
-            const is_selected = if (ctx.selected) |sel| sel == ci else false;
-            if (is_selected) {
-                try out.print("  " ++ comptime tty.styledText("{s}) {s}", .{ .bold, .green }) ++ "\n", .{ conn.name, resource });
-            } else {
-                try out.print("  " ++ comptime tty.styledText("{s}) {s}", .{.yellow}) ++ "\n", .{ conn.name, resource });
-            }
-        } else {
+    for (resources) |resource| {
+        const index = repl.findResource(resource) orelse {
             try out.print("  {s}\n", .{resource});
+            continue;
+        };
+        const name = repl.connections.items[index].name;
+        if (repl.selected == index) {
+            try out.print("  " ++ comptime tty.styledText("{s}) {s}", .{ .bold, .green }) ++ "\n", .{ name, resource });
+        } else {
+            try out.print("  " ++ comptime tty.styledText("{s}) {s}", .{.yellow}) ++ "\n", .{ name, resource });
         }
     }
-}
-
-/// Scans for VISA resources and prints only unconnected ones, numbered for selection.
-/// Returns the count of displayed (unconnected) resources.
-fn printOpenCandidates(allocator: std.mem.Allocator, ctx: anytype, out: *std.Io.Writer) !usize {
-    var resources = try ctx.listResources(allocator);
-    defer resources.deinit();
-    if (resources.items.len == 0) {
-        try out.writeAll("No instruments found.\n");
-        return 0;
-    }
-    var count: usize = 0;
-    for (resources.items) |resource| {
-        if (ctx.findByAddr(resource) != null) continue;
-        count += 1;
-        try out.print("  {d}) {s}\n", .{ count, resource });
-    }
-    if (count == 0) {
-        try out.writeAll("All instruments already connected.\n");
-    }
-    return count;
 }
 
 /// Reads one newline-delimited command line from the REPL input stream.
@@ -579,6 +496,13 @@ fn readLine(reader: *std.Io.Reader) error{ ReadFailed, StreamTooLong }!?[]const 
             return error.StreamTooLong;
         },
     };
+}
+
+fn printFailure(out: *std.Io.Writer, failure: Failure) !void {
+    switch (failure) {
+        .message => |message| try out.print(err_label ++ " {s}\n", .{message}),
+        .events => |events| for (events) |ev| try TextRenderer.write(out, ev),
+    }
 }
 
 /// Prints the list of supported REPL commands based on connection state.
@@ -651,150 +575,108 @@ fn printResponse(out: *std.Io.Writer, response: []const u8) !void {
     }
 }
 
-/// Mock resource list for testing.
-const MockResourceList = struct {
-    items: []const []const u8,
-    fn deinit(_: *MockResourceList) void {}
-};
+/// A backend that records what the REPL sends, answers reads from a list,
+/// and fails to open the resources it is told to.
+const MockBackend = struct {
+    gpa: std.mem.Allocator,
+    resources: []const []const u8 = &.{},
+    responses: []const []const u8 = &.{},
+    next_response: usize = 0,
+    /// Resources that cannot be opened, with the failure.
+    unavailable: []const []const u8 = &.{},
+    writes: std.ArrayList(Write) = .empty,
+    /// Settings that were set, each with its strings owned.
+    settings: std.ArrayList(Settings) = .empty,
+    open_count: usize = 0,
+    failure: Failure = undefined,
 
-/// Test double used to exercise the REPL loop without a real VISA session.
-const MockContext = struct {
-    const MockConnection = struct { name: []u8, addr: []u8 };
-    const RecordedWrite = struct { target: []u8, payload: []u8 };
+    /// The resource, owned.
+    const Handle = []u8;
+    const Write = struct { resource: []u8, data: []u8 };
 
-    allocator: std.mem.Allocator,
-    writes: std.ArrayList(RecordedWrite) = .empty,
-    applied_settings: std.ArrayList(SettingValue) = .empty,
-    responses: []const []const u8,
-    read_index: usize = 0,
-    mock_resources: []const []const u8 = &.{},
-    connections: std.ArrayList(MockConnection) = .empty,
-    selected: ?usize = null,
-    next_id: usize = 1,
-
-    fn init(allocator: std.mem.Allocator, responses: []const []const u8) MockContext {
-        return .{
-            .allocator = allocator,
-            .responses = responses,
-        };
-    }
-
-    fn deinit(self: *MockContext) void {
-        for (self.writes.items) |item| {
-            self.allocator.free(item.target);
-            self.allocator.free(item.payload);
+    fn deinit(backend: *MockBackend) void {
+        for (backend.writes.items) |w| {
+            backend.gpa.free(w.resource);
+            backend.gpa.free(w.data);
         }
-        self.writes.deinit(self.allocator);
-        self.applied_settings.deinit(self.allocator);
-        for (self.connections.items) |conn| {
-            self.allocator.free(conn.name);
-            self.allocator.free(conn.addr);
+        backend.writes.deinit(backend.gpa);
+        for (backend.settings.items) |settings| {
+            if (settings.read_termination) |t| backend.gpa.free(t);
+            if (settings.write_termination) |t| backend.gpa.free(t);
         }
-        self.connections.deinit(self.allocator);
+        backend.settings.deinit(backend.gpa);
     }
 
-    fn state(self: *const MockContext) State {
-        if (self.selected != null) return .selected;
-        if (self.connections.items.len > 0) return .connected;
-        return .disconnected;
+    fn list(backend: *MockBackend, _: std.mem.Allocator) ![]const []const u8 {
+        return backend.resources;
     }
 
-    fn selectedName(self: *const MockContext) ?[]const u8 {
-        if (self.selected) |idx| return self.connections.items[idx].name;
-        return null;
-    }
-
-    fn openConnection(self: *MockContext, addr: []const u8, name: ?[]const u8) ![]const u8 {
-        const name_copy = if (name) |n|
-            try self.allocator.dupe(u8, n)
-        else blk: {
-            const auto = try self.allocator.print("d{d}", .{self.next_id});
-            self.next_id += 1;
-            break :blk auto;
-        };
-        errdefer self.allocator.free(name_copy);
-        const addr_copy = try self.allocator.dupe(u8, addr);
-        errdefer self.allocator.free(addr_copy);
-        try self.connections.append(self.allocator, .{ .name = name_copy, .addr = addr_copy });
-        if (self.selected == null) self.selected = self.connections.items.len - 1;
-        return name_copy;
-    }
-
-    fn closeByName(self: *MockContext, target: []const u8) bool {
-        for (self.connections.items, 0..) |conn, i| {
-            if (std.mem.eql(u8, conn.name, target)) {
-                if (self.selected) |sel| {
-                    if (sel == i) {
-                        self.selected = null;
-                    } else if (sel > i) {
-                        self.selected = sel - 1;
-                    }
-                }
-                const removed = self.connections.orderedRemove(i);
-                self.allocator.free(removed.addr);
-                self.allocator.free(removed.name);
-                return true;
+    fn open(backend: *MockBackend, _: std.mem.Allocator, resource: []const u8) !Handle {
+        for (backend.unavailable) |unavailable| {
+            if (std.mem.eql(u8, unavailable, resource)) {
+                backend.failure = .{ .message = "cannot open it: run 1 is using it" };
+                return error.Failed;
             }
         }
-        return false;
+        backend.open_count += 1;
+        return backend.gpa.dupe(u8, resource);
     }
 
-    fn findByName(self: *const MockContext, target: []const u8) ?usize {
-        for (self.connections.items, 0..) |conn, i| {
-            if (std.mem.eql(u8, conn.name, target)) return i;
+    fn close(backend: *MockBackend, handle: *Handle) void {
+        backend.open_count -= 1;
+        backend.gpa.free(handle.*);
+    }
+
+    fn write(backend: *MockBackend, _: std.mem.Allocator, handle: *Handle, data: []const u8) !void {
+        try backend.writes.ensureUnusedCapacity(backend.gpa, 1);
+        const resource = try backend.gpa.dupe(u8, handle.*);
+        errdefer backend.gpa.free(resource);
+        backend.writes.appendAssumeCapacity(.{ .resource = resource, .data = try backend.gpa.dupe(u8, data) });
+    }
+
+    fn read(backend: *MockBackend, _: std.mem.Allocator, _: *Handle) ![]const u8 {
+        if (backend.next_response == backend.responses.len) {
+            backend.failure = .{ .message = "the instrument did not answer in time" };
+            return error.Failed;
         }
-        return null;
+        defer backend.next_response += 1;
+        return backend.responses[backend.next_response];
     }
 
-    fn findByAddr(self: *const MockContext, addr: []const u8) ?usize {
-        for (self.connections.items, 0..) |conn, i| {
-            if (std.mem.eql(u8, conn.addr, addr)) return i;
-        }
-        return null;
+    fn query(backend: *MockBackend, arena: std.mem.Allocator, handle: *Handle, data: []const u8) ![]const u8 {
+        try backend.write(arena, handle, data);
+        return backend.read(arena, handle);
     }
 
-    fn selectByName(self: *MockContext, target: []const u8) bool {
-        for (self.connections.items, 0..) |conn, i| {
-            if (std.mem.eql(u8, conn.name, target)) {
-                self.selected = i;
-                return true;
-            }
-        }
-        return false;
-    }
-
-    fn listResources(self: *MockContext, _: std.mem.Allocator) !MockResourceList {
-        return .{ .items = self.mock_resources };
-    }
-
-    fn writeAt(self: *MockContext, idx: usize, payload: []const u8) !void {
-        const t = try self.allocator.dupe(u8, self.connections.items[idx].name);
-        errdefer self.allocator.free(t);
-        const p = try self.allocator.dupe(u8, payload);
-        errdefer self.allocator.free(p);
-        try self.writes.append(self.allocator, .{ .target = t, .payload = p });
-    }
-
-    fn readAt(self: *MockContext, allocator: std.mem.Allocator, _: usize) ![]u8 {
-        if (self.read_index >= self.responses.len) return error.EndOfStream;
-        const response = self.responses[self.read_index];
-        self.read_index += 1;
-        return try allocator.dupe(u8, response);
-    }
-
-    fn queryAt(self: *MockContext, allocator: std.mem.Allocator, idx: usize, payload: []const u8) ![]u8 {
-        try self.writeAt(idx, payload);
-        return self.readAt(allocator, idx);
-    }
-
-    fn applyOption(self: *MockContext, _: std.mem.Allocator, _: usize, sv: SettingValue) !void {
-        try self.applied_settings.append(self.allocator, sv);
+    fn set(backend: *MockBackend, _: std.mem.Allocator, _: *Handle, settings: Settings) !void {
+        var owned = settings;
+        if (settings.read_termination) |t| owned.read_termination = try backend.gpa.dupe(u8, t);
+        if (settings.write_termination) |t| owned.write_termination = try backend.gpa.dupe(u8, t);
+        try backend.settings.append(backend.gpa, owned);
     }
 };
+
+/// Runs the REPL on `input` with `backend` and returns what it printed.
+fn testRun(backend: *MockBackend, input: []const u8) ![]u8 {
+    const gpa = std.testing.allocator;
+    var reader: std.Io.Reader = .fixed(input);
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    {
+        var repl: Repl(MockBackend) = .{ .gpa = gpa, .backend = backend };
+        defer repl.deinit();
+        try runLoop(gpa, &reader, &out.writer, &repl, null);
+    }
+    // Every instrument the REPL opened was closed when it ended.
+    try std.testing.expectEqual(@as(usize, 0), backend.open_count);
+    return out.toOwnedSlice();
+}
 
 test "repl auto-selects first connection" {
     const gpa = std.testing.allocator;
-    const input =
+    var backend: MockBackend = .{ .gpa = gpa, .responses = &.{ "TEST,MODEL,123\n", "5.000\n" } };
+    defer backend.deinit();
+    const output = try testRun(&backend,
         \\open USB0::INSTR
         \\write CONF:VOLT 10
         \\query *IDN?
@@ -802,23 +684,14 @@ test "repl auto-selects first connection" {
         \\close
         \\quit
         \\
-    ;
+    );
+    defer gpa.free(output);
 
-    var reader = std.Io.Reader.fixed(input);
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-
-    var ctx: MockContext = .init(gpa, &.{ "TEST,MODEL,123\n", "5.000\n" });
-    defer ctx.deinit();
-
-    try runLoop(gpa, &reader, &out.writer, &ctx, null);
-
-    try std.testing.expectEqual(@as(usize, 2), ctx.writes.items.len);
-    try std.testing.expectEqualStrings("d1", ctx.writes.items[0].target);
-    try std.testing.expectEqualStrings("CONF:VOLT 10", ctx.writes.items[0].payload);
-    try std.testing.expectEqualStrings("d1", ctx.writes.items[1].target);
-    try std.testing.expectEqualStrings("*IDN?", ctx.writes.items[1].payload);
-    const output = out.written();
+    try std.testing.expectEqual(@as(usize, 2), backend.writes.items.len);
+    try std.testing.expectEqualStrings("USB0::INSTR", backend.writes.items[0].resource);
+    try std.testing.expectEqualStrings("CONF:VOLT 10", backend.writes.items[0].data);
+    try std.testing.expectEqualStrings("USB0::INSTR", backend.writes.items[1].resource);
+    try std.testing.expectEqualStrings("*IDN?", backend.writes.items[1].data);
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "Connected to USB0::INSTR (d1)"));
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "ok\n"));
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "TEST,MODEL,123\n"));
@@ -828,7 +701,9 @@ test "repl auto-selects first connection" {
 
 test "repl multi-connection with targeted commands" {
     const gpa = std.testing.allocator;
-    const input =
+    var backend: MockBackend = .{ .gpa = gpa, .responses = &.{"DMM,Model,123\n"} };
+    defer backend.deinit();
+    const output = try testRun(&backend,
         \\open USB0::INSTR as dmm
         \\open TCPIP0::1.1::INSTR as psu
         \\dmm.query *IDN?
@@ -837,27 +712,21 @@ test "repl multi-connection with targeted commands" {
         \\close dmm
         \\quit
         \\
-    ;
+    );
+    defer gpa.free(output);
 
-    var reader = std.Io.Reader.fixed(input);
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-
-    var ctx: MockContext = .init(gpa, &.{"DMM,Model,123\n"});
-    defer ctx.deinit();
-
-    try runLoop(gpa, &reader, &out.writer, &ctx, null);
-
-    try std.testing.expectEqual(@as(usize, 2), ctx.writes.items.len);
-    try std.testing.expectEqualStrings("dmm", ctx.writes.items[0].target);
-    try std.testing.expectEqualStrings("*IDN?", ctx.writes.items[0].payload);
-    try std.testing.expectEqualStrings("psu", ctx.writes.items[1].target);
-    try std.testing.expectEqualStrings("VOLT 3.3", ctx.writes.items[1].payload);
+    try std.testing.expectEqual(@as(usize, 2), backend.writes.items.len);
+    try std.testing.expectEqualStrings("USB0::INSTR", backend.writes.items[0].resource);
+    try std.testing.expectEqualStrings("*IDN?", backend.writes.items[0].data);
+    try std.testing.expectEqualStrings("TCPIP0::1.1::INSTR", backend.writes.items[1].resource);
+    try std.testing.expectEqualStrings("VOLT 3.3", backend.writes.items[1].data);
 }
 
 test "repl select and deselect" {
     const gpa = std.testing.allocator;
-    const input =
+    var backend: MockBackend = .{ .gpa = gpa };
+    defer backend.deinit();
+    const output = try testRun(&backend,
         \\open USB0::INSTR as dmm
         \\open TCPIP0::INSTR as psu
         \\select psu
@@ -866,47 +735,30 @@ test "repl select and deselect" {
         \\write VOLT 1.0
         \\quit
         \\
-    ;
+    );
+    defer gpa.free(output);
 
-    var reader = std.Io.Reader.fixed(input);
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-
-    var ctx: MockContext = .init(gpa, &.{});
-    defer ctx.deinit();
-
-    try runLoop(gpa, &reader, &out.writer, &ctx, null);
-
-    // First write goes to psu (explicitly selected).
-    try std.testing.expectEqual(@as(usize, 1), ctx.writes.items.len);
-    try std.testing.expectEqualStrings("psu", ctx.writes.items[0].target);
-    try std.testing.expectEqualStrings("VOLT 5.0", ctx.writes.items[0].payload);
-    // Second write should fail (deselected, no target).
-    const output = out.written();
+    // The first write goes to psu, which was selected; the second has no
+    // instrument, since none is selected.
+    try std.testing.expectEqual(@as(usize, 1), backend.writes.items.len);
+    try std.testing.expectEqualStrings("TCPIP0::INSTR", backend.writes.items[0].resource);
+    try std.testing.expectEqualStrings("VOLT 5.0", backend.writes.items[0].data);
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "no instrument selected"));
 }
 
 test "repl list shows resources with connection status" {
     const gpa = std.testing.allocator;
-    const input =
+    var backend: MockBackend = .{ .gpa = gpa, .resources = &.{ "USB0::INSTR", "TCPIP0::INSTR", "GPIB0::22::INSTR" } };
+    defer backend.deinit();
+    const output = try testRun(&backend,
         \\open USB0::INSTR as dmm
         \\open TCPIP0::INSTR as psu
         \\list
         \\quit
         \\
-    ;
+    );
+    defer gpa.free(output);
 
-    var reader = std.Io.Reader.fixed(input);
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-
-    var ctx: MockContext = .init(gpa, &.{});
-    ctx.mock_resources = &.{ "USB0::INSTR", "TCPIP0::INSTR", "GPIB0::22::INSTR" };
-    defer ctx.deinit();
-
-    try runLoop(gpa, &reader, &out.writer, &ctx, null);
-
-    const output = out.written();
     // list shows no numbers; connected resources show name, unconnected show bare address.
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "dmm) USB0::INSTR"));
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "psu) TCPIP0::INSTR"));
@@ -917,19 +769,11 @@ test "repl list shows resources with connection status" {
 
 test "repl interactive open scans and prompts" {
     const gpa = std.testing.allocator;
-    const input = "open\n2\nclose d1\nquit\n";
+    var backend: MockBackend = .{ .gpa = gpa, .resources = &.{ "USB0::0x0957::INSTR", "TCPIP0::192.168.1.1::INSTR" } };
+    defer backend.deinit();
+    const output = try testRun(&backend, "open\n2\nclose d1\nquit\n");
+    defer gpa.free(output);
 
-    var reader: std.Io.Reader = .fixed(input);
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-
-    var ctx: MockContext = .init(gpa, &.{});
-    ctx.mock_resources = &.{ "USB0::0x0957::INSTR", "TCPIP0::192.168.1.1::INSTR" };
-    defer ctx.deinit();
-
-    try runLoop(gpa, &reader, &out.writer, &ctx, null);
-
-    const output = out.written();
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "1) USB0::0x0957::INSTR"));
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "2) TCPIP0::192.168.1.1::INSTR"));
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "Enter index:"));
@@ -938,72 +782,88 @@ test "repl interactive open scans and prompts" {
 
 test "repl interactive open with invalid index" {
     const gpa = std.testing.allocator;
-    const input = "open\n5\nquit\n";
+    var backend: MockBackend = .{ .gpa = gpa, .resources = &.{"USB0::INSTR"} };
+    defer backend.deinit();
+    const output = try testRun(&backend, "open\n5\nquit\n");
+    defer gpa.free(output);
 
-    var reader: std.Io.Reader = .fixed(input);
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-
-    var ctx: MockContext = .init(gpa, &.{});
-    ctx.mock_resources = &.{"USB0::INSTR"};
-    defer ctx.deinit();
-
-    try runLoop(gpa, &reader, &out.writer, &ctx, null);
-
-    const output = out.written();
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "index out of range"));
 }
 
 test "repl rejects duplicate address" {
     const gpa = std.testing.allocator;
-    const input =
+    var backend: MockBackend = .{ .gpa = gpa };
+    defer backend.deinit();
+    const output = try testRun(&backend,
         \\open USB0::INSTR as dmm
         \\open USB0::INSTR as dmm2
         \\quit
         \\
-    ;
+    );
+    defer gpa.free(output);
 
-    var reader: std.Io.Reader = .fixed(input);
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-
-    var ctx: MockContext = .init(gpa, &.{});
-    defer ctx.deinit();
-
-    try runLoop(gpa, &reader, &out.writer, &ctx, null);
-
-    const output = out.written();
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "already connected to USB0::INSTR"));
 }
 
 test "repl rejects commands when disconnected" {
     const gpa = std.testing.allocator;
-    const input =
+    var backend: MockBackend = .{ .gpa = gpa };
+    defer backend.deinit();
+    const output = try testRun(&backend,
         \\write CONF:VOLT 10
         \\read
         \\query *IDN?
         \\close
         \\quit
         \\
-    ;
+    );
+    defer gpa.free(output);
 
-    var reader: std.Io.Reader = .fixed(input);
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-
-    var ctx: MockContext = .init(gpa, &.{});
-    defer ctx.deinit();
-
-    try runLoop(gpa, &reader, &out.writer, &ctx, null);
-
-    const output = out.written();
     // write, read, query → "no instrument selected"; close → "no instrument selected"
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 4, "no instrument selected"));
 }
 
+test "repl reports a failure of the backend and carries on" {
+    const gpa = std.testing.allocator;
+    var backend: MockBackend = .{ .gpa = gpa, .unavailable = &.{"GPIB0::5::INSTR"} };
+    defer backend.deinit();
+    const output = try testRun(&backend,
+        \\open GPIB0::5::INSTR as psu
+        \\open GPIB0::6::INSTR as psu
+        \\read
+        \\psu.write OUTP ON
+        \\quit
+        \\
+    );
+    defer gpa.free(output);
+
+    try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, err_label ++ " cannot open it: run 1 is using it\n"));
+    // The name of the failed connection stayed free.
+    try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "Connected to GPIB0::6::INSTR (psu)"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, err_label ++ " the instrument did not answer in time\n"));
+    try std.testing.expectEqual(@as(usize, 1), backend.writes.items.len);
+}
+
+test "repl gives automatic names that no connection has" {
+    const gpa = std.testing.allocator;
+    var backend: MockBackend = .{ .gpa = gpa };
+    defer backend.deinit();
+    const output = try testRun(&backend,
+        \\open USB0::1::INSTR as d1
+        \\open USB0::2::INSTR
+        \\quit
+        \\
+    );
+    defer gpa.free(output);
+
+    try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "Connected to USB0::2::INSTR (d2)"));
+}
+
 test "repl set applies options" {
     const gpa = std.testing.allocator;
-    const input =
+    var backend: MockBackend = .{ .gpa = gpa };
+    defer backend.deinit();
+    const output = try testRun(&backend,
         \\open USB0::INSTR as dmm
         \\set timeout_ms 5000
         \\set query_delay_ms 100
@@ -1012,99 +872,71 @@ test "repl set applies options" {
         \\set read_termination \r\n
         \\quit
         \\
-    ;
+    );
+    defer gpa.free(output);
 
-    var reader = std.Io.Reader.fixed(input);
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-
-    var ctx: MockContext = .init(gpa, &.{});
-    defer ctx.deinit();
-
-    try runLoop(gpa, &reader, &out.writer, &ctx, null);
-
-    const output = out.written();
     // All five set commands should succeed.
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 5, "ok\n"));
-    // Verify applied settings.
-    try std.testing.expectEqual(@as(usize, 5), ctx.applied_settings.items.len);
-    try std.testing.expectEqual(@as(u32, 5000), ctx.applied_settings.items[0].timeout_ms);
-    try std.testing.expectEqual(@as(u32, 100), ctx.applied_settings.items[1].query_delay_ms);
-    try std.testing.expectEqual(@as(usize, 2048), ctx.applied_settings.items[2].chunk_size);
-    try std.testing.expectEqualStrings("\n", ctx.applied_settings.items[3].write_termination.constSlice());
-    try std.testing.expectEqualStrings("\r\n", ctx.applied_settings.items[4].read_termination.constSlice());
+    const settings = backend.settings.items;
+    try std.testing.expectEqual(@as(usize, 5), settings.len);
+    try std.testing.expectEqual(@as(?u32, 5000), settings[0].timeout_ms);
+    try std.testing.expectEqual(@as(?u32, 100), settings[1].query_delay_ms);
+    try std.testing.expectEqual(@as(?u32, 2048), settings[2].chunk_size);
+    try std.testing.expectEqualStrings("\n", settings[3].write_termination.?);
+    try std.testing.expectEqualStrings("\r\n", settings[4].read_termination.?);
+    // Each command sets one setting only.
+    try std.testing.expectEqual(@as(?u32, null), settings[1].timeout_ms);
 }
 
 test "repl targeted set with name.set" {
     const gpa = std.testing.allocator;
-    const input =
+    var backend: MockBackend = .{ .gpa = gpa };
+    defer backend.deinit();
+    const output = try testRun(&backend,
         \\open USB0::INSTR as dmm
         \\open TCPIP0::INSTR as psu
         \\select psu
         \\dmm.set timeout_ms 3000
         \\quit
         \\
-    ;
+    );
+    defer gpa.free(output);
 
-    var reader = std.Io.Reader.fixed(input);
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-
-    var ctx: MockContext = .init(gpa, &.{});
-    defer ctx.deinit();
-
-    try runLoop(gpa, &reader, &out.writer, &ctx, null);
-
-    const output = out.written();
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "ok\n"));
-    try std.testing.expectEqual(@as(usize, 1), ctx.applied_settings.items.len);
-    try std.testing.expectEqual(@as(u32, 3000), ctx.applied_settings.items[0].timeout_ms);
+    try std.testing.expectEqual(@as(usize, 1), backend.settings.items.len);
+    try std.testing.expectEqual(@as(?u32, 3000), backend.settings.items[0].timeout_ms);
 }
 
 test "repl set rejects unknown key" {
     const gpa = std.testing.allocator;
-    const input =
+    var backend: MockBackend = .{ .gpa = gpa };
+    defer backend.deinit();
+    const output = try testRun(&backend,
         \\open USB0::INSTR as dmm
         \\set baud_rate 9600
         \\quit
         \\
-    ;
+    );
+    defer gpa.free(output);
 
-    var reader = std.Io.Reader.fixed(input);
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-
-    var ctx: MockContext = .init(gpa, &.{});
-    defer ctx.deinit();
-
-    try runLoop(gpa, &reader, &out.writer, &ctx, null);
-
-    const output = out.written();
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "unknown setting"));
-    try std.testing.expectEqual(@as(usize, 0), ctx.applied_settings.items.len);
+    try std.testing.expectEqual(@as(usize, 0), backend.settings.items.len);
 }
 
 test "repl set rejects invalid integer" {
     const gpa = std.testing.allocator;
-    const input =
+    var backend: MockBackend = .{ .gpa = gpa };
+    defer backend.deinit();
+    const output = try testRun(&backend,
         \\open USB0::INSTR as dmm
         \\set timeout_ms abc
         \\quit
         \\
-    ;
+    );
+    defer gpa.free(output);
 
-    var reader = std.Io.Reader.fixed(input);
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-
-    var ctx: MockContext = .init(gpa, &.{});
-    defer ctx.deinit();
-
-    try runLoop(gpa, &reader, &out.writer, &ctx, null);
-
-    const output = out.written();
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "invalid integer"));
-    try std.testing.expectEqual(@as(usize, 0), ctx.applied_settings.items.len);
+    try std.testing.expectEqual(@as(usize, 0), backend.settings.items.len);
 }
 
 test "unescape termination literals" {

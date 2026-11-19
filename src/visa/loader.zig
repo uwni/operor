@@ -18,6 +18,7 @@ pub const Vtable = struct {
     viRead: *const fn (c.ViSession, c.ViPBuf, c.ViUInt32, c.ViPUInt32) callconv(.c) c.ViStatus,
     viWrite: *const fn (c.ViSession, c.ViConstBuf, c.ViUInt32, c.ViPUInt32) callconv(.c) c.ViStatus,
     viSetAttribute: *const fn (c.ViObject, c.ViAttr, c.ViAttrState) callconv(.c) c.ViStatus,
+    viParseRsrcEx: *const fn (c.ViSession, c.ViConstRsrc, c.ViPUInt16, c.ViPUInt16, [*]u8, [*]u8, [*]u8) callconv(.c) c.ViStatus,
 
     // Async I/O — required; all standard VISA implementations expose these.
     viWriteAsync: *const fn (c.ViSession, c.ViConstBuf, c.ViUInt32, c.ViPJobId) callconv(.c) c.ViStatus,

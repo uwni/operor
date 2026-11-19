@@ -129,7 +129,7 @@ fn run(init: std.process.Init) !void {
 
     const runs_dir = paths.runsDir(io, gpa, init.environ_map) catch |err| return reportPathError(err, paths.state_dir_env);
     defer gpa.free(runs_dir);
-    var env: operor.Env = .init(io, args.args.@"visa-lib");
+    var env: operor.Env = .init(gpa, io, args.args.@"visa-lib");
     defer env.deinit();
     var server: Server = try .init(gpa, io, &env, listener, .{
         .runs_dir = runs_dir,

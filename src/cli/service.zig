@@ -103,6 +103,10 @@ pub const systemd = struct {
 /// A launch agent: a job in the user's launchd domain.
 pub const launchd = struct {
     pub const label = "io.github.uwni." ++ daemon_name;
+    /// How long launchd lets operord shut down before it kills it. operord
+    /// waits up to `Server.shutdown_timeout` for its runs and their teardown;
+    /// launchd's default is 20 s.
+    const exit_timeout_s = operor.daemon.Server.shutdown_timeout.toSeconds() + 10;
 
     pub fn writePropertyList(w: *std.Io.Writer, definition: Definition) std.Io.Writer.Error!void {
         try w.writeAll(
@@ -138,6 +142,10 @@ pub const launchd = struct {
             \\      <integer>384</integer>
             \\    </dict>
             \\  </dict>
+            \\  <key>ExitTimeOut</key>
+            \\  <integer>
+        ++ std.fmt.comptimePrint("{d}", .{exit_timeout_s}) ++
+            \\</integer>
             \\
         );
         if (definition.environment.len > 0) {

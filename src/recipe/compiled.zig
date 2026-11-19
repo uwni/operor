@@ -502,6 +502,8 @@ pub const PrecompiledRecipe = struct {
     arena: std.heap.ArenaAllocator,
     instruments: std.StringArrayHashMapUnmanaged(PrecompiledInstrument),
     tasks: []Task,
+    /// Steps that run after the tasks, however they ended.
+    teardown: []Step,
     pipeline: PipelineConfig,
     /// Runtime variable sources for pipeline columns, aligned with `pipeline.record.explicit`.
     /// `.slot` values are Context slot indices, not record column indices.

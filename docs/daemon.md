@@ -97,15 +97,16 @@ pub fn unsubscribeFrames(run: *Run, subscription: *Subscription) void;
 
 | 事件 | 内容 | `operor run` 打印的文本 |
 |---|---|---|
-| `plan` | 预计迭代次数（可能未知） | `[PLAN] Expected iterations: …` |
+| `plan` | 预计迭代次数（可能未知）；运行准备好之后才发 | `[PLAN] Expected iterations: …` |
 | `task` | 任务序号和名字 | `[task] <name>` |
 | `dry_run` | 适配器名和渲染后的命令 | `[dry-run] psu.yaml -> VOLT 5,(@1,2)` |
 | `live` | 当前任务和 echo 变量的值 | 终端底部的实时显示区 |
 | `warning` | 缓冲区使用率过高、帧溢出、帧缓冲已满、事件丢失 | `[WARN] …`，有的附带 `[HINT] …` |
-| `setup_error` | 打不开适配器目录、加载不了 VISA | `error: …` |
+| `setup_error` | 打不开适配器目录、加载不了 VISA、打不开仪器、仪器被别的运行或会话占用 | `error: …` |
 | `diagnostic` | recipe 或适配器的问题（见 4.4） | `error: '<file>' …` |
-| `run_error` | 运行中的错误，目前只有文件 sink 写入失败 | `[ERROR] …` |
+| `run_error` | 运行中的错误：文件 sink 写入失败、teardown 的步骤出错或超时 | `[ERROR] …` |
 | `summary` | 缓冲区容量、最大和当前使用量、溢出次数 | `[SUMMARY] …` |
+| `teardown` | recipe 的 teardown 开始执行（第 7 节） | `[teardown]` |
 | `state` | 新状态；运行的最后一个事件总是终态 | 无 |
 
 - 事件类型在第 2 步移到了 protocol 模块：operord 把它们原样序列化发给客户端，客户端（包括 `operor attach`）解析回同样的类型。`src/executor/event.zig` 只保留 `EventSink` 和把诊断转成事件的 `DiagnosticEvents`。
@@ -160,7 +161,7 @@ Windows 从 Windows 10 1803 开始支持 AF_UNIX。Zig 0.17.1 的 std 按目标�
 
 ### 5.2 消息格式
 
-JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，超出就断开连接。请求的 `id` 必须是整数。调试时可以用 `socat - UNIX-CONNECT:<socket 路径>` 手动发请求。
+JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，超出就断开连接；operord 自己的结果超过上限时不发出去，改为回复 `internal_error`。请求的 `id` 必须是整数。调试时可以用 `socat - UNIX-CONNECT:<socket 路径>` 手动发请求。
 
 解码分两步：先读出 `jsonrpc`、`id`、`method` 和 `error`，判断是请求、通知还是响应，再按方法把整条消息解码成对应的类型。这样 `params` 不用先存成动态的 JSON 值。
 
@@ -200,8 +201,14 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 | `run.subscribe` | `run`、`from_seq`（默认 1）、`frames`（默认 false） | `seq` | 之后推送 `run.event`；`frames` 为 true 时还推送 `run.frames`。同一连接重复订阅返回 `already_subscribed` |
 | `run.unsubscribe` | `run` | `{}` | 没订阅也不报错；连接断开时自动取消 |
 | `run.remove` | `run` | `{}` | 只能删除已结束的运行，否则返回 `run_active`；同时删除它在磁盘上的记录 |
+| `session.open` | `resource` | `session` | 打开交互会话（第 7 节）：先占用仪器，再加 VISA 独占锁。仪器被运行或别的会话占用时返回 `instrument_in_use`，打不开（包括被别的程序锁住）时返回 `instrument_error`，加载不了 VISA 时返回 `setup_failed`。会话属于这个连接，连接断开时自动关闭 |
+| `session.close` | `session` | `{}` | 关闭会话，归还仪器 |
+| `session.set` | `session`、`settings` | `{}` | 只改 `settings` 里给出的：`timeout_ms`、`read_termination`、`write_termination`、`query_delay_ms`、`chunk_size`；终止符最多 4 字节 |
+| `session.write` | `session`、`data` | `{}` | 发送 `data`，后面跟上写终止符 |
+| `session.read` | `session` | `data` | 读一个响应，去掉读终止符 |
+| `session.query` | `session`、`data` | `data` | 写、等 `query_delay_ms`、再读 |
 
-时间都是 Unix 毫秒。
+时间都是 Unix 毫秒。会话收发的 `data` 是 `{"text": "*IDN?"}` 或 `{"base64": "IzE0AP+AAQ=="}`：JSON 字符串只能装文本，不是合法 UTF-8 的字节（比如波形的二进制块）用 base64。operord 返回的数据能当文本时总是用 `text`。
 
 错误码沿用 JSON-RPC 的 `-32700`、`-32600`、`-32601`、`-32602`、`-32603`，operord 自己的在 `-32000` 到 `-32099` 之间：
 
@@ -213,8 +220,9 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 | -32003 | `run_active` | 运行还没结束，或者还有运行在进行 |
 | -32004 | `setup_failed` | 准备运行或预编译失败，`error.data.events` 是 `operor run` 会打印的那些事件 |
 | -32005 | `already_subscribed` | 这个连接已经订阅了这个运行 |
-
-交互会话的 `session.*` 见第 7 节。
+| -32006 | `session_not_found` | 这个连接上没有这个会话 |
+| -32007 | `instrument_in_use` | 仪器被运行或别的会话占用，消息里写明是谁 |
+| -32008 | `instrument_error` | VISA 打不开仪器（包括被别的程序锁住），或者读写失败、超时；消息里写明原因 |
 
 ### 5.4 事件日志与重连
 
@@ -308,12 +316,14 @@ operord 自己的日志写到 `operord.log`：启动和退出、客户端连接�
 
 ## 7. 仪器管理
 
-- **InstrumentRegistry**：按资源地址登记每台仪器被谁占用。运行在 `init` 时一次申请它用到的全部仪器；有冲突时 `run.start` 失败，错误里写明是哪台仪器、被哪个运行或会话占用。以后可以改成排队等待。比较地址前要先规范化（VISA 资源名不区分大小写，还可能有别名），具体做法实现时再定。
-- **会话开关时机**：第一版和现在一样，运行开始时打开仪器，结束时关闭，注册表只记录占用关系。如果以后发现某些仪器反复打开太慢，再改成由 operord 保持会话。
-- **`viLock`**：在 loader 的 Vtable 里绑定 `viLock`/`viUnlock`，打开仪器后加 `VI_EXCLUSIVE_LOCK`，防止本机其他 VISA 程序（NI MAX、pyvisa 脚本等）同时操作这台仪器。拿不到锁时报错并说明原因。
-- **teardown**：recipe 增加 `teardown` 步骤列表，比如关闭电源输出。运行正常结束、出错或被取消时都会执行，仪器没能打开的情况除外。teardown 本身出错只记录，不覆盖原来的错误；整体有超时。`operor run` 也能用上。
-- **交互会话**：新增 `session.open`、`session.write`、`session.read`、`session.query`、`session.close`。会话和运行一样要先占用仪器，并且归属于打开它的连接；连接断开后会话自动关闭，GUI 崩溃不会让仪器一直被占着。
-- **REPL**：`operor repl` 在 operord 运行时通过它打开会话，这样不会和正在执行的 recipe 抢仪器；operord 没在运行时保持现在的进程内方式。
+以下都已实现（第 4 步）。
+
+- **InstrumentRegistry**（`src/executor/InstrumentRegistry.zig`）：按资源地址登记每台仪器被谁占用。它在 `Env` 里，同一进程的运行和交互会话共用。运行在 `init` 时一次申请它用到的全部仪器，要么全部占到，要么一台也不占；有冲突时 `run.start` 失败，`setup_error.instrument_in_use` 写明是哪台仪器、被哪个运行（`run 20261119-092230-1`）或会话（`session 3 (operor 0.5.0)`）占用。为了在冲突信息里写出运行 ID，operord 在准备运行之前先预留 ID 和目录，准备失败时再删掉。比较之前先规范化地址：用 `viParseRsrcEx` 展开别名、补全省略的部分，再转成大写；VISA 解析不了的地址直接转大写。以后可以改成排队等待。
+- **会话开关时机**：和以前一样，运行开始时打开仪器，结束时关闭；关闭在 teardown 之后、报告最终状态之前，所以客户端看到运行结束时，仪器已经可以给下一个运行用了。
+- **VISA 独占锁**：`viOpen` 直接带 `VI_EXCLUSIVE_LOCK` 和 `VI_TMO_IMMEDIATE`，拿不到锁立即失败（`error.InstrumentLocked`），锁随 `viClose` 释放，所以不需要另外绑定 `viLock`/`viUnlock`。本机其他 VISA 程序（NI MAX、pyvisa 脚本、另一个终端里的 `operor run`）这时都不能操作这台仪器，报错是 "another program or VISA session is using it"。VISA 实现不支持给某类资源加锁（`VI_ERROR_NSUP_OPER`）时退回不加锁打开。
+- **teardown**：recipe 的 `teardown` 是一串步骤，写法和任务里的步骤一样，在任务之后执行，不论任务正常结束、出错还是被取消；仪器没打开时运行根本没有开始，也就没有 teardown。开始时发 `teardown` 事件。某一步出错时报 `run_error.teardown_step_failed`，其余步骤照样执行，运行以 `TeardownFailed` 失败（被取消的运行也算失败，因为仪器可能停在不安全的状态），但不覆盖原来的错误。全部步骤限时 20 秒，超时报 `teardown_timed_out`，还没开始的步骤不再执行。预编译也检查 teardown 的步骤，诊断里写作 "teardown step N"。`operor run` 和 operord 的行为相同。
+- **交互会话**（`src/executor/InstrumentSession.zig`，协议见 5.3）：`session.open`、`session.close`、`session.set`、`session.write`、`session.read`、`session.query`。会话和运行一样，先在注册表里占用仪器，再加 VISA 独占锁。会话属于打开它的连接，连接断开（包括客户端崩溃）时自动关闭，GUI 崩溃不会让仪器一直被占着。会话编号在 operord 内唯一，所以冲突信息里的 `session N (客户端名)` 不会混淆。
+- **REPL**（`src/repl.zig`）：命令处理和连接的命名、选择只有一份，仪器通过后端访问：`RemoteBackend` 用 operord 的会话，`LocalBackend` 在本进程里打开仪器（同样经过注册表和 VISA 锁）。`operor repl` 能连上 operord 的 socket 就用 operord（服务管理器按需拉起的也算），这样不会和正在执行的 recipe 抢仪器；连不上时用进程内方式，Windows 上也不去启动 operord。用 operord 时 REPL 启动时会说明，`--visa-lib` 被忽略（operord 自己加载 VISA）；operord 中途退出时 REPL 报 "lost the connection to operord" 并以 1 退出。两种方式下 REPL 的输出相同。
 
 ## 8. 客户端
 
@@ -365,6 +375,9 @@ dry-run 不接触硬件，下面的测试都能在现在的 CI（Ubuntu）上跑
   - 另外还有：`events.jsonl` 和 `attach --json` 一致；kill -9 之后记为失败；`rm`；几个命令共用一个输出文件。
   
   真实的 systemd 没有跑过。这些检查目前是开发时手动跑的脚本，还没有进 CI。
+- **仪器**（已实现）：注册表、`set` 的单元测试；teardown 在任务结束和取消之后都执行，出错的步骤被报告、其余照样执行；预编译检查 teardown；会话在没有 VISA 时返回 `setup_failed`、不存在的会话返回 `session_not_found`（`Server.zig`）；REPL 的命令处理用模拟后端测试；`data` 的 base64 往返。
+  
+  端到端用 NI-VISA 和一个 TCP 上的假 SCPI 仪器（`TCPIP0::127.0.0.1::5025::SOCKET`）手动跑过：REPL 经 operord 收发；REPL 占着仪器时提交运行，报出是哪个会话；kill -9 掉 REPL 之后会话被关闭，运行能开始；运行占着仪器时 REPL 打不开它，报出运行 ID；同时在另一个进程里 `operor run` 被 VISA 锁挡住；operord 关闭后 REPL 报告断开；没有 operord 时 REPL 在本进程打开仪器，用别的写法再打开同一台时报冲突；二进制块经 base64 原样返回；超时和错误的设置在两种方式下输出相同；取消运行后 teardown 的命令确实发到了仪器。这些检查还没有进 CI。
 - **内存**：连续启动、结束几十个运行，用 `std.testing.allocator` 检查泄漏。
 - **Windows**：CI 现在只在 Ubuntu 上跑测试，Windows 只做交叉编译。socket 相关的代码至少要在 Windows 上实际跑一遍，或者给 CI 加一个 Windows 测试任务。
 
@@ -375,7 +388,7 @@ dry-run 不接触硬件，下面的测试都能在现在的 CI（Ubuntu）上跑
 1. **core 改造**（第 4 节，已完成）：Run 句柄、按运行取消（包括 Windows Ctrl-C）、事件接口和文本渲染、诊断 Reporter、帧订阅接口、按运行分配内存。不引入 operord，CLI 输出不变。
 2. **前台运行的 operord 和协议**（第 5 节、6.1、8.1，已完成）：新增 `operord` 可执行文件、`src/protocol/` 和 `src/daemon/`；实现 `hello`、`daemon.status`、`daemon.shutdown`、`run.*`、`resources.list`、`recipe.preview`；`operor` 增加 `submit`、`ps`、`attach`、`stop`；单实例锁；配 dry-run 集成测试。Windows 最低版本也在这一步提到了 1803。
 3. **生命周期**（6.2 到 6.6，已完成）：由服务管理器按需启动（`operor daemon install|uninstall`）、空闲退出、运行记录落盘和读回、operord 日志、`operor daemon start|stop|status` 和 `operor rm`、关闭时最多等 30 秒、发布包和安装脚本加入 operord。和原计划不同的地方：operord 不再由客户端在后台启动，而是由 systemd、launchd 按需启动，只有 Windows 由客户端启动（6.2）；没有 `operord.json`（6.1），改为 `daemon.status`、`daemon.shutdown` 不要求 `hello`；运行记录一直保留到 `operor rm`（第 11 节）。
-4. **仪器**（第 7 节）：注册表、`viLock`、teardown、交互会话，REPL 改用 operord。
+4. **仪器**（第 7 节，已完成）：注册表、VISA 独占锁、teardown、交互会话，REPL 改用 operord。和原计划不同的地方：锁由 `viOpen` 直接加，没有绑定 `viLock`；会话多了 `session.set`，收发的数据可以是 base64；`plan` 事件改在运行准备好之后才发，准备失败时不再先打印计划。
 5. **GUI**（8.3）。
 6. **以后按需要再做**：系统级服务（开机启动、不依赖用户登录）和 Windows 服务、运行队列、远程访问（TLS 加 token）、每个运行一个子进程。
 
@@ -388,12 +401,13 @@ README 的 Requirements 还要写明 Windows 最低版本是 Windows 10 1803（5
 - **系统睡眠**：README 提醒实验期间要防止电脑睡眠。operord 可以在有运行进行时主动阻止系统睡眠（macOS 用 IOPMAssertion，Windows 用 `SetThreadExecutionState`）。
 - **运行记录只增不减**：记录一直保留到 `operor rm`，`ps` 的列表和 `runs/` 会越来越大。每条记录通常很小，但长时间的 dry-run 每条命令一个事件，`events.jsonl` 可能很大。本进程启动的运行在结束后仍占着内存（流水线缓冲等），直到删除或 operord 退出；从磁盘读回的运行只占少量内存。
 - **Windows**：operord、socket 和 Ctrl-C 处理在 Windows 上只交叉编译过，没有实际运行过。
+- **会话的读写会阻塞**：VISA 的读写是阻塞调用，一个连接上的请求按顺序处理。会话正在读一个迟迟不回应的仪器时，这个连接要等读写超时才能处理下一条请求；客户端断开或 operord 关闭时，也要等它结束才关闭会话。超时由会话的 `timeout_ms` 决定。
+- **大块数据**：一次 `session.read` 读到的数据编码后超过 1 MiB 时，operord 回复 `internal_error`，这些数据就丢了。REPL 本来就不适合读大块数据，读波形应该写进 recipe。
 
 已知问题：Zig 0.17.1 的 `std.debug.captureCurrentStackTrace` 会用可取消的锁锁住 std.debug 的模块表。分配器在 Debug 构建下默认记录调用栈，锁有争用时，它会拿走正在分配内存的任务尚未处理的取消请求，并丢掉 `error.Canceled`；那个任务就再也不知道自己被取消了。实际表现是测试里 operord 关闭时偶尔卡住：连接任务停在 socket 读上，`Group.cancel` 一直等它。为此 `operor` 和 `operord` 都通过 `src/process_init.zig` 启动：内容和 `std.process.Init` 相同，只是分配器不记录调用栈（Debug 构建仍然检查泄漏）。测试里的服务端也这样配置。等 std.debug 在这里屏蔽取消（它的其他函数已经用 `swapCancelProtection(.blocked)` 这样做）后去掉这层。
 
 待定：
 
 - `api_port` 默认绑定地址改成 `127.0.0.1`，会影响现在从别的机器访问的用户。
-- REPL 默认走 operord 还是进程内。
 - 仪器会话每次运行都开关，还是由 operord 保持。
 - operord 是否负责阻止系统睡眠。
