@@ -8,6 +8,7 @@
 //! Errors are sent by name, e.g. `"FileNotFound"`.
 const std = @import("std");
 const diagnostic = @import("diagnostic.zig");
+const value = @import("value.zig");
 
 /// Lifecycle state of a run.
 pub const Status = enum(u8) {
@@ -53,14 +54,12 @@ pub const Event = union(enum) {
 
     /// Deep-copies the event so that it owns every slice it references.
     pub fn clone(ev: Event, allocator: std.mem.Allocator) std.mem.Allocator.Error!Event {
-        var copy: Event = undefined;
-        try cloneInto(Event, allocator, &copy, ev);
-        return copy;
+        return value.clone(Event, allocator, ev);
     }
 
     /// Frees an event returned by `clone`.
     pub fn deinit(ev: *Event, allocator: std.mem.Allocator) void {
-        freeValue(Event, allocator, ev.*);
+        value.free(Event, allocator, ev.*);
         ev.* = undefined;
     }
 };
@@ -140,80 +139,6 @@ pub const State = struct {
     /// Name of the error the run failed with; set when `status` is `failed`.
     err: ?[]const u8 = null,
 };
-
-/// Deep-copies `value` into `dest`.
-fn cloneInto(comptime T: type, allocator: std.mem.Allocator, dest: *T, value: T) std.mem.Allocator.Error!void {
-    switch (@typeInfo(T)) {
-        .void, .bool, .int, .float, .@"enum" => dest.* = value,
-        .optional => |info| {
-            if (value) |child| {
-                var copy: info.child = undefined;
-                try cloneInto(info.child, allocator, &copy, child);
-                dest.* = copy;
-            } else {
-                dest.* = null;
-            }
-        },
-        .pointer => |info| {
-            if (info.size != .slice) @compileError("events cannot hold " ++ @typeName(T));
-            if (info.child == u8) {
-                dest.* = try allocator.dupe(u8, value);
-                return;
-            }
-            const items = try allocator.alloc(info.child, value.len);
-            var cloned: usize = 0;
-            errdefer {
-                for (items[0..cloned]) |item| freeValue(info.child, allocator, item);
-                allocator.free(items);
-            }
-            for (value, items) |item, *out| {
-                try cloneInto(info.child, allocator, out, item);
-                cloned += 1;
-            }
-            dest.* = items;
-        },
-        .@"struct" => |info| {
-            // Fields that are not cloned yet still borrow from `value`.
-            dest.* = value;
-            var cloned: usize = 0;
-            errdefer inline for (info.field_names, info.field_types, 0..) |name, Field, i| {
-                if (i < cloned) freeValue(Field, allocator, @field(dest.*, name));
-            };
-            inline for (info.field_names, info.field_types, 0..) |name, Field, i| {
-                try cloneInto(Field, allocator, &@field(dest.*, name), @field(value, name));
-                cloned = i + 1;
-            }
-        },
-        .@"union" => switch (value) {
-            inline else => |payload, tag| {
-                var copy: @TypeOf(payload) = undefined;
-                try cloneInto(@TypeOf(payload), allocator, &copy, payload);
-                dest.* = @unionInit(T, @tagName(tag), copy);
-            },
-        },
-        else => @compileError("events cannot hold " ++ @typeName(T)),
-    }
-}
-
-fn freeValue(comptime T: type, allocator: std.mem.Allocator, value: T) void {
-    switch (@typeInfo(T)) {
-        .void, .bool, .int, .float, .@"enum" => {},
-        .optional => |info| if (value) |child| freeValue(info.child, allocator, child),
-        .pointer => |info| {
-            if (info.child != u8) {
-                for (value) |item| freeValue(info.child, allocator, item);
-            }
-            allocator.free(value);
-        },
-        .@"struct" => |info| inline for (info.field_names, info.field_types) |name, Field| {
-            freeValue(Field, allocator, @field(value, name));
-        },
-        .@"union" => switch (value) {
-            inline else => |payload| freeValue(@TypeOf(payload), allocator, payload),
-        },
-        else => @compileError("events cannot hold " ++ @typeName(T)),
-    }
-}
 
 test "cloned events own their data" {
     const gpa = std.testing.allocator;

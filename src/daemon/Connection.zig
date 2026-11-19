@@ -24,6 +24,8 @@ writer: std.Io.net.Stream.Writer,
 /// Serializes writes from the request loop and the subscription tasks.
 write_mutex: std.Io.Mutex = .init,
 greeted: bool = false,
+/// The client's name from `hello`, for the log. Owned.
+client: ?[]u8 = null,
 /// Only the connection's own task touches this list.
 subscriptions: std.ArrayList(*Subscription) = .empty,
 
@@ -42,8 +44,8 @@ const Subscription = struct {
 pub fn serve(server: *Server, stream: std.Io.net.Stream) std.Io.Cancelable!void {
     const io = server.io;
     defer stream.close(io);
-    _ = server.clients.fetchAdd(1, .monotonic);
-    defer _ = server.clients.fetchSub(1, .monotonic);
+    server.activity.clientConnected(io);
+    defer server.activity.clientDisconnected(io);
 
     const buffers = server.gpa.alloc(u8, read_buffer_len + write_buffer_len) catch return;
     defer server.gpa.free(buffers);
@@ -53,6 +55,10 @@ pub fn serve(server: *Server, stream: std.Io.net.Stream) std.Io.Cancelable!void 
         .writer = stream.writer(io, buffers[read_buffer_len..]),
     };
     defer conn.unsubscribeAll();
+    defer if (conn.client) |client| {
+        std.log.info("client {s} disconnected", .{client});
+        server.gpa.free(client);
+    };
 
     while (true) {
         const message = reader.interface.takeDelimiter('\n') catch |err| switch (err) {
@@ -88,7 +94,7 @@ fn handle(conn: *Connection, arena: std.mem.Allocator, message: []const u8) !voi
     const id = header.id.?;
     const method = std.meta.stringToEnum(api.Method, header.method.?) orelse
         return conn.sendError(id, .method_not_found, "unknown method");
-    if (!conn.greeted and method != .hello)
+    if (!conn.greeted and method.needsHello())
         return conn.sendError(id, .hello_required, "the first request must be hello");
 
     switch (method) {
@@ -148,21 +154,25 @@ fn afterResponse(conn: *Connection, comptime method: api.Method) void {
 fn hello(conn: *Connection, arena: std.mem.Allocator, params: api.hello.Params) !api.Reply(.hello) {
     if (params.protocol != api.version) return .{ .failure = .{
         .code = .protocol_mismatch,
-        .message = try std.fmt.allocPrint(arena, "operord speaks protocol version {d}, but {s} speaks version {d}", .{
+        .message = try arena.print("operord speaks protocol version {d}, but {s} speaks version {d}", .{
             api.version,
             params.client,
             params.protocol,
         }),
     } };
+    if (!conn.greeted) {
+        conn.client = try conn.server.gpa.dupe(u8, params.client);
+        std.log.info("client {s} connected", .{params.client});
+    }
     conn.greeted = true;
-    return .{ .result = .{ .protocol = api.version, .version = conn.server.version, .pid = conn.server.pid } };
+    return .{ .result = .{ .protocol = api.version, .version = conn.server.options.version, .pid = conn.server.pid } };
 }
 
 fn shutdown(conn: *Connection, arena: std.mem.Allocator, params: api.daemon_shutdown.Params) !api.Reply(.@"daemon.shutdown") {
     const active = conn.server.runs.activeCount();
     if (active > 0 and !params.cancel_runs) return .{ .failure = .{
         .code = .run_active,
-        .message = try std.fmt.allocPrint(arena, "{d} run(s) still in progress; pass cancel_runs to cancel them", .{active}),
+        .message = try arena.print("{d} run(s) still in progress; pass cancel_runs to cancel them", .{active}),
     } };
     return .{ .result = .{} };
 }
@@ -173,7 +183,7 @@ fn listResources(conn: *Connection, arena: std.mem.Allocator) !api.Reply(.@"reso
     try server.env_mutex.lock(server.io);
     defer server.env_mutex.unlock(server.io);
     const resource_manager = Run.loadVisa(server.env, log.sink()) catch |err| switch (err) {
-        error.Diagnosed => return .{ .failure = setupFailure("VISA could not be loaded", log.events.items) },
+        error.Diagnosed => return .{ .failure = setupFailure("VISA could not be loaded", log.pending.items) },
         else => |e| return e,
     };
     const resources = try resource_manager.listResources(arena);
@@ -185,14 +195,14 @@ fn previewRecipe(conn: *Connection, arena: std.mem.Allocator, params: api.recipe
     // Collects the warnings, or the problems that stop the preview.
     var log: EventLog = .init(arena, conn.server.io);
     var compiled = Run.precompile(conn.server.gpa, conn.server.io, params.adapter_dir, params.recipe, log.sink()) catch |err| switch (err) {
-        error.Diagnosed => return .{ .failure = setupFailure("the recipe could not be precompiled", log.events.items) },
+        error.Diagnosed => return .{ .failure = setupFailure("the recipe could not be precompiled", log.pending.items) },
         else => |e| return e,
     };
     defer compiled.deinit();
 
     var text: std.Io.Writer.Allocating = .init(arena);
     try recipe.writePreview(&compiled, &text.writer);
-    return .{ .result = .{ .text = text.written(), .events = log.events.items } };
+    return .{ .result = .{ .text = text.written(), .events = log.pending.items } };
 }
 
 fn startRun(conn: *Connection, arena: std.mem.Allocator, params: api.run_start.Params) !api.Reply(.@"run.start") {
@@ -217,7 +227,7 @@ fn startRun(conn: *Connection, arena: std.mem.Allocator, params: api.run_start.P
             .frame_subscriptions = true,
         }, log.sink()) catch |err| switch (err) {
             // The events outlive the log, which is freed before the response is written.
-            error.Diagnosed => return .{ .failure = setupFailure("the run could not be prepared", try cloneEvents(arena, log.events.items)) },
+            error.Diagnosed => return .{ .failure = setupFailure("the run could not be prepared", try cloneEvents(arena, log.pending.items)) },
             else => |e| return e,
         };
     };
@@ -228,34 +238,25 @@ fn startRun(conn: *Connection, arena: std.mem.Allocator, params: api.run_start.P
     log_owned = false;
     defer record.release();
 
-    record.run.start() catch |err| {
-        // The run is already finished, so it can be removed.
-        server.runs.remove(record.id) catch {};
+    record.run.?.start() catch |err| {
+        server.runs.discard(record);
         return err;
     };
+    server.runs.watch(record);
+    std.log.info("run {s} started: {s}{s}", .{ record.id, record.recipe, if (record.dry_run) " (dry run)" else "" });
     return .{ .result = .{ .run = try arena.dupe(u8, record.id) } };
 }
 
 fn getRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef) !api.Reply(.@"run.get") {
     const record = conn.server.runs.get(params.run) orelse return .{ .failure = try runNotFound(arena, params.run) };
     defer record.release();
-
-    const columns = try arena.alloc([]const u8, record.run.frameColumns().len);
-    for (record.run.frameColumns(), columns) |name, *out| out.* = try arena.dupe(u8, name);
-    const latest = try record.run.latestFrame(arena);
-    return .{ .result = .{
-        .run = try record.infoAlloc(arena),
-        .columns = columns,
-        .frame_count = record.run.frameCount(),
-        .latest_frame = if (latest) |*frame| try apiFrame(arena, columns, frame) else null,
-        .summary = record.log.lastSummary(),
-    } };
+    return .{ .result = try record.result(arena) };
 }
 
 fn cancelRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef) !api.Reply(.@"run.cancel") {
     const record = conn.server.runs.get(params.run) orelse return .{ .failure = try runNotFound(arena, params.run) };
     defer record.release();
-    record.run.cancel();
+    if (record.run) |run| run.cancel();
     return .{ .result = .{} };
 }
 
@@ -263,6 +264,7 @@ fn removeRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef) !a
     conn.server.runs.remove(params.run) catch |err| switch (err) {
         error.RunNotFound => return .{ .failure = try runNotFound(arena, params.run) },
         error.RunActive => return .{ .failure = .{ .code = .run_active, .message = "the run has not finished; cancel it first" } },
+        else => |e| return e,
     };
     return .{ .result = .{} };
 }
@@ -271,7 +273,7 @@ fn subscribe(conn: *Connection, arena: std.mem.Allocator, params: api.run_subscr
     if (params.from_seq == 0) return .{ .failure = .{ .code = .invalid_params, .message = "events are numbered from 1" } };
     if (conn.findSubscription(params.run) != null) return .{ .failure = .{
         .code = .already_subscribed,
-        .message = try std.fmt.allocPrint(arena, "already subscribed to run '{s}'", .{params.run}),
+        .message = try arena.print("already subscribed to run '{s}'", .{params.run}),
     } };
     const server = conn.server;
     const record = server.runs.get(params.run) orelse return .{ .failure = try runNotFound(arena, params.run) };
@@ -280,8 +282,11 @@ fn subscribe(conn: *Connection, arena: std.mem.Allocator, params: api.run_subscr
     const sub = try server.gpa.create(Subscription);
     errdefer server.gpa.destroy(sub);
     sub.* = .{ .record = record, .from_seq = params.from_seq, .frames = null };
-    if (params.frames) sub.frames = try record.run.subscribeFrames(pipeline.default_subscription_buffer_size);
-    errdefer if (sub.frames) |frames| record.run.unsubscribeFrames(frames);
+    // A run found on disk has ended and has no frames to send.
+    if (params.frames) {
+        if (record.run) |run| sub.frames = try run.subscribeFrames(pipeline.default_subscription_buffer_size);
+    }
+    errdefer if (sub.frames) |frames| record.run.?.unsubscribeFrames(frames);
 
     try conn.subscriptions.ensureUnusedCapacity(server.gpa, 1);
     sub.event_task = try server.io.concurrent(pushEvents, .{ conn, sub });
@@ -307,7 +312,7 @@ fn stop(conn: *Connection, sub: *Subscription) void {
     const io = conn.server.io;
     sub.event_task.cancel(io);
     if (sub.frame_task) |*task| task.cancel(io);
-    if (sub.frames) |frames| sub.record.run.unsubscribeFrames(frames);
+    if (sub.frames) |frames| sub.record.run.?.unsubscribeFrames(frames);
     sub.record.release();
     conn.server.gpa.destroy(sub);
 }
@@ -321,11 +326,12 @@ fn unsubscribeAll(conn: *Connection) void {
 fn pushEvents(conn: *Connection, sub: *Subscription) void {
     sub.ready.wait(conn.server.io) catch return;
     var cursor: EventLog.Cursor = .{ .next_seq = sub.from_seq };
+    defer cursor.deinit(conn.server.io);
     var out: std.Io.Writer.Allocating = .init(conn.server.gpa);
     defer out.deinit();
     while (true) {
         out.clearRetainingCapacity();
-        const more = sub.record.log.writeNew(sub.record.id, &cursor, &out.writer) catch return;
+        const more = sub.record.log.writeNew(&cursor, &out.writer) catch return;
         if (!more) return;
         conn.sendBytes(out.written()) catch return;
     }
@@ -348,9 +354,9 @@ fn pushFrames(conn: *Connection, sub: *Subscription) void {
 }
 
 fn sendFrames(conn: *Connection, arena: std.mem.Allocator, sub: *Subscription, frames: []const pipeline.Frame) !void {
-    const columns = sub.record.run.frameColumns();
+    const columns = sub.record.run.?.frameColumns();
     const converted = try arena.alloc(api.Frame, frames.len);
-    for (frames, converted) |*frame, *out| out.* = try apiFrame(arena, columns, frame);
+    for (frames, converted) |*frame, *out| out.* = try Runs.apiFrame(arena, columns, frame);
 
     var out: std.Io.Writer.Allocating = .init(arena);
     const Params = @FieldType(api.Notification, "run.frames");
@@ -393,14 +399,14 @@ fn setupFailure(message: []const u8, events: []const protocol.event.Event) Failu
 }
 
 fn runNotFound(arena: std.mem.Allocator, run_id: []const u8) !Failure {
-    return .{ .code = .run_not_found, .message = try std.fmt.allocPrint(arena, "no run '{s}'", .{run_id}) };
+    return .{ .code = .run_not_found, .message = try arena.print("no run '{s}'", .{run_id}) };
 }
 
 /// operord's working directory is not the client's, so paths must be absolute.
 fn relativePath(arena: std.mem.Allocator, paths: []const []const u8) !?Failure {
     for (paths) |path| {
         if (std.fs.path.isAbsolute(path)) continue;
-        return .{ .code = .invalid_params, .message = try std.fmt.allocPrint(arena, "path '{s}' is not absolute", .{path}) };
+        return .{ .code = .invalid_params, .message = try arena.print("path '{s}' is not absolute", .{path}) };
     }
     return null;
 }
@@ -409,13 +415,4 @@ fn cloneEvents(arena: std.mem.Allocator, events: []const protocol.event.Event) !
     const copies = try arena.alloc(protocol.event.Event, events.len);
     for (events, copies) |ev, *copy| copy.* = try ev.clone(arena);
     return copies;
-}
-
-fn apiFrame(arena: std.mem.Allocator, columns: []const []const u8, frame: *const pipeline.Frame) !api.Frame {
-    var fields: std.ArrayList(api.Frame.Field) = try .initCapacity(arena, columns.len);
-    for (columns, 0..) |name, i| {
-        const value = frame.getColumn(i) orelse continue;
-        fields.appendAssumeCapacity(.{ .name = name, .value = value });
-    }
-    return .{ .fields = fields.items };
 }

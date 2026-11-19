@@ -4,9 +4,11 @@ const std = @import("std");
 
 pub const Server = @import("Server.zig");
 pub const RuntimeDir = @import("RuntimeDir.zig");
+pub const LogFile = @import("LogFile.zig");
 
 test {
     std.testing.refAllDecls(@This());
+    _ = @import("Activity.zig");
     _ = @import("Connection.zig");
     _ = @import("EventLog.zig");
     _ = @import("Runs.zig");

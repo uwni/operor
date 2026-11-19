@@ -20,6 +20,8 @@ pub const Command = enum {
     ps,
     attach,
     stop,
+    rm,
+    daemon,
 };
 
 /// Prints "Usage: <name> <usage>" followed by the full help text to `file`.
@@ -59,20 +61,18 @@ pub const CliDiagnostic = struct {
     pub fn write(self: *const CliDiagnostic, writer: *std.Io.Writer, err: Error) !void {
         try writer.writeAll(tty.error_prefix);
         switch (err) {
-            error.MissingCommand => return writer.print(
-                "missing command. Run '{s} --help' for usage.\n",
-                .{exe_name},
-            ),
-            error.UnknownCommand => return writer.print(
-                "unknown command '{s}'. Run '{s} --help' for usage.\n",
-                .{ self.command orelse "<unknown>", exe_name },
-            ),
+            error.MissingCommand => try writer.writeAll("missing command."),
+            error.UnknownCommand => try writer.print("unknown command '{s}'.", .{self.command orelse "<unknown>"}),
             error.MissingAdapterDirectory => try writer.writeAll("missing required option '--adapter-dir'."),
             error.MissingRecipePath => try writer.writeAll("missing required argument '<recipe>'."),
             error.MissingResourceAddress => try writer.writeAll("missing required option '--resource'."),
             error.MissingRunId => try writer.writeAll("missing required argument '<run>'."),
         }
-        try writer.print(" Run '{s} {s} --help' for usage.\n", .{ exe_name, @tagName(self.subcommand.?) });
+        if (self.subcommand) |command| {
+            try writer.print(" Run '{s} {s} --help' for usage.\n", .{ exe_name, @tagName(command) });
+        } else {
+            try writer.print(" Run '{s} --help' for usage.\n", .{exe_name});
+        }
     }
 };
 
@@ -87,7 +87,7 @@ pub const root_parsers = .{
 pub const root_params = clap.parseParamsComptime(
     \\-h, --help  Display this help and exit.
     \\<command>
-    \\        Command to run: run, repl, submit, ps, attach, stop.
+    \\        Command to run: run, repl, submit, ps, attach, stop, rm, daemon.
     \\
 );
 

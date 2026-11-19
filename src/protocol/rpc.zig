@@ -105,6 +105,26 @@ pub fn write(writer: *std.Io.Writer, message: anytype) !void {
     try writer.writeByte('\n');
 }
 
+/// The start of a notification whose `params` are written separately, as
+/// JSON that is already serialized. `notification_end` follows them. operord
+/// sends a run's events this way, straight from the run's record on disk.
+pub fn notificationStart(comptime method: []const u8) []const u8 {
+    return "{\"jsonrpc\":\"2.0\",\"method\":\"" ++ method ++ "\",\"params\":";
+}
+
+pub const notification_end = "}\n";
+
+test "notifications put together from serialized params decode like any other" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const message = comptime notificationStart("run.event") ++ "{\"run\":\"r1\",\"seq\":3}" ++ notification_end;
+    const header = try serde.json.fromSlice(Header, arena.allocator(), message[0 .. message.len - 1]);
+    try std.testing.expectEqual(Header.Kind.notification, try header.kind());
+    try std.testing.expectEqualStrings("run.event", header.method.?);
+    const params = try decodeParams(struct { run: []const u8, seq: u64 }, arena.allocator(), message);
+    try std.testing.expectEqual(@as(u64, 3), params.seq);
+}
+
 test "messages are told apart by their header" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();

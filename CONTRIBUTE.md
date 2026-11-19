@@ -43,4 +43,4 @@ zig build test
 - [x] Allow recipe variables of lists. and define `len` built-in function, `arr[ ]` index syntax
 - [ ] Add monite/probe mechanism. for monite a time variation of user-specified value (in repl? or recipe?)
 - [ ] Support Cartesian product (like matrix in github CI)
-- [ ] Add the `operord` daemon so the CLI and a GUI can submit, watch and stop runs ([design](docs/daemon.md)); steps 1 and 2 are done, next is starting it automatically and keeping run records on disk
+- [ ] Add the `operord` daemon so the CLI and a GUI can submit, watch and stop runs ([design](docs/daemon.md)); steps 1 to 3 are done, next is managing instruments (registry, `viLock`, `teardown`, sessions)

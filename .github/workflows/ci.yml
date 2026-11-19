@@ -81,13 +81,14 @@ jobs:
             VERSION="dev-${GITHUB_SHA:0:7}"
           fi
 
-          BIN_NAME="operor"
-          ARTIFACT_NAME="${BIN_NAME}-${VERSION}-${{ matrix.target }}"
+          ARTIFACT_NAME="operor-${VERSION}-${{ matrix.target }}"
           STAGING_DIR="staging"
           mkdir -p "${STAGING_DIR}"
 
-          # Copy binary
-          cp "zig-out/bin/${BIN_NAME}${{ matrix.ext }}" "${STAGING_DIR}/${BIN_NAME}${{ matrix.ext }}"
+          # Copy the CLI and the daemon it starts
+          for BIN_NAME in operor operord; do
+            cp "zig-out/bin/${BIN_NAME}${{ matrix.ext }}" "${STAGING_DIR}/${BIN_NAME}${{ matrix.ext }}"
+          done
 
           # Create archive
           ARCHIVE_FILE="${ARTIFACT_NAME}.zip"

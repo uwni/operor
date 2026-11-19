@@ -7,6 +7,8 @@ const submit = @import("submit.zig");
 const ps = @import("ps.zig");
 const attach = @import("attach.zig");
 const stop = @import("stop.zig");
+const rm = @import("rm.zig");
+const daemon = @import("daemon.zig");
 
 /// Parses top-level CLI arguments and dispatches to the selected subcommand.
 pub fn main(init: std.process.Init) !void {
@@ -76,6 +78,8 @@ fn dispatch(
         .ps => try ps.handle(allocator, io, environ, &iter),
         .attach => try attach.handle(allocator, io, environ, &iter),
         .stop => try stop.handle(allocator, io, environ, &iter),
+        .rm => try rm.handle(allocator, io, environ, &iter),
+        .daemon => try daemon.handle(allocator, io, environ, &iter, cli_diag),
     }
 }
 

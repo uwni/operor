@@ -1,46 +1,180 @@
-//! Talking to operord from the `operor` commands that use it.
+//! Talking to operord from the `operor` commands that use it, and starting
+//! operord in the background when it is not running (docs/daemon.md,
+//! section 6.2).
 const std = @import("std");
+const builtin = @import("builtin");
 const operor = @import("operor");
 const protocol = @import("protocol");
 const args_mod = @import("args.zig");
 
 const api = protocol.api;
+const paths = protocol.paths;
 
-/// Connects to operord and says hello. Problems are printed, followed by
+/// How long an operord that was just started may take to accept connections.
+const start_timeout_ms = 2000;
+/// How long `operor daemon stop` waits for operord to exit: as long as
+/// operord waits for its runs to stop, and a little more.
+pub const stop_timeout: std.Io.Duration = .fromSeconds(35);
+
+/// Where operord is, as this process sees it.
+pub const Location = struct {
+    runtime_dir: []u8,
+    socket_path: []u8,
+
+    /// Problems are printed, followed by `error.Diagnosed`.
+    pub fn init(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map) !Location {
+        const runtime_dir = try paths.runtimeDir(io, gpa, environ);
+        errdefer gpa.free(runtime_dir);
+        const socket_path = paths.socketPath(gpa, runtime_dir) catch |err| switch (err) {
+            error.NameTooLong => return printError(io, "the socket path in '{s}' is too long; set {s} to a shorter directory", .{
+                runtime_dir,
+                paths.runtime_dir_env,
+            }),
+            else => |e| return e,
+        };
+        return .{ .runtime_dir = runtime_dir, .socket_path = socket_path };
+    }
+
+    pub fn deinit(location: Location, gpa: std.mem.Allocator) void {
+        gpa.free(location.runtime_dir);
+        gpa.free(location.socket_path);
+    }
+};
+
+/// Connects to operord and says hello, starting operord in the background
+/// first when it is not running. Problems are printed, followed by
 /// `error.Diagnosed`.
 pub fn connect(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map) !protocol.Client {
-    const dir = try protocol.paths.runtimeDir(io, gpa, environ);
-    defer gpa.free(dir);
-    const socket_path = protocol.paths.socketPath(gpa, dir) catch |err| switch (err) {
-        error.NameTooLong => return printError(io, "the socket path in '{s}' is too long; set {s} to a shorter directory", .{
-            dir,
-            protocol.paths.runtime_dir_env,
-        }),
-        else => |e| return e,
-    };
-    defer gpa.free(socket_path);
-
-    var client = protocol.Client.connect(io, gpa, socket_path) catch |err| switch (err) {
-        error.FileNotFound, error.ConnectionRefused => return printError(io, "{s} is not running (no socket at '{s}'). Start it with '{s}'.", .{
-            args_mod.daemon_exe_name,
-            socket_path,
-            args_mod.daemon_exe_name,
-        }),
+    const location: Location = try .init(gpa, io, environ);
+    defer location.deinit(gpa);
+    var client = connectExisting(gpa, io, location) catch |err| switch (err) {
+        error.NotRunning => try start(gpa, io, environ, location),
         else => |e| return e,
     };
     errdefer client.deinit();
 
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
-    const reply = try client.call(arena.allocator(), .hello, .{
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const failure = switch (try client.call(arena, .hello, .{
         .protocol = api.version,
         .client = args_mod.exe_name ++ " " ++ args_mod.version,
+    })) {
+        .result => return client,
+        .failure => |failure| failure,
+    };
+    if (failure.code != .protocol_mismatch) return reportFailure(io, failure);
+    // `daemon.status` works whatever protocol operord speaks.
+    const status = switch (try client.call(arena, .@"daemon.status", .{})) {
+        .result => |status| status,
+        .failure => return reportFailure(io, failure),
+    };
+    return printError(io, "{s} {s} (pid {d}) speaks protocol {d}, but this {s} speaks protocol {d}. Stop it with '{s} daemon stop' and try again.", .{
+        args_mod.daemon_exe_name,
+        status.version,
+        status.pid,
+        status.protocol,
+        args_mod.exe_name,
+        api.version,
+        args_mod.exe_name,
     });
-    switch (reply) {
-        .result => {},
-        .failure => |failure| return reportFailure(io, failure),
+}
+
+/// Connects to a running operord without saying hello, which is enough for
+/// `daemon.status` and `daemon.shutdown`. Fails with `error.NotRunning`
+/// when operord is not running.
+pub fn connectExisting(gpa: std.mem.Allocator, io: std.Io, location: Location) !protocol.Client {
+    return protocol.Client.connect(io, gpa, location.socket_path) catch |err| switch (err) {
+        error.FileNotFound, error.ConnectionRefused => error.NotRunning,
+        else => |e| e,
+    };
+}
+
+/// Starts operord in the background and connects to it once it accepts
+/// connections. Problems are printed, followed by `error.Diagnosed`.
+pub fn start(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, location: Location) !protocol.Client {
+    try spawnDaemon(gpa, io);
+    // Another client may be starting operord at the same time; then that one
+    // keeps running and this one exits, and either way the socket appears.
+    var waited_ms: i64 = 0;
+    var delay_ms: i64 = 5;
+    while (true) {
+        if (connectExisting(gpa, io, location)) |client| return client else |err| switch (err) {
+            error.NotRunning => {},
+            else => |e| return e,
+        }
+        if (waited_ms >= start_timeout_ms) break;
+        try io.sleep(.fromMilliseconds(delay_ms), .awake);
+        waited_ms += delay_ms;
+        delay_ms = @min(delay_ms * 2, 200);
     }
-    return client;
+    const name = args_mod.daemon_exe_name;
+    const log_dir = paths.logDir(io, gpa, environ) catch
+        return printError(io, "{s} did not start within {d} s. Run '{s}' in a terminal to see why.", .{ name, start_timeout_ms / 1000, name });
+    defer gpa.free(log_dir);
+    return printError(io, "{s} did not start within {d} s. Run '{s}' in a terminal to see why, or look at its log {s}{c}{s}.", .{
+        name,
+        start_timeout_ms / 1000,
+        name,
+        log_dir,
+        std.fs.path.sep,
+        paths.log_name,
+    });
+}
+
+/// Starts the operord that was installed with this operor, or else the one
+/// in PATH, in the background.
+fn spawnDaemon(gpa: std.mem.Allocator, io: std.Io) !void {
+    const name = args_mod.daemon_exe_name ++ comptime builtin.target.exeFileExt();
+    const exe_dir = try std.process.executableDirPathAlloc(io, gpa);
+    defer gpa.free(exe_dir);
+    const installed = try std.fs.path.join(gpa, &.{ exe_dir, name });
+    defer gpa.free(installed);
+    const program = if (std.Io.Dir.accessAbsolute(io, installed, .{})) |_| installed else |_| name;
+
+    // operord outlives this process, so nobody waits for it. It works in
+    // this directory, so that relative paths in OPEROR_RUNTIME_DIR and
+    // OPEROR_STATE_DIR mean the same to both.
+    _ = std.process.spawn(io, .{
+        .argv = &.{program},
+        .stdin = .ignore,
+        .stdout = .ignore,
+        .stderr = .ignore,
+        // Its own process group: Ctrl-C in this terminal does not reach it.
+        .pgid = if (builtin.os.tag == .windows) null else 0,
+        // Its own hidden console on Windows, for the same reason.
+        .create_no_window = true,
+    }) catch |err| return printError(io, "could not start {s}: {t}", .{ name, err });
+}
+
+/// Waits until the operord that holds the lock in the runtime directory has
+/// exited, at most `timeout`. Fails with `error.Timeout` when it has not.
+pub fn waitForExit(gpa: std.mem.Allocator, io: std.Io, location: Location, timeout: std.Io.Duration) !void {
+    const lock_path = try std.fs.path.join(gpa, &.{ location.runtime_dir, paths.lock_name });
+    defer gpa.free(lock_path);
+    const file = std.Io.Dir.cwd().openFile(io, lock_path, .{}) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => |e| return e,
+    };
+    defer file.close(io);
+
+    // operord holds the lock until it exits, so getting it means it is gone.
+    const Outcome = union(enum) {
+        locked: std.Io.File.LockError!void,
+        timeout: std.Io.Cancelable!void,
+    };
+    var buffer: [2]Outcome = undefined;
+    var select: std.Io.Select(Outcome) = .init(io, &buffer);
+    defer select.cancelDiscard();
+    try select.concurrent(.locked, std.Io.File.lock, .{ file, io, .exclusive });
+    try select.concurrent(.timeout, std.Io.sleep, .{ io, timeout, .awake });
+    switch (try select.await()) {
+        .locked => |locked| {
+            try locked;
+            file.unlock(io);
+        },
+        .timeout => return error.Timeout,
+    }
 }
 
 /// Prints the error operord reported, then returns `error.Diagnosed`. The

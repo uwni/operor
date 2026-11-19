@@ -24,6 +24,19 @@ pub const Method = enum {
     @"run.unsubscribe",
     @"run.remove",
 
+    /// Whether the method may only be called after a successful `hello`.
+    /// `daemon.status` and `daemon.shutdown` may always be called, so that a
+    /// client can see which operord is running and stop it whatever protocol
+    /// either side speaks, for example after an upgrade. Their parameters
+    /// and results therefore never change, except by gaining fields with
+    /// default values.
+    pub fn needsHello(method: Method) bool {
+        return switch (method) {
+            .hello, .@"daemon.status", .@"daemon.shutdown" => false,
+            else => true,
+        };
+    }
+
     pub fn Params(comptime method: Method) type {
         return method.Spec().Params;
     }
@@ -89,6 +102,8 @@ pub const daemon_status = struct {
         /// Runs that have not finished.
         active_runs: usize,
         clients: usize,
+        /// operord's log file.
+        log_file: []const u8 = "",
     };
 };
 
@@ -159,7 +174,8 @@ pub const run_get = struct {
 };
 
 /// `run.cancel`, `run.unsubscribe` and `run.remove`. Cancelling a finished
-/// run, or unsubscribing without a subscription, does nothing.
+/// run, or unsubscribing without a subscription, does nothing. Removing a run
+/// also deletes its record from disk.
 pub const run_action = struct {
     pub const Params = RunRef;
     pub const Result = Empty;

@@ -8,6 +8,8 @@ pub const rpc = @import("rpc.zig");
 pub const event = @import("event.zig");
 pub const diagnostic = @import("diagnostic.zig");
 pub const paths = @import("paths.zig");
+pub const value = @import("value.zig");
+pub const Utc = @import("Utc.zig");
 pub const Client = @import("Client.zig");
 
 test {

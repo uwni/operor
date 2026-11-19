@@ -553,7 +553,7 @@ test "frame subscribers receive every frame of the run" {
     defer for (frames[0..count]) |*frame| frame.deinit(gpa);
     for (frames[0..count], 0..) |frame, i| {
         var expected_buf: [8]u8 = undefined;
-        const expected = try std.fmt.bufPrint(&expected_buf, "{d}", .{i * 2});
+        const expected = try std.mem.print(&expected_buf, "{d}", .{i * 2});
         try std.testing.expectEqualStrings(expected, frame.getColumn(x_column).?);
     }
     try std.testing.expectError(error.Closed, subscription.receive(&frames));

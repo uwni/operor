@@ -72,7 +72,9 @@ operor submit -d <adapter_dir> <recipe> [--dry-run] [--attach]
 operor ps [--json]
 operor attach <run> [--json]
 operor stop <run>
-operord [--visa-lib <path>]
+operor rm <run>...
+operor daemon start|stop [--cancel-runs]|status
+operord [--visa-lib <path>] [--idle-timeout <seconds>]
 ```
 
 Command behavior:
@@ -85,22 +87,33 @@ Command behavior:
 
 ### Background runs with operord
 
-`run` executes the recipe in the `operor` process itself, so the run ends with it. To keep a run going after the terminal is closed or the client crashes, hand it to `operord`, a separate program that runs recipes in the background:
+`run` executes the recipe in the `operor` process itself, so the run ends with it. To keep a run going after the terminal is closed or the client crashes, hand it to `operord`, a separate program that runs recipes in the background. It is installed with `operor`, and `operor` starts it when needed:
 
 ```sh
-operord                                    # leave it running, e.g. in another terminal
 operor submit -d test-data/adapters test-data/recipes/r1_set_voltage.yaml
 operor ps                                  # list runs and their status
 operor attach 20261118-153012-1            # show a run's output, as `run` would
 operor stop 20261118-153012-1              # stop it like Ctrl-C stops `run`
+operor rm 20261118-153012-1                # delete the record of a finished run
 ```
 
-- `submit` prints the run's ID; `submit --attach` shows the output right away.
+- `submit` prints the run's ID; `submit --attach` shows the output right away. Run IDs are the start time in UTC and a number.
 - `attach` shows the run from its first event. Ctrl-C only disconnects; the run keeps going. Its exit status follows the run's result.
 - `ps --json` and `attach --json` print one JSON object per line for scripts.
-- `operord` stops on Ctrl-C or SIGTERM and cancels the runs that are still in progress.
-- `operord` keeps its socket in `~/Library/Application Support/operor` (macOS), `$XDG_RUNTIME_DIR/operor` (Linux) or `%LOCALAPPDATA%\operor` (Windows). Set `OPEROR_RUNTIME_DIR` to use another directory.
-- `operord` does not start by itself yet, and the release archives and install scripts include only `operor` for now; build from source to get `operord`. See [docs/daemon.md](docs/daemon.md) for the design.
+- Every run's record, its output and how it ended, is kept until `operor rm` deletes it, also after `operord` exits. The data a recipe writes to its `file_path` is not part of the record and is never deleted.
+- `operord` exits after 10 minutes without clients and runs in progress; `operor` starts it again when needed. `operor daemon start|stop|status` start it, stop it, or show whether it is running. `daemon stop` refuses while runs are in progress, unless `--cancel-runs` is given.
+- Started directly, `operord` runs in the foreground until Ctrl-C or SIGTERM, which cancel the runs in progress. `operord --idle-timeout 0` never exits by itself.
+- After an upgrade, a running `operord` keeps the previous version until it exits; `operor daemon status` shows both versions.
+
+`operord` keeps its files in these directories:
+
+| | Socket and lock | Log (`operord.log`) | Run records (`runs/`) |
+|---|---|---|---|
+| macOS | `~/Library/Application Support/operor` | `~/Library/Logs/operor` | `~/Library/Application Support/operor` |
+| Linux | `$XDG_RUNTIME_DIR/operor`, or `/tmp/operor-<uid>` | `$XDG_STATE_HOME/operor` (`~/.local/state/operor`) | same as the log |
+| Windows | `%LOCALAPPDATA%\operor` | same | same |
+
+Set `OPEROR_RUNTIME_DIR` to move the socket and lock, and `OPEROR_STATE_DIR` to move the log and the records. See [docs/daemon.md](docs/daemon.md) for the design.
 
 > [!WARNING]
 > Prevent your device from sleeping during experiments while running a recipe. Unexpected sleep can interrupt a running workflow; for example, on macOS you can use `caffeinate` to keep the system awake.

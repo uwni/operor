@@ -1,14 +1,22 @@
-//! Where operord's socket and lock file are (docs/daemon.md, section 5.1).
+//! Where operord keeps its files (docs/daemon.md, section 5.1): the socket
+//! and the lock file in the runtime directory, its log and the runs' records
+//! in directories that persist.
 const std = @import("std");
 const builtin = @import("builtin");
 const known_folders = @import("known_folders");
 
 pub const socket_name = "operord.sock";
 pub const lock_name = "operord.lock";
+pub const log_name = "operord.log";
 
 /// Environment variable that overrides the runtime directory, for example in
 /// tests or when the default path is too long for a socket.
 pub const runtime_dir_env = "OPEROR_RUNTIME_DIR";
+
+/// Environment variable that overrides where operord keeps its log and the
+/// runs' records: the log goes into this directory, the records into its
+/// `runs` subdirectory. Tests use it to keep them out of the user's files.
+pub const state_dir_env = "OPEROR_STATE_DIR";
 
 /// Longest path a Unix socket address can hold on this platform.
 pub const max_socket_path_len = if (builtin.os.tag == .windows)
@@ -22,9 +30,7 @@ else
 /// Linux, `%LOCALAPPDATA%` on Windows). On Linux without `XDG_RUNTIME_DIR` it
 /// is `/tmp/operor-<uid>`. Caller owns the result.
 pub fn runtimeDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.process.Environ.Map) ![]u8 {
-    if (environ.get(runtime_dir_env)) |dir| {
-        if (dir.len > 0) return allocator.dupe(u8, dir);
-    }
+    if (override(environ, runtime_dir_env)) |dir| return allocator.dupe(u8, dir);
     // known-folders maps `runtime` to `%LOCALAPPDATA%\Temp` on Windows, which
     // Disk Cleanup may empty; the socket of a long-running daemon must not
     // disappear, so Windows uses the application data folder itself.
@@ -35,7 +41,52 @@ pub fn runtimeDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.
     }
     if (builtin.os.tag == .windows) return error.RuntimeDirUnavailable;
     const uid = if (builtin.os.tag == .linux) std.os.linux.getuid() else std.c.getuid();
-    return std.fmt.allocPrint(allocator, "/tmp/operor-{d}", .{uid});
+    return allocator.print("/tmp/operor-{d}", .{uid});
+}
+
+/// Returns the directory of operord's log file: `$OPEROR_STATE_DIR` if set,
+/// otherwise `operor` in `~/Library/Logs` on macOS, in `$XDG_STATE_HOME`
+/// (`~/.local/state` by default) on Linux, and in `%LOCALAPPDATA%` on
+/// Windows. Caller owns the result.
+pub fn logDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.process.Environ.Map) ![]u8 {
+    if (override(environ, state_dir_env)) |dir| return allocator.dupe(u8, dir);
+    // known-folders puts logs into `%LOCALAPPDATA%\Temp` on Windows, which
+    // Disk Cleanup may empty.
+    return platformDir(io, allocator, environ, if (builtin.os.tag == .windows) .local_configuration else .logs, "operor");
+}
+
+/// Returns the directory that holds a subdirectory for each run's record:
+/// `runs` in `$OPEROR_STATE_DIR` if set, otherwise `operor/runs` in
+/// `~/Library/Application Support` on macOS, in `$XDG_STATE_HOME`
+/// (`~/.local/state` by default) on Linux, and in `%LOCALAPPDATA%` on
+/// Windows. Caller owns the result.
+pub fn runsDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.process.Environ.Map) ![]u8 {
+    if (override(environ, state_dir_env)) |dir| return std.fs.path.join(allocator, &.{ dir, "runs" });
+    // Run records are history, which XDG puts into the state directory;
+    // known-folders calls it `logs`.
+    const folder: known_folders.KnownFolder = switch (builtin.os.tag) {
+        .windows => .local_configuration,
+        .macos => .data,
+        else => .logs,
+    };
+    return platformDir(io, allocator, environ, folder, "operor" ++ std.fs.path.sep_str ++ "runs");
+}
+
+fn override(environ: *const std.process.Environ.Map, name: []const u8) ?[]const u8 {
+    const dir = environ.get(name) orelse return null;
+    return if (dir.len > 0) dir else null;
+}
+
+fn platformDir(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    environ: *const std.process.Environ.Map,
+    folder: known_folders.KnownFolder,
+    sub_path: []const u8,
+) ![]u8 {
+    const base = try known_folders.getPath(io, allocator, environ, folder) orelse return error.StateDirUnavailable;
+    defer allocator.free(base);
+    return std.fs.path.join(allocator, &.{ base, sub_path });
 }
 
 /// Returns the path of operord's socket in `runtime_dir`. Fails with
@@ -58,6 +109,20 @@ test "the environment overrides the runtime directory" {
     const dir = try runtimeDir(std.testing.io, gpa, &environ);
     defer gpa.free(dir);
     try std.testing.expectEqualStrings("/run/operor-test", dir);
+}
+
+test "the environment overrides where the log and the run records go" {
+    const gpa = std.testing.allocator;
+    var environ: std.process.Environ.Map = .init(gpa);
+    defer environ.deinit();
+    try environ.put(state_dir_env, "/var/operor-test");
+
+    const log_dir = try logDir(std.testing.io, gpa, &environ);
+    defer gpa.free(log_dir);
+    try std.testing.expectEqualStrings("/var/operor-test", log_dir);
+    const runs_dir = try runsDir(std.testing.io, gpa, &environ);
+    defer gpa.free(runs_dir);
+    try std.testing.expectEqualStrings("/var/operor-test" ++ std.fs.path.sep_str ++ "runs", runs_dir);
 }
 
 test "socket paths that do not fit in a socket address are rejected" {

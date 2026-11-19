@@ -62,6 +62,19 @@ pub fn unwatch() void {
     target = null;
 }
 
+/// Keeps the process running when its terminal goes away (SIGHUP). operord
+/// uses it because `operor` starts it in the background, and it must outlive
+/// the terminal that `operor` ran in. Does nothing on Windows.
+pub fn ignoreHangup() void {
+    if (is_windows) return;
+    const action: std.posix.Sigaction = .{
+        .handler = .{ .handler = std.posix.SIG.IGN },
+        .mask = std.mem.zeroes(std.posix.sigset_t),
+        .flags = 0,
+    };
+    std.posix.sigaction(std.posix.SIG.HUP, &action, null);
+}
+
 fn dispatch() bool {
     if (!active.load(.acquire)) return false;
     callback(target.?);

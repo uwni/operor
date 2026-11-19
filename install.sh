@@ -1,5 +1,6 @@
 #!/bin/sh
-# Operor installer — downloads a prebuilt binary from GitHub Releases.
+# Operor installer — downloads prebuilt binaries from GitHub Releases:
+# the operor CLI and operord, the daemon it starts for background runs.
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/uwni/operor/main/install.sh | sh
@@ -9,7 +10,7 @@
 set -eu
 
 REPO="uwni/operor"
-BIN_NAME="operor"
+BIN_NAMES="operor operord"
 INSTALL_DIR=""
 VERSION=""
 
@@ -129,7 +130,7 @@ if [ -z "$INSTALL_DIR" ]; then
 fi
 
 TARGET="$(detect_target)"
-ARCHIVE="${BIN_NAME}-${VERSION}-${TARGET}.zip"
+ARCHIVE="operor-${VERSION}-${TARGET}.zip"
 URL="https://github.com/${REPO}/releases/download/${VERSION}/${ARCHIVE}"
 
 printf "  target:  %s\n" "$TARGET"
@@ -154,15 +155,32 @@ fi
 unzip -qo "${TMP_DIR}/${ARCHIVE}" -d "${TMP_DIR}/extract"
 
 mkdir -p "$INSTALL_DIR"
-cp "${TMP_DIR}/extract/${BIN_NAME}" "${INSTALL_DIR}/${BIN_NAME}"
-chmod +x "${INSTALL_DIR}/${BIN_NAME}"
+INSTALLED=""
+for BIN_NAME in $BIN_NAMES; do
+    # Releases before operord existed contain only operor.
+    [ -f "${TMP_DIR}/extract/${BIN_NAME}" ] || continue
+    # Copy next to the installed file and rename it into place, so that a
+    # running operord keeps the file it was started from.
+    NEW="${INSTALL_DIR}/.${BIN_NAME}.new"
+    cp "${TMP_DIR}/extract/${BIN_NAME}" "$NEW"
+    chmod +x "$NEW"
+    # Remove macOS quarantine flag (unsigned binary would be blocked by Gatekeeper)
+    case "$(uname -s)" in
+        Darwin*) xattr -d com.apple.quarantine "$NEW" 2>/dev/null || true ;;
+    esac
+    mv -f "$NEW" "${INSTALL_DIR}/${BIN_NAME}"
+    INSTALLED="${INSTALLED} ${BIN_NAME}"
+done
 
-# Remove macOS quarantine flag (unsigned binary would be blocked by Gatekeeper)
-case "$(uname -s)" in
-    Darwin*) xattr -d com.apple.quarantine "${INSTALL_DIR}/${BIN_NAME}" 2>/dev/null || true ;;
-esac
+printf "\n✓ Installed %s to %s:%s\n" "$VERSION" "$INSTALL_DIR" "$INSTALLED"
 
-printf "\n✓ Installed %s to %s/%s\n" "$VERSION" "$INSTALL_DIR" "$BIN_NAME"
+# An operord that was already running keeps running the previous version.
+if [ -x "${INSTALL_DIR}/operord" ] && "${INSTALL_DIR}/operor" daemon status >/dev/null 2>&1; then
+    echo
+    echo "NOTE: operord is still running the previous version. Once no runs are in"
+    echo "progress, stop it with 'operor daemon stop'; the next operor command starts"
+    echo "the new one."
+fi
 
 # ---------------------------------------------------------------------------
 # PATH hint

@@ -1,4 +1,5 @@
-# Operor installer for Windows — downloads a prebuilt binary from GitHub Releases.
+# Operor installer for Windows — downloads prebuilt binaries from GitHub Releases:
+# the operor CLI and operord, the daemon it starts for background runs.
 #
 # Usage:
 #   irm https://raw.githubusercontent.com/uwni/operor/main/install.ps1 | iex
@@ -12,7 +13,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Repo = "uwni/operor"
-$BinName = "operor.exe"
+$BinNames = @("operor.exe", "operord.exe")
 
 function Show-Usage {
     Write-Host @"
@@ -75,10 +76,23 @@ try {
     if (-not (Test-Path $To)) {
         New-Item -ItemType Directory -Path $To -Force | Out-Null
     }
-    Copy-Item (Join-Path $ExtractDir $BinName) (Join-Path $To $BinName) -Force
+    $Installed = @()
+    foreach ($BinName in $BinNames) {
+        $Source = Join-Path $ExtractDir $BinName
+        # Releases before operord existed contain only operor.exe.
+        if (-not (Test-Path $Source)) { continue }
+        try {
+            Copy-Item $Source (Join-Path $To $BinName) -Force
+        }
+        catch {
+            Write-Error "Could not replace $To\$BinName; it may be running. Stop it (for operord: operor daemon stop) and run the installer again."
+            exit 1
+        }
+        $Installed += $BinName
+    }
 
     Write-Host ""
-    Write-Host "Installed $Version to $To\$BinName"
+    Write-Host "Installed $Version to ${To}: $($Installed -join ', ')"
 }
 finally {
     Remove-Item -Recurse -Force $TmpDir -ErrorAction SilentlyContinue
