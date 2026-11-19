@@ -1,5 +1,6 @@
 //! Turns Ctrl-C into a callback instead of letting it kill the process.
-//! `operor run` uses it to cancel the run; operord to shut down cleanly.
+//! `operor run` uses it to cancel the run; operord to shut down cleanly,
+//! also when it is asked to terminate or its terminal goes away.
 const std = @import("std");
 const builtin = @import("builtin");
 
@@ -7,7 +8,8 @@ const windows = std.os.windows;
 const is_windows = builtin.target.os.tag == .windows;
 
 pub const Options = struct {
-    /// Also handle SIGTERM (POSIX only).
+    /// Also handle SIGTERM and SIGHUP (POSIX only): a request to terminate,
+    /// and the terminal that the process runs in going away.
     terminate: bool = false,
 };
 
@@ -16,7 +18,8 @@ var callback: *const fn (*anyopaque) void = undefined;
 var active: std.atomic.Value(bool) = .init(false);
 var previous_sigint: std.posix.Sigaction = undefined;
 var previous_sigterm: std.posix.Sigaction = undefined;
-var watching_sigterm = false;
+var previous_sighup: std.posix.Sigaction = undefined;
+var watching_terminate = false;
 
 /// Calls `handler(context)` on Ctrl-C until `unwatch`. On POSIX the handler
 /// runs in a signal handler, on Windows on a thread the console creates, so
@@ -45,7 +48,8 @@ pub fn watch(comptime T: type, context: *T, comptime handler: fn (*T) void, opti
     std.posix.sigaction(std.posix.SIG.INT, &action, &previous_sigint);
     if (options.terminate) {
         std.posix.sigaction(std.posix.SIG.TERM, &action, &previous_sigterm);
-        watching_sigterm = true;
+        std.posix.sigaction(std.posix.SIG.HUP, &action, &previous_sighup);
+        watching_terminate = true;
     }
 }
 
@@ -55,24 +59,14 @@ pub fn unwatch() void {
         _ = SetConsoleCtrlHandler(handleConsoleCtrl, .FALSE);
     } else {
         std.posix.sigaction(std.posix.SIG.INT, &previous_sigint, null);
-        if (watching_sigterm) std.posix.sigaction(std.posix.SIG.TERM, &previous_sigterm, null);
-        watching_sigterm = false;
+        if (watching_terminate) {
+            std.posix.sigaction(std.posix.SIG.TERM, &previous_sigterm, null);
+            std.posix.sigaction(std.posix.SIG.HUP, &previous_sighup, null);
+        }
+        watching_terminate = false;
     }
     active.store(false, .release);
     target = null;
-}
-
-/// Keeps the process running when its terminal goes away (SIGHUP). operord
-/// uses it because `operor` starts it in the background, and it must outlive
-/// the terminal that `operor` ran in. Does nothing on Windows.
-pub fn ignoreHangup() void {
-    if (is_windows) return;
-    const action: std.posix.Sigaction = .{
-        .handler = .{ .handler = std.posix.SIG.IGN },
-        .mask = std.mem.zeroes(std.posix.sigset_t),
-        .flags = 0,
-    };
-    std.posix.sigaction(std.posix.SIG.HUP, &action, null);
 }
 
 fn dispatch() bool {

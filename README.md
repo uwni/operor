@@ -73,7 +73,7 @@ operor ps [--json]
 operor attach <run> [--json]
 operor stop <run>
 operor rm <run>...
-operor daemon start|stop [--cancel-runs]|status
+operor daemon start|stop [--cancel-runs]|status|install|uninstall
 operord [--visa-lib <path>] [--idle-timeout <seconds>]
 ```
 
@@ -87,7 +87,7 @@ Command behavior:
 
 ### Background runs with operord
 
-`run` executes the recipe in the `operor` process itself, so the run ends with it. To keep a run going after the terminal is closed or the client crashes, hand it to `operord`, a separate program that runs recipes in the background. It is installed with `operor`, and `operor` starts it when needed:
+`run` executes the recipe in the `operor` process itself, so the run ends with it. To keep a run going after the terminal is closed or the client crashes, hand it to `operord`, a separate program that runs recipes in the background. It is installed with `operor`, and started when a client connects: by systemd on Linux and by launchd on macOS, which the install script sets up with `operor daemon install`, and by `operor` itself on Windows:
 
 ```sh
 operor submit -d test-data/adapters test-data/recipes/r1_set_voltage.yaml
@@ -101,9 +101,10 @@ operor rm 20261118-153012-1                # delete the record of a finished run
 - `attach` shows the run from its first event. Ctrl-C only disconnects; the run keeps going. Its exit status follows the run's result.
 - `ps --json` and `attach --json` print one JSON object per line for scripts.
 - Every run's record, its output and how it ended, is kept until `operor rm` deletes it, also after `operord` exits. The data a recipe writes to its `file_path` is not part of the record and is never deleted.
-- `operord` exits after 10 minutes without clients and runs in progress; `operor` starts it again when needed. `operor daemon start|stop|status` start it, stop it, or show whether it is running. `daemon stop` refuses while runs are in progress, unless `--cancel-runs` is given.
-- Started directly, `operord` runs in the foreground until Ctrl-C or SIGTERM, which cancel the runs in progress. `operord --idle-timeout 0` never exits by itself.
-- After an upgrade, a running `operord` keeps the previous version until it exits; `operor daemon status` shows both versions.
+- `operor daemon install` registers `operord` with the service manager: a socket and a service unit of your systemd user instance on Linux, a launch agent on macOS. The service manager then listens on `operord`'s socket and starts `operord` when a client connects. `operor daemon uninstall` removes them. Without systemd, run `operord` yourself, for example from your init system.
+- Started that way, `operord` exits after 10 minutes without clients and runs in progress, and is started again when needed. `operor daemon start|stop|status` start it, stop it, or show whether it is running. `daemon stop` refuses while runs are in progress, unless `--cancel-runs` is given.
+- `operord` never puts itself into the background. Run in a terminal, it keeps running until Ctrl-C, SIGTERM, or the terminal closes, all of which cancel the runs in progress.
+- After an upgrade, a running `operord` keeps the previous version until it exits; `operor daemon status` shows both versions. The install script stops an `operord` that has no runs in progress.
 
 `operord` keeps its files in these directories:
 
@@ -113,7 +114,7 @@ operor rm 20261118-153012-1                # delete the record of a finished run
 | Linux | `$XDG_RUNTIME_DIR/operor`, or `/tmp/operor-<uid>` | `$XDG_STATE_HOME/operor` (`~/.local/state/operor`) | same as the log |
 | Windows | `%LOCALAPPDATA%\operor` | same | same |
 
-Set `OPEROR_RUNTIME_DIR` to move the socket and lock, and `OPEROR_STATE_DIR` to move the log and the records. See [docs/daemon.md](docs/daemon.md) for the design.
+Set `OPEROR_RUNTIME_DIR` to move the socket and lock, and `OPEROR_STATE_DIR` to move the log and the records; both must be absolute paths. See [docs/daemon.md](docs/daemon.md) for the design.
 
 > [!WARNING]
 > Prevent your device from sleeping during experiments while running a recipe. Unexpected sleep can interrupt a running workflow; for example, on macOS you can use `caffeinate` to keep the system awake.

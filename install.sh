@@ -174,12 +174,15 @@ done
 
 printf "\n✓ Installed %s to %s:%s\n" "$VERSION" "$INSTALL_DIR" "$INSTALLED"
 
-# An operord that was already running keeps running the previous version.
-if [ -x "${INSTALL_DIR}/operord" ] && "${INSTALL_DIR}/operor" daemon status >/dev/null 2>&1; then
+# Have the service manager (systemd, launchd) start operord when a client
+# connects. This also stops an operord of the previous version, unless it has
+# runs in progress.
+if [ -x "${INSTALL_DIR}/operord" ]; then
     echo
-    echo "NOTE: operord is still running the previous version. Once no runs are in"
-    echo "progress, stop it with 'operor daemon stop'; the next operor command starts"
-    echo "the new one."
+    if ! "${INSTALL_DIR}/operor" daemon install; then
+        echo "NOTE: operord was not registered with the service manager. Run"
+        echo "'operor daemon install' again later, or start 'operord' yourself when needed."
+    fi
 fi
 
 # ---------------------------------------------------------------------------

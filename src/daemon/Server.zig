@@ -10,15 +10,13 @@ const Activity = @import("Activity.zig");
 const Connection = @import("Connection.zig");
 const Runs = @import("Runs.zig");
 
-/// How long operord stays without clients and runs before it exits, unless
-/// told otherwise.
+/// How long an operord that is started on demand stays without clients and
+/// runs before it exits, unless told otherwise.
 pub const default_idle_timeout: std.Io.Duration = .fromSeconds(10 * 60);
 /// How long shutting down waits for the runs in progress to stop.
 pub const shutdown_timeout: std.Io.Duration = .fromSeconds(30);
 
 pub const Options = struct {
-    /// No file may exist there yet.
-    socket_path: []const u8,
     /// The directory with the runs' records; created if needed.
     runs_dir: []const u8,
     /// operord's log file, for clients to show.
@@ -26,7 +24,9 @@ pub const Options = struct {
     /// Version of operord, reported to clients.
     version: []const u8,
     /// Exit after being this long without clients and runs; null: never.
-    idle_timeout: ?std.Io.Duration = default_idle_timeout,
+    idle_timeout: ?std.Io.Duration = null,
+    /// operord was started by the platform's service manager.
+    managed: bool = false,
 };
 
 gpa: std.mem.Allocator,
@@ -45,16 +45,15 @@ activity: *Activity,
 connections: std.Io.Group = .init,
 shutdown_requested: std.Io.Event = .unset,
 
-/// Lists the runs recorded in `options.runs_dir` and listens on
-/// `options.socket_path`.
-pub fn init(gpa: std.mem.Allocator, io: std.Io, env: *Env, options: Options) !Server {
+/// Lists the runs recorded in `options.runs_dir`, to serve the clients that
+/// connect to `listener`. The server closes `listener`, also when this fails.
+pub fn init(gpa: std.mem.Allocator, io: std.Io, env: *Env, listener: std.Io.net.Server, options: Options) !Server {
+    var owned_listener = listener;
+    errdefer owned_listener.deinit(io);
     const activity = try gpa.create(Activity);
     errdefer gpa.destroy(activity);
     activity.* = .{};
     const runs_dir = try std.Io.Dir.cwd().createDirPathOpen(io, options.runs_dir, .{ .open_options = .{ .iterate = true } });
-    var runs: Runs = try .init(gpa, io, runs_dir, activity);
-    errdefer runs.deinit();
-    const address = try std.Io.net.UnixAddress.init(options.socket_path);
     return .{
         .gpa = gpa,
         .io = io,
@@ -62,8 +61,8 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io, env: *Env, options: Options) !Se
         .options = options,
         .pid = processId(),
         .started_at = std.Io.Clock.real.now(io).toMilliseconds(),
-        .listener = try address.listen(io, .{}),
-        .runs = runs,
+        .listener = owned_listener,
+        .runs = try .init(gpa, io, runs_dir, activity),
         .activity = activity,
     };
 }
@@ -114,6 +113,7 @@ pub fn status(server: *Server) protocol.api.daemon_status.Result {
         .active_runs = server.runs.activeCount(),
         .clients = server.activity.clientCount(server.io),
         .log_file = server.options.log_file,
+        .managed = server.options.managed,
     };
 }
 
@@ -138,7 +138,7 @@ fn exitWhenIdle(server: *Server, timeout: std.Io.Duration) void {
     server.requestShutdown();
 }
 
-fn processId() u32 {
+pub fn processId() u32 {
     return switch (builtin.os.tag) {
         .windows => std.os.windows.GetCurrentProcessId(),
         .linux => @intCast(std.os.linux.getpid()),
@@ -178,7 +178,7 @@ const TestServer = struct {
         const gpa = std.testing.allocator;
         const dir_path = try self.workspace.realpathAlloc("run");
         defer gpa.free(dir_path);
-        self.runtime_dir = try .open(std.testing.io, gpa, dir_path);
+        self.runtime_dir = try .open(std.testing.io, gpa, dir_path, .operord);
         errdefer self.runtime_dir.close(std.testing.io, gpa);
         const state = try self.workspace.realpathAlloc("state");
         defer gpa.free(state);
@@ -192,8 +192,7 @@ const TestServer = struct {
         const io = self.threaded.io();
         self.env = .init(io, null);
         errdefer self.env.deinit();
-        self.server = try .init(server_gpa, io, &self.env, .{
-            .socket_path = self.runtime_dir.socket_path,
+        self.server = try .init(server_gpa, io, &self.env, try self.runtime_dir.listen(io), .{
             .runs_dir = runs_dir,
             .log_file = "operord.log",
             .version = "test",

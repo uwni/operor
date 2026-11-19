@@ -104,6 +104,9 @@ pub const daemon_status = struct {
         clients: usize,
         /// operord's log file.
         log_file: []const u8 = "",
+        /// operord was started by the platform's service manager, which
+        /// starts it again when a client connects after it exited.
+        managed: bool = false,
     };
 };
 

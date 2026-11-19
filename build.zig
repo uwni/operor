@@ -85,6 +85,8 @@ pub fn build(b: *std.Build) !void {
                 .{ .name = "operor", .module = operor_mod },
                 .{ .name = "protocol", .module = protocol_mod },
                 .{ .name = "clap", .module = clap },
+                // Where `operor daemon install` puts the service definitions.
+                .{ .name = "known_folders", .module = known_folders },
             },
             .link_libc = true,
         }),

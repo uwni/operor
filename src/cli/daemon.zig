@@ -1,16 +1,17 @@
-//! `operor daemon start|stop|status`: starts operord in the background,
-//! stops it, or shows whether it is running. The other commands that need
-//! operord start it themselves.
+//! `operor daemon start|stop|status|install|uninstall`: starts operord,
+//! stops it, shows whether it is running, or has the service manager start
+//! it when a client connects (see `service`).
 const std = @import("std");
 const clap = @import("clap");
 const protocol = @import("protocol");
 const args_mod = @import("args.zig");
 const daemon_client = @import("daemon_client.zig");
+const service = @import("service.zig");
 
 const api = protocol.api;
 const daemon_name = args_mod.daemon_exe_name;
 
-pub const Subcommand = enum { start, stop, status };
+pub const Subcommand = enum { start, stop, status, install, uninstall };
 
 const parsers = .{
     .command = clap.parsers.string,
@@ -19,7 +20,7 @@ const parsers = .{
 const params = clap.parseParamsComptime(
     \\-h, --help  Display this help and exit.
     \\<command>
-    \\        start, stop or status.
+    \\        start, stop, status, install or uninstall.
     \\
 );
 
@@ -65,6 +66,8 @@ pub fn handle(
         .start => try start(gpa, io, environ, iter),
         .stop => try stop(gpa, io, environ, iter),
         .status => try status(gpa, io, environ, iter),
+        .install => if (!try parseHelp(gpa, io, iter, "install")) try service.install(gpa, io, environ),
+        .uninstall => if (!try parseHelp(gpa, io, iter, "uninstall")) try service.uninstall(gpa, io, environ),
     }
 }
 
@@ -73,23 +76,19 @@ fn start(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ
     const location: daemon_client.Location = try .init(gpa, io, environ);
     defer location.deinit(gpa);
 
-    var already_running = true;
+    // Where the service manager starts operord, connecting is enough.
     var client = daemon_client.connectExisting(gpa, io, location) catch |err| switch (err) {
-        error.NotRunning => client: {
-            already_running = false;
-            break :client try daemon_client.start(gpa, io, environ, location);
-        },
+        error.NotRunning => if (daemon_client.starts_daemon)
+            try daemon_client.start(gpa, io, environ, location)
+        else
+            return daemon_client.notRunning(io),
         else => |e| return e,
     };
     defer client.deinit();
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const info = try getStatus(io, &client, arena.allocator());
-    if (already_running) {
-        try printOut(io, "{s} is already running (pid {d})\n", .{ daemon_name, info.pid });
-    } else {
-        try printOut(io, "{s} started (pid {d})\n", .{ daemon_name, info.pid });
-    }
+    try printOut(io, "{s} is running (pid {d})\n", .{ daemon_name, info.pid });
 }
 
 fn stop(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, iter: *std.process.Args.Iterator) !void {
@@ -109,6 +108,7 @@ fn stop(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.
 
     const location: daemon_client.Location = try .init(gpa, io, environ);
     defer location.deinit(gpa);
+    var managed = false;
     {
         var client = daemon_client.connectExisting(gpa, io, location) catch |err| switch (err) {
             error.NotRunning => return printOut(io, "{s} is not running\n", .{daemon_name}),
@@ -117,6 +117,7 @@ fn stop(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.
         defer client.deinit();
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
+        managed = (try getStatus(io, &client, arena.allocator())).managed;
         switch (try client.call(arena.allocator(), .@"daemon.shutdown", .{ .cancel_runs = res.args.@"cancel-runs" != 0 })) {
             .result => {},
             .failure => |failure| {
@@ -133,7 +134,11 @@ fn stop(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.
         error.Timeout => return daemon_client.printError(io, "{s} did not exit within {d} s", .{ daemon_name, daemon_client.stop_timeout.toSeconds() }),
         else => |e| return e,
     };
-    try printOut(io, "{s} stopped\n", .{daemon_name});
+    if (managed) {
+        try printOut(io, "{s} stopped; the service manager starts it again when a client connects\n", .{daemon_name});
+    } else {
+        try printOut(io, "{s} stopped\n", .{daemon_name});
+    }
 }
 
 fn status(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, iter: *std.process.Args.Iterator) !void {
@@ -161,6 +166,7 @@ fn status(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Enviro
     // Not counting this connection.
     try w.print("  other clients: {d}\n", .{info.clients -| 1});
     try w.print("  socket:        {s}\n", .{location.socket_path});
+    if (info.managed) try w.print("  started by:    the service manager, when a client connected\n", .{});
     if (info.log_file.len > 0) try w.print("  log:           {s}\n", .{info.log_file});
     if (info.protocol != api.version or !std.mem.eql(u8, info.version, args_mod.version)) {
         try w.print("This {s} is {s} (protocol {d}). Stop {s} with '{s} daemon stop' to use the same version.\n", .{

@@ -1,8 +1,10 @@
 //! operord: runs recipes for `operor` and GUI clients, so that a run keeps
-//! going when its client exits or crashes (docs/daemon.md). It runs until it
-//! receives Ctrl-C, SIGTERM or a `daemon.shutdown` request, or until it has
-//! had no clients and no runs for its idle timeout. `operor` starts it in the
-//! background when it is not running.
+//! going when its client exits or crashes (docs/daemon.md). It never puts
+//! itself into the background: the platform's service manager starts it
+//! when a client connects (`operor daemon install`), or it runs in the
+//! terminal it was started from. It runs until Ctrl-C, SIGTERM, SIGHUP or a
+//! `daemon.shutdown` request, or until it has had no clients and no runs for
+//! its idle timeout.
 const std = @import("std");
 const clap = @import("clap");
 const operor = @import("operor");
@@ -34,7 +36,8 @@ const parsers = .{
 const params = clap.parseParamsComptime(
     \\-h, --help                     Display this help and exit.
     \\    --visa-lib <path>          Path to the VISA shared library (overrides the platform default).
-    \\    --idle-timeout <seconds>   Exit after this long without clients and runs (default: 600; 0: never).
+    \\    --idle-timeout <seconds>   Exit after this long without clients and runs (default: 600 when the
+    \\                               service manager started it, otherwise never; 0: never).
     \\
 );
 
@@ -80,31 +83,38 @@ fn run(init: std.process.Init) !void {
         try clap.help(w, clap.Help, &params, .{});
         try w.print(
             \\
-            \\operor starts {s} in the background when it is not running. The socket and the
-            \\lock file are in the directory named by {s}, the log and the run records
-            \\in the directory named by {s}, or in the platform's directories when
-            \\these are not set.
+            \\'operor daemon install' lets the service manager (systemd, launchd) start {s}
+            \\when a client connects. The socket and the lock file are in the directory
+            \\named by {s}, the log and the run records in the directory named by
+            \\{s}, or in the platform's directories when these are not set.
             \\
         , .{ exe_name, paths.runtime_dir_env, paths.state_dir_env });
         try w.flush();
         return;
     }
+
+    // A service manager that started operord passes the socket it listens
+    // on, and starts operord again after it exited.
+    const activated = operor.daemon.activation.listener(init.environ_map, Server.processId()) catch |err| {
+        std.debug.print(operor.tty.error_prefix ++ "cannot take the socket from the service manager: {t}\n", .{err});
+        return error.Diagnosed;
+    };
     const idle_timeout: ?std.Io.Duration = if (args.args.@"idle-timeout") |seconds|
         if (seconds == 0) null else .fromSeconds(seconds)
+    else if (activated != null)
+        Server.default_idle_timeout
     else
-        Server.default_idle_timeout;
+        null;
 
-    // operor starts operord in the background, and it must outlive the
-    // terminal that operor ran in.
-    operor.interrupt.ignoreHangup();
-
-    const dir_path = try paths.runtimeDir(io, gpa, init.environ_map);
+    const dir_path = paths.runtimeDir(io, gpa, init.environ_map) catch |err| return reportPathError(err, paths.runtime_dir_env);
     defer gpa.free(dir_path);
-    var runtime_dir = operor.daemon.RuntimeDir.open(io, gpa, dir_path) catch |err| return reportOpenError(err, dir_path);
+    var runtime_dir = operor.daemon.RuntimeDir.open(io, gpa, dir_path, if (activated != null) .service_manager else .operord) catch |err|
+        return reportOpenError(err, dir_path);
     defer runtime_dir.close(io, gpa);
+    const listener = activated orelse try runtime_dir.listen(io);
 
     // Only one operord writes the log: the one that holds the lock.
-    const log_dir = try paths.logDir(io, gpa, init.environ_map);
+    const log_dir = paths.logDir(io, gpa, init.environ_map) catch |err| return reportPathError(err, paths.state_dir_env);
     defer gpa.free(log_dir);
     var file: operor.daemon.LogFile = operor.daemon.LogFile.open(io, log_dir) catch |err| {
         std.debug.print(operor.tty.error_prefix ++ "cannot open the log in '{s}': {t}\n", .{ log_dir, err });
@@ -117,23 +127,29 @@ fn run(init: std.process.Init) !void {
     const log_path = try std.fs.path.join(gpa, &.{ log_dir, paths.log_name });
     defer gpa.free(log_path);
 
-    const runs_dir = try paths.runsDir(io, gpa, init.environ_map);
+    const runs_dir = paths.runsDir(io, gpa, init.environ_map) catch |err| return reportPathError(err, paths.state_dir_env);
     defer gpa.free(runs_dir);
     var env: operor.Env = .init(io, args.args.@"visa-lib");
     defer env.deinit();
-    var server: Server = try .init(gpa, io, &env, .{
-        .socket_path = runtime_dir.socket_path,
+    var server: Server = try .init(gpa, io, &env, listener, .{
         .runs_dir = runs_dir,
         .log_file = log_path,
         .version = build_options.version,
         .idle_timeout = idle_timeout,
+        .managed = activated != null,
     });
     defer server.deinit();
 
     operor.interrupt.watch(Server, &server, Server.requestShutdown, .{ .terminate = true });
     defer operor.interrupt.unwatch();
 
-    std.log.info("{s} {s} started (pid {d}), listening on {s}", .{ exe_name, build_options.version, server.pid, runtime_dir.socket_path });
+    std.log.info("{s} {s} started (pid {d}), listening on {s}{s}", .{
+        exe_name,
+        build_options.version,
+        server.pid,
+        runtime_dir.socket_path,
+        if (activated != null) " (started by the service manager)" else "",
+    });
     server.serve() catch |err| switch (err) {
         error.RunsDidNotStop => {
             std.log.err("the runs did not stop within {d} s; exiting anyway", .{Server.shutdown_timeout.toSeconds()});
@@ -158,6 +174,20 @@ fn reportOpenError(err: anyerror, dir_path: []const u8) anyerror {
             dir_path,
             paths.runtime_dir_env,
         }),
+        error.SocketInUse => std.debug.print(prefix ++ "something already accepts connections on '{s}{c}{s}': another {s}, or the service manager ('operor daemon uninstall' removes that)\n", .{
+            dir_path,
+            std.fs.path.sep,
+            paths.socket_name,
+            exe_name,
+        }),
+        else => return err,
+    }
+    return error.Diagnosed;
+}
+
+fn reportPathError(err: anyerror, variable: []const u8) anyerror {
+    switch (err) {
+        error.RelativePath => std.debug.print(operor.tty.error_prefix ++ "{s} must be an absolute path\n", .{variable}),
         else => return err,
     }
     return error.Diagnosed;

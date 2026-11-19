@@ -19,7 +19,7 @@ operor 现在是一次性的 CLI：`operor run` 在自己的进程里预编译 r
 - 不接仪器也能测试（dry-run）。
 - 客户端处理得慢，不会拖慢采样。
 
-这一版不做：跨机器远程访问、运行队列、安装为系统服务、每个运行一个子进程。
+这一版不做：跨机器远程访问、运行队列、系统级服务（开机启动、不依赖用户登录）、每个运行一个子进程。按需启动用的是用户自己的服务管理器（6.2）。
 
 ## 2. 改造前的现状
 
@@ -58,7 +58,7 @@ operor（CLI）─┐                          ┌─ GUI
 |---|---|
 | `src/main.zig`、`src/cli/` | `operor` 可执行文件：现有命令，加上连接 operord 的客户端命令 |
 | `src/operord/main.zig` | `operord` 可执行文件的入口：解析参数、处理信号、启动服务端 |
-| `src/daemon/` | 服务端：`Server`（监听、空闲退出和关闭）、`Connection`（每个客户端一个任务）、`Runs`（运行表和磁盘上的运行记录）、`EventLog`（每个运行的事件日志）、`Activity`（客户端和运行的计数）、`RuntimeDir`（目录和锁）、`LogFile`（operord 的日志）。放在 operor 库模块里，`zig build test` 能直接测到 |
+| `src/daemon/` | 服务端：`Server`（监听、空闲退出和关闭）、`Connection`（每个客户端一个任务）、`Runs`（运行表和磁盘上的运行记录）、`EventLog`（每个运行的事件日志）、`Activity`（客户端和运行的计数）、`RuntimeDir`（目录、锁和 socket 文件）、`activation`（从服务管理器接过监听 socket）、`LogFile`（operord 的日志）。放在 operor 库模块里，`zig build test` 能直接测到 |
 | `src/protocol/` | 双方交换的全部数据：事件和诊断的类型、JSON-RPC 消息、方法和通知、各个目录的位置，以及一个简单的客户端 `Client`。单独做成一个只依赖 std、serde 和 known-folders 的模块，`operor`、`operord` 和以后用 Zig 写的 GUI 共用；GUI 引用它不会把 VISA 和 translate-c 带进来 |
 
 ## 4. core 改造（第 1 步，已实现）
@@ -149,7 +149,7 @@ pub fn unsubscribeFrames(run: *Run, subscription: *Subscription) void;
 - 目录由 `protocol.paths.runtimeDir` 决定，平台目录用 known-folders 查（macOS、Linux 用它的 `runtime`，Windows 用 `local_configuration`，因为它在 Windows 上的 `runtime` 是 `%LOCALAPPDATA%\Temp`，可能被磁盘清理清空）。operord 和客户端用同一个函数，所以总能找到对方。
 - 目录以 0700 创建；已经存在的目录也会改成 0700。只有属主能改权限，改不了就说明目录属于别人，operord 拒绝启动，这一步同时就是属主检查。Windows 的 `%LOCALAPPDATA%` 默认只有当前用户能访问。因此本机通信不需要 token。
 - 环境变量 `OPEROR_RUNTIME_DIR` 可以覆盖 socket 和锁的目录，`OPEROR_STATE_DIR` 可以覆盖日志和运行记录的目录（日志在它里面，运行记录在它的 `runs/` 里），测试时都指向临时目录。日志和运行记录的平台目录同样用 known-folders 查：它的 `logs` 在 macOS 上是 `~/Library/Logs`，在 Linux 上是 `$XDG_STATE_HOME`；运行记录在 macOS 上放在 `data`（`~/Library/Application Support`），Windows 上两者都用 `local_configuration`（known-folders 在 Windows 上的 `logs` 也是 `Temp`）。这些函数都在 `protocol.paths` 里。
-- 相对路径按 operord 的工作目录解析。客户端自动启动 operord 时让它继承自己的工作目录（6.2），所以两边对相对路径的理解一致。
+- 这两个环境变量都必须是绝对路径，相对路径直接报错（和 XDG 对 `XDG_*` 变量的要求一样）：operord 和客户端的工作目录不同，由服务管理器启动时更是如此，相对路径对两边的含义不一样。
 - socket 路径有长度上限（macOS 103 字节，Linux 107 字节）。超出时报错，并提示用 `OPEROR_RUNTIME_DIR` 换一个短路径。
 
 Windows 版继续支持 Windows 10。Windows 10 的常规版本已在 2025 年 10 月停止支持，但 LTSC 版本还在支持期内，在实验室和工控机上很常见。
@@ -236,61 +236,74 @@ operord 的工作目录和客户端不同，客户端发送前把 recipe 路径�
 
 ### 6.1 启动与单实例
 
-直接运行 `operord` 就是在前台运行，调试、测试和以后的系统服务都这样启动它。启动顺序：
+operord 从不自己转入后台：不 fork、不 setsid，也不改工作目录。它就是一个普通的前台程序，"在后台常驻"由启动它的一方负责：服务管理器（6.2）、Windows 上的 operor，或者调试时在终端里直接运行它。这是 systemd 的 daemon(7) 对新式 daemon 的要求，launchd 也一样。启动顺序：
 
-1. 创建或检查目录（权限 0700，属主是当前用户，见 5.1）。
-2. 打开 `operord.lock`，用 `std.Io.File.tryLock` 加排他锁。失败说明已经有 operord 在运行，报错退出。
-3. 拿到锁后，删除可能残留的 `operord.sock`（锁保证没有别的 operord 在用它），然后开始监听。
-4. 打开日志文件（6.5），读回 `runs/` 里的运行记录（5.4）。日志在拿到锁之后才打开，所以只有一个 operord 写它。
-5. VISA 在第一次需要时才加载，加载失败只让对应的请求报错。没装 VISA 的机器上照样能跑 dry-run。
+1. 看服务管理器有没有把监听 socket 交给它（`src/daemon/activation.zig`）。systemd 按 sd_listen_fds(3) 的约定：`LISTEN_PID` 等于自己的进程 ID 时，从文件描述符 3 开始接过 `LISTEN_FDS` 个 socket。launchd 通过 `launch_activate_socket("Listeners")` 交出它在 job 里定义的 socket。operord 只监听一个 socket，数量不对就报错退出。接过来的描述符改成阻塞模式，并设置 close-on-exec。
+2. 创建或检查目录（权限 0700，属主是当前用户，见 5.1）。
+3. 要自己监听时，先连一下 socket：能连上说明已经有人在监听（另一个 operord，或者服务管理器），报错退出，不去动它。这一步在拿锁之前做，因为连服务管理器的 socket 会让它拉起一个 operord，那个 operord 要拿锁。
+4. 打开 `operord.lock`，用 `std.Io.File.tryLock` 加排他锁。失败说明已经有 operord 在运行，报错退出。
+5. 要自己监听时，删掉没人监听的残留 `operord.sock` 再 bind，退出时删除它。socket 属于服务管理器时这两件事都不做：operord 退出后，服务管理器继续在上面监听。
+6. 打开日志文件（6.5），读回 `runs/` 里的运行记录（5.4）。日志在拿到锁之后才打开，所以只有一个 operord 写它。
+7. VISA 在第一次需要时才加载，加载失败只让对应的请求报错。没装 VISA 的机器上照样能跑 dry-run。
 
-以上都已实现（`src/daemon/RuntimeDir.zig`、`src/operord/main.zig`）。operord 可以用 `--visa-lib` 指定 VISA 库，和 `operor run` 一样。
+以上都已实现（`src/daemon/activation.zig`、`src/daemon/RuntimeDir.zig`、`src/operord/main.zig`）。operord 可以用 `--visa-lib` 指定 VISA 库，和 `operor run` 一样。
 
 原计划还要写 `operord.json`（pid、版本、协议版本、socket 路径、启动时间），供 `operor daemon status` 读取。没有做：`daemon.status` 不要求 `hello`，任何版本的客户端都能直接问到这些信息，这个文件就没有读者了。
 
 进程崩溃时操作系统会释放文件锁，所以不会因为锁文件残留而起不来。
 
-### 6.2 自动启动
+### 6.2 按需启动
 
-客户端（`operor submit`、`ps`、`attach`、`stop`、`rm`）连不上 socket 时，在后台启动 `operord`，然后重试连接，间隔从 5 毫秒开始加倍、最长 200 毫秒，一共等 2 秒左右（`src/cli/daemon_client.zig`）。等不到就报错，提示在终端里直接运行 `operord` 看原因，或者看它的日志。`operor daemon start` 做的是同一件事；`daemon status` 和 `daemon stop` 不会启动它。两个客户端同时启动时，其中一个 operord 因为拿不到锁而退出，两个客户端都会连上另一个。
+operord 由平台的服务管理器在第一个客户端连接时启动（socket activation），客户端只管连接：
 
-- 查找 `operord` 时，先看 `operor` 所在的目录（`std.process.executableDirPathAlloc`），找不到就交给 `std.process.spawn` 在 `PATH` 里找。
-- operord 继承客户端的工作目录和环境变量，所以 `OPEROR_RUNTIME_DIR`、`OPEROR_STATE_DIR` 对两边的含义相同（5.1）。
-- POSIX：用 `std.process.SpawnOptions` 的 `pgid = 0` 让 operord 进入自己的进程组，终端里的 Ctrl-C 不会传给它；标准输入输出接到 `/dev/null`；operord 忽略 SIGHUP（`interrupt.ignoreHangup`）。原计划还要调用 `setsid()`，但进程组组长调用它会失败（EPERM），而 `pgid = 0` 正好让 operord 成为组长。operord 不在终端的前台进程组里，不读写终端，又忽略 SIGHUP，终端关闭不会影响它，所以没有再调用 `setsid()`。
-- Windows：用 `create_no_window = true` 启动，operord 有自己的隐藏控制台，收不到启动它的终端里的 Ctrl-C，关掉那个终端也不影响它。这一点还没在 Windows 上实际验证。
-- 客户端不等待 operord（不调用 `Child.wait`）。operor 很快就退出，operord 由 init 接管，不会留下僵尸进程；Windows 上的进程句柄在 operor 退出时关闭。
-- 连上之后 `hello` 返回 `protocol_mismatch` 时，客户端用 `daemon.status` 问出对方的版本，提示先 `operor daemon stop`。
+- Linux：systemd 用户实例里的 `operord.socket` 和 `operord.service`（`~/.config/systemd/user/`）。socket 单元监听 `$XDG_RUNTIME_DIR/operor/operord.sock`（`SocketMode=0600`、`DirectoryMode=0700`），有连接进来时启动 service 单元里的 operord，并把 socket 交给它。
+- macOS：launchd 的 launch agent（`~/Library/LaunchAgents/io.github.uwni.operord.plist`），在 `Sockets` 里定义同一个 socket（权限 0600）。
+
+后台运行的一切由服务管理器负责：operord 没有终端，标准输出接到 journal（systemd）或丢弃（launchd），在服务管理器给的 cgroup 和工作目录里运行；用户注销时它被停止，`stop` 时收到 SIGTERM。operord 空闲退出（6.3）后，服务管理器继续监听，下一个连接再拉起一个。所以不需要传统的双重 fork：那是没有服务管理器的 SysV 时代，程序只能自己把自己变成后台进程的做法。在 systemd 下这样做反而会让 systemd 失去对进程的管理，而且也逃不出登录会话的 cgroup。
+
+`operor daemon install` 写好这些文件，再让服务管理器加载（`systemctl --user enable --now operord.socket`，或 `launchctl bootstrap gui/<uid>`），最后连接一次，确认服务管理器确实会拉起 operord，并显示它的 pid。launchd 在 `launchctl` 返回之后才建好 socket，所以这次连接可能要稍等一下，和 Windows 上等 operord 启动用的是同一段代码。`operor daemon uninstall` 停掉并删除它们（`src/cli/service.zig`）。安装脚本装好二进制文件后会运行 `daemon install`。
+
+- 单元和 property list 里都写绝对路径。operord 就是 operor 所在目录下的那个；socket 路径由 `protocol.paths` 算出，和客户端连接的完全一致。安装时设置了的 `OPEROR_RUNTIME_DIR`、`OPEROR_STATE_DIR` 会写进 service 的环境，让 operord 和客户端用同一组目录。
+- 安装前如果有 operord 在运行，先请它关闭，再卸掉旧的定义，这样服务管理器才能接管 socket；它有进行中的运行时拒绝安装。
+- Linux 上需要 `XDG_RUNTIME_DIR`，也就是要在登录会话里安装。
+
+客户端连不上 socket 时：
+
+- Linux、macOS：说明服务管理器没在为 operord 监听。客户端不会自己启动它，而是提示运行 `operor daemon install`，或者在终端里直接运行 `operord`。没有 systemd 的 Linux 只能用后者，或者把它写进自己的 init 系统的服务定义。
+- Windows：AF_UNIX 没有按需激活的机制，所以由 operor 自己启动 operord（`daemon_client.launch`）。它不开控制台窗口，收不到这个终端里的 Ctrl-C；工作目录设为安装目录，不占用客户端的工作目录；带上和服务管理器启动时一样的空闲超时。然后每隔 5 到 200 毫秒重试连接，最多等 2 秒。Windows 没有僵尸进程和控制终端的问题。这一点还没在 Windows 上实际验证。
+
+`operor daemon start` 在 Linux、macOS 上只是连接一次，服务管理器随之启动 operord；在 Windows 上和上面一样启动它。连上之后 `hello` 返回 `protocol_mismatch` 时，客户端用 `daemon.status` 问出对方的版本，提示先 `operor daemon stop`。
 
 ### 6.3 空闲退出
 
-没有进行中的运行、没有客户端连接、也没有交互会话，持续 `--idle-timeout`（默认 10 分钟）后自动退出；这期间有任何变化，计时都从头开始。已结束运行的记录在 `runs/` 里，operord 退出后仍然能查到。`operord --idle-timeout 0` 表示不自动退出，作为系统服务运行时使用。
+没有进行中的运行、没有客户端连接、也没有交互会话，持续 `--idle-timeout` 后自动退出；这期间有任何变化，计时都从头开始。默认值取决于谁启动了它：服务管理器启动的（以及 Windows 上 operor 启动的）默认 10 分钟，因为下一个客户端会让它再被启动；在终端里直接运行的默认不退出。`--idle-timeout 0` 表示不自动退出。已结束运行的记录在 `runs/` 里，operord 退出后仍然能查到。
 
 已实现（交互会话属于第 4 步）：`Activity`（`src/daemon/Activity.zig`）在一个锁下记录客户端数和未结束的运行数，变化时广播；`Server` 里有一个等待任务，用 `std.Io.Condition.waitTimeout` 等到空闲满时长后请求关闭，没有轮询。
 
 ### 6.4 关闭
 
-收到 SIGTERM、SIGINT 或 `daemon.shutdown` 时：
+收到 SIGTERM、SIGINT、SIGHUP 或 `daemon.shutdown` 时：
 
 1. 停止接受新连接和新运行。
-2. 处理进行中的运行：`daemon.shutdown` 默认拒绝，`cancel_runs` 为 true 时才取消；SIGTERM（系统关机或 `kill`）直接取消所有运行。
+2. 处理进行中的运行：`daemon.shutdown` 默认拒绝，`cancel_runs` 为 true 时才取消；SIGTERM（服务管理器停止它、系统关机或 `kill`）和 SIGHUP（运行它的终端关了）直接取消所有运行。
 3. 等待运行执行完 teardown 并关闭仪器，最多等 30 秒。
-4. 删除 socket 和 `operord.json`，释放锁，退出。
+4. 删除自己创建的 socket（属于服务管理器的不动），释放锁，退出。
 
-现在的实现（`Server.serve`）：信号处理函数、`daemon.shutdown` 和空闲计时都只设置一个 `std.Io.Event`；`serve` 醒来后取消空闲计时和 accept 任务，取消连接所在的 `std.Io.Group`（连接的订阅推送随之停止），再请求所有运行停止，最多等 30 秒（`Activity.waitForRuns`）。每个运行有一个等待任务，运行停下后写好 `run.json` 才算结束。都停下了就删除 socket、释放锁、正常退出；30 秒内没停下的，记一条错误后直接以 1 退出，这些运行在下次启动时记为 `OperordExited`（5.4）。teardown 属于第 4 步。
+现在的实现（`Server.serve`）：信号处理函数、`daemon.shutdown` 和空闲计时都只设置一个 `std.Io.Event`；`serve` 醒来后取消空闲计时和 accept 任务，取消连接所在的 `std.Io.Group`（连接的订阅推送随之停止），再请求所有运行停止，最多等 30 秒（`Activity.waitForRuns`）。每个运行有一个等待任务，运行停下后写好 `run.json` 才算结束。都停下了就删除自己创建的 socket、释放锁、正常退出；30 秒内没停下的，记一条错误后直接以 1 退出，这些运行在下次启动时记为 `OperordExited`（5.4）。teardown 属于第 4 步。
 
-`operor daemon stop` 发出 `daemon.shutdown` 后，一直等到 operord 释放锁才返回：它用阻塞的 `File.lock` 等锁，和 35 秒的 `sleep` 一起放进 `std.Io.Select`，谁先完成就用谁，没有轮询。所以 `operor daemon stop && operor daemon start` 不会撞上还没退出的旧进程。
+`operor daemon stop` 发出 `daemon.shutdown` 后，一直等到 operord 释放锁才返回：它用阻塞的 `File.lock` 等锁，和 35 秒的 `sleep` 一起放进 `std.Io.Select`，谁先完成就用谁，没有轮询。所以 `operor daemon stop && operor daemon start` 不会撞上还没退出的旧进程。operord 由服务管理器启动时，`daemon stop` 会说明下一个客户端连接时它会再被启动。
 
 ### 6.5 日志
 
 operord 自己的日志写到 `operord.log`：启动和退出、客户端连接和断开（带 `hello` 里的客户端名）、运行开始、结束和删除、空闲退出、内部错误。超过 10 MiB 时改名为 `operord.log.1`（替换上一个），再开一个新文件。运行本身的输出不写在这里，而是在各自的事件日志里。
 
-已实现（`src/daemon/LogFile.zig`）：operord 通过 `std_options.logFn` 把 `std.log` 接到日志文件，daemon 的代码直接用 `std.log`。每行以 UTC 时间开头，例如 `2026-11-19T10:15:30.123Z info: run 20261119-101530-1 finished`。写日志时屏蔽取消，和 `std.log.defaultLog` 一样。每行同时写到 stderr，在终端里直接运行时能看到；后台运行时 stderr 是 `/dev/null`。
+已实现（`src/daemon/LogFile.zig`）：operord 通过 `std_options.logFn` 把 `std.log` 接到日志文件，daemon 的代码直接用 `std.log`。每行以 UTC 时间开头，例如 `2026-11-19T10:15:30.123Z info: run 20261119-101530-1 finished`。写日志时屏蔽取消，和 `std.log.defaultLog` 一样。每行同时写到 stderr：在终端里直接运行时能看到，systemd 启动时进 journal，launchd 启动时丢弃。
 
 ### 6.6 构建与发布
 
 - `build.zig` 增加第二个可执行文件 `operord`，入口是 `src/operord/main.zig`（已实现）。`zig build test` 也运行 protocol 模块和 operord 的测试。
 - 发布包里同时放 `operor` 和 `operord`（CI 的 Package Artifact 步骤），`install.sh` 和 `install.ps1` 两个都安装；没有 `operord` 的旧版本照样能装。
-- `install.sh` 先把新文件复制到同一目录下的临时文件，再改名替换，正在运行的 operord 继续用它启动时的文件。装完如果发现还有 operord 在运行，提示等运行结束后 `operor daemon stop`。Windows 不能替换正在运行的 exe，`install.ps1` 复制失败时提示先停掉它再装。
+- `install.sh` 先把新文件复制到同一目录下的临时文件，再改名替换，正在运行的 operord 继续用它启动时的文件。然后运行 `operor daemon install`（6.2），它会停掉没有进行中运行的旧 operord；注册失败（比如没有 systemd）只给出提示，不让安装失败。Windows 不能替换正在运行的 exe，`install.ps1` 复制失败时提示先停掉它再装。
 - 两个程序必须来自同一个版本。协议版本不同时 `hello` 失败，客户端提示先 `operor daemon stop`；只是版本号不同时照常工作，`operor daemon status` 会同时列出两边的版本（见第 11 节）。
 
 ## 7. 仪器管理
@@ -314,15 +327,15 @@ operord 自己的日志写到 `operord.log`：启动和退出、客户端连接�
 | `operor attach <id>` | 显示运行的输出，格式和 `operor run` 相同；运行结束时以运行的结果作为退出码 |
 | `operor stop <id>` | 取消运行 |
 | `operor rm <run>...` | 删除已结束的运行及其记录，不碰测量数据 |
-| `operor daemon start\|stop [--cancel-runs]\|status` | 在后台启动 operord、关闭它（等它退出才返回）、查看它的状态；operord 没在运行时 `status` 以 1 退出 |
+| `operor daemon start\|stop [--cancel-runs]\|status\|install\|uninstall` | 启动 operord、关闭它（等它退出才返回）、查看它的状态；让服务管理器按需启动它，或者撤销（6.2）。operord 没在运行时 `status` 以 1 退出 |
 
-- 都已实现（`src/cli/`），通过 `protocol.Client` 连接。`submit`、`ps`、`attach`、`stop`、`rm` 在 operord 没在运行时自动启动它（6.2）。
+- 都已实现（`src/cli/`），通过 `protocol.Client` 连接。operord 没在运行时，`submit`、`ps`、`attach`、`stop`、`rm` 在 Windows 上会启动它，在 Linux、macOS 上说明怎样让服务管理器启动它（6.2）。
 - 在 `attach` 里按 Ctrl-C 只会断开，不会停止运行。误按一下 Ctrl-C 不应该停掉跑了一整晚的测量，要停止就显式执行 `operor stop`。
 - `attach` 从第一个事件开始显示，用的是 `operor run` 的 `TextRenderer`，所以输出和 `operor run` 逐字节相同（缓冲区占用等随时序变化的数字除外）。运行失败时以 1 退出，并在 stderr 写出错误名。
 - `submit --attach` 把运行 ID 写到 stderr，stdout 和 `operor run` 一样。
 - `ps` 和 `attach` 支持 `--json`：`ps --json` 每行一个运行，`attach --json` 每行一个 `run.event` 的参数。
 
-`operord` 本身只有少量选项：`--visa-lib <path>` 和 `--idle-timeout <秒>`。目录用 `OPEROR_RUNTIME_DIR`、`OPEROR_STATE_DIR` 覆盖。
+`operord` 本身只有少量选项：`--visa-lib <path>` 和 `--idle-timeout <秒>`。目录用 `OPEROR_RUNTIME_DIR`、`OPEROR_STATE_DIR` 覆盖，必须是绝对路径。
 
 ### 8.2 `api_port` 服务
 
@@ -345,7 +358,13 @@ dry-run 不接触硬件，下面的测试都能在现在的 CI（Ubuntu）上跑
 - **CLI 输出**：现有测试检查的文本保持不变。
 - **协议**（已实现，`src/daemon/Server.zig`）：在测试里启动服务端，目录指向临时目录，通过真实的 socket 和 `protocol.Client` 调用各个方法：一个客户端收到 dry-run 的全部事件，另一个客户端用 `from_seq` 续订，事件没有缺口也没有重复；`hello` 之前的请求、协议版本不同、相对路径、recipe 有错、运行中删除或关闭、取消运行；关闭时有订阅和帧推送正在进行。另有事件日志、运行 ID、协议消息的单元测试。
 - **生命周期**（已实现）：第二个 operord 实例报错退出、有残留 socket 文件时能正常启动（`RuntimeDir.zig`）；空闲超时后自动退出，有客户端连着时不退出；重启后从 `runs/` 读回已结束的运行，事件和 `run.get` 的结果都和原来一样；运行途中被停掉的运行记为 `OperordExited`，事件日志里写了一半的行被截掉；删除运行时目录也删掉（`Server.zig`）。另有事件日志落盘和读回、日志文件轮转、空闲计时的单元测试。
-- **端到端**：自动启动、operord 有自己的进程组并忽略 SIGHUP、`daemon start|stop|status`、`daemon stop` 等到进程退出、`events.jsonl` 和 `attach --json` 一致、kill -9 之后记为失败、`rm`、空闲退出、日志内容、几个命令共用一个输出文件。这些目前是开发时手动跑的脚本，还没有进 CI。
+- **端到端**：三种启动方式都跑过。
+  - 在终端里直接运行：SIGHUP 正常关闭并取消运行，不会空闲退出，残留的 socket 被替换，第二个实例被拒绝。
+  - 模拟 systemd 的 socket 激活（在 fd 3 上交出监听 socket，并设置 `LISTEN_PID`/`LISTEN_FDS`）：operord 接过 socket 并标明是服务管理器启动的；手动运行的 operord 不抢这个 socket；空闲退出后 socket 文件留给服务管理器。
+  - 真实的 launchd（`operor daemon install`/`uninstall`）：launchd 拉起的 operord 父进程是 1；`daemon stop` 之后下一个连接拉起新进程；卸载后 agent 不再加载。
+  - 另外还有：`events.jsonl` 和 `attach --json` 一致；kill -9 之后记为失败；`rm`；几个命令共用一个输出文件。
+  
+  真实的 systemd 没有跑过。这些检查目前是开发时手动跑的脚本，还没有进 CI。
 - **内存**：连续启动、结束几十个运行，用 `std.testing.allocator` 检查泄漏。
 - **Windows**：CI 现在只在 Ubuntu 上跑测试，Windows 只做交叉编译。socket 相关的代码至少要在 Windows 上实际跑一遍，或者给 CI 加一个 Windows 测试任务。
 
@@ -355,10 +374,10 @@ dry-run 不接触硬件，下面的测试都能在现在的 CI（Ubuntu）上跑
 
 1. **core 改造**（第 4 节，已完成）：Run 句柄、按运行取消（包括 Windows Ctrl-C）、事件接口和文本渲染、诊断 Reporter、帧订阅接口、按运行分配内存。不引入 operord，CLI 输出不变。
 2. **前台运行的 operord 和协议**（第 5 节、6.1、8.1，已完成）：新增 `operord` 可执行文件、`src/protocol/` 和 `src/daemon/`；实现 `hello`、`daemon.status`、`daemon.shutdown`、`run.*`、`resources.list`、`recipe.preview`；`operor` 增加 `submit`、`ps`、`attach`、`stop`；单实例锁；配 dry-run 集成测试。Windows 最低版本也在这一步提到了 1803。
-3. **生命周期**（6.2 到 6.6，已完成）：自动启动、空闲退出、运行记录落盘和读回、operord 日志、`operor daemon start|stop|status` 和 `operor rm`、关闭时最多等 30 秒、发布包和安装脚本加入 operord。和原计划不同的地方：没有 `operord.json`（6.1），改为 `daemon.status`、`daemon.shutdown` 不要求 `hello`；没有调用 `setsid()`（6.2）；运行记录一直保留到 `operor rm`（第 11 节）。
+3. **生命周期**（6.2 到 6.6，已完成）：由服务管理器按需启动（`operor daemon install|uninstall`）、空闲退出、运行记录落盘和读回、operord 日志、`operor daemon start|stop|status` 和 `operor rm`、关闭时最多等 30 秒、发布包和安装脚本加入 operord。和原计划不同的地方：operord 不再由客户端在后台启动，而是由 systemd、launchd 按需启动，只有 Windows 由客户端启动（6.2）；没有 `operord.json`（6.1），改为 `daemon.status`、`daemon.shutdown` 不要求 `hello`；运行记录一直保留到 `operor rm`（第 11 节）。
 4. **仪器**（第 7 节）：注册表、`viLock`、teardown、交互会话，REPL 改用 operord。
 5. **GUI**（8.3）。
-6. **以后按需要再做**：系统服务（launchd、systemd、Windows 服务）、运行队列、远程访问（TLS 加 token）、每个运行一个子进程。
+6. **以后按需要再做**：系统级服务（开机启动、不依赖用户登录）和 Windows 服务、运行队列、远程访问（TLS 加 token）、每个运行一个子进程。
 
 README 的 Requirements 还要写明 Windows 最低版本是 Windows 10 1803（5.1）。
 

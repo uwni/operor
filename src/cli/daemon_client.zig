@@ -1,6 +1,7 @@
-//! Talking to operord from the `operor` commands that use it, and starting
-//! operord in the background when it is not running (docs/daemon.md,
-//! section 6.2).
+//! Talking to operord from the `operor` commands that use it (docs/daemon.md,
+//! section 6.2). On Linux and macOS the service manager starts operord when a
+//! client connects (`operor daemon install`). Windows has no service manager
+//! for Unix sockets, so there `operor` starts operord itself.
 const std = @import("std");
 const builtin = @import("builtin");
 const operor = @import("operor");
@@ -9,8 +10,13 @@ const args_mod = @import("args.zig");
 
 const api = protocol.api;
 const paths = protocol.paths;
+const daemon_name = args_mod.daemon_exe_name;
 
-/// How long an operord that was just started may take to accept connections.
+/// Whether `operor` starts operord itself when it is not running.
+pub const starts_daemon = builtin.os.tag == .windows;
+
+/// How long an operord that was just started, or the service manager that
+/// was just told to listen for it, may take to accept connections.
 const start_timeout_ms = 2000;
 /// How long `operor daemon stop` waits for operord to exit: as long as
 /// operord waits for its runs to stop, and a little more.
@@ -23,7 +29,10 @@ pub const Location = struct {
 
     /// Problems are printed, followed by `error.Diagnosed`.
     pub fn init(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map) !Location {
-        const runtime_dir = try paths.runtimeDir(io, gpa, environ);
+        const runtime_dir = paths.runtimeDir(io, gpa, environ) catch |err| switch (err) {
+            error.RelativePath => return printError(io, "{s} must be an absolute path", .{paths.runtime_dir_env}),
+            else => |e| return e,
+        };
         errdefer gpa.free(runtime_dir);
         const socket_path = paths.socketPath(gpa, runtime_dir) catch |err| switch (err) {
             error.NameTooLong => return printError(io, "the socket path in '{s}' is too long; set {s} to a shorter directory", .{
@@ -41,14 +50,14 @@ pub const Location = struct {
     }
 };
 
-/// Connects to operord and says hello, starting operord in the background
-/// first when it is not running. Problems are printed, followed by
-/// `error.Diagnosed`.
+/// Connects to operord and says hello. When operord is not running, starts
+/// it where `operor` does that (`starts_daemon`), and otherwise says how to
+/// get it started. Problems are printed, followed by `error.Diagnosed`.
 pub fn connect(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map) !protocol.Client {
     const location: Location = try .init(gpa, io, environ);
     defer location.deinit(gpa);
     var client = connectExisting(gpa, io, location) catch |err| switch (err) {
-        error.NotRunning => try start(gpa, io, environ, location),
+        error.NotRunning => if (starts_daemon) try start(gpa, io, environ, location) else return notRunning(io),
         else => |e| return e,
     };
     errdefer client.deinit();
@@ -70,7 +79,7 @@ pub fn connect(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.E
         .failure => return reportFailure(io, failure),
     };
     return printError(io, "{s} {s} (pid {d}) speaks protocol {d}, but this {s} speaks protocol {d}. Stop it with '{s} daemon stop' and try again.", .{
-        args_mod.daemon_exe_name,
+        daemon_name,
         status.version,
         status.pid,
         status.protocol,
@@ -82,7 +91,7 @@ pub fn connect(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.E
 
 /// Connects to a running operord without saying hello, which is enough for
 /// `daemon.status` and `daemon.shutdown`. Fails with `error.NotRunning`
-/// when operord is not running.
+/// when nothing accepts connections on its socket.
 pub fn connectExisting(gpa: std.mem.Allocator, io: std.Io, location: Location) !protocol.Client {
     return protocol.Client.connect(io, gpa, location.socket_path) catch |err| switch (err) {
         error.FileNotFound, error.ConnectionRefused => error.NotRunning,
@@ -90,10 +99,26 @@ pub fn connectExisting(gpa: std.mem.Allocator, io: std.Io, location: Location) !
     };
 }
 
-/// Starts operord in the background and connects to it once it accepts
-/// connections. Problems are printed, followed by `error.Diagnosed`.
+/// Says how to get operord running where the service manager starts it.
+pub fn notRunning(io: std.Io) error{Diagnosed} {
+    return printError(io, "{s} is not running. Run '{s} daemon install' to have the service manager start it when needed, or run '{s}' in a terminal.", .{
+        daemon_name,
+        args_mod.exe_name,
+        daemon_name,
+    });
+}
+
+/// Starts operord and connects to it once it accepts connections; only
+/// where `starts_daemon`. Problems are printed, followed by `error.Diagnosed`.
 pub fn start(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, location: Location) !protocol.Client {
-    try spawnDaemon(gpa, io);
+    try launch(gpa, io);
+    return connectStarting(gpa, io, environ, location);
+}
+
+/// Connects to an operord that is starting, or to a service manager that
+/// starts to listen for it, once its socket accepts connections. Problems
+/// are printed, followed by `error.Diagnosed`.
+pub fn connectStarting(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, location: Location) !protocol.Client {
     // Another client may be starting operord at the same time; then that one
     // keeps running and this one exits, and either way the socket appears.
     var waited_ms: i64 = 0;
@@ -108,43 +133,40 @@ pub fn start(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Env
         waited_ms += delay_ms;
         delay_ms = @min(delay_ms * 2, 200);
     }
-    const name = args_mod.daemon_exe_name;
     const log_dir = paths.logDir(io, gpa, environ) catch
-        return printError(io, "{s} did not start within {d} s. Run '{s}' in a terminal to see why.", .{ name, start_timeout_ms / 1000, name });
+        return printError(io, "{s} did not start within {d} s. Run '{s}' in a terminal to see why.", .{ daemon_name, start_timeout_ms / 1000, daemon_name });
     defer gpa.free(log_dir);
     return printError(io, "{s} did not start within {d} s. Run '{s}' in a terminal to see why, or look at its log {s}{c}{s}.", .{
-        name,
+        daemon_name,
         start_timeout_ms / 1000,
-        name,
+        daemon_name,
         log_dir,
         std.fs.path.sep,
         paths.log_name,
     });
 }
 
-/// Starts the operord that was installed with this operor, or else the one
-/// in PATH, in the background.
-fn spawnDaemon(gpa: std.mem.Allocator, io: std.Io) !void {
-    const name = args_mod.daemon_exe_name ++ comptime builtin.target.exeFileExt();
+/// The idle timeout of an operord that a service manager starts, which
+/// `launch` gives the operord it starts as well.
+const idle_timeout_arg = std.fmt.comptimePrint("{d}", .{operor.daemon.Server.default_idle_timeout.toSeconds()});
+
+/// Starts the operord installed with this operor: without a console window,
+/// so that it does not share this one, and in its own directory, so that it
+/// does not keep this process's working directory in use.
+fn launch(gpa: std.mem.Allocator, io: std.Io) !void {
     const exe_dir = try std.process.executableDirPathAlloc(io, gpa);
     defer gpa.free(exe_dir);
-    const installed = try std.fs.path.join(gpa, &.{ exe_dir, name });
-    defer gpa.free(installed);
-    const program = if (std.Io.Dir.accessAbsolute(io, installed, .{})) |_| installed else |_| name;
-
-    // operord outlives this process, so nobody waits for it. It works in
-    // this directory, so that relative paths in OPEROR_RUNTIME_DIR and
-    // OPEROR_STATE_DIR mean the same to both.
+    const program = try std.fs.path.join(gpa, &.{ exe_dir, daemon_name ++ comptime builtin.target.exeFileExt() });
+    defer gpa.free(program);
+    // operord outlives this process, so nobody waits for it.
     _ = std.process.spawn(io, .{
-        .argv = &.{program},
+        .argv = &.{ program, "--idle-timeout", idle_timeout_arg },
+        .cwd = .{ .path = exe_dir },
         .stdin = .ignore,
         .stdout = .ignore,
         .stderr = .ignore,
-        // Its own process group: Ctrl-C in this terminal does not reach it.
-        .pgid = if (builtin.os.tag == .windows) null else 0,
-        // Its own hidden console on Windows, for the same reason.
         .create_no_window = true,
-    }) catch |err| return printError(io, "could not start {s}: {t}", .{ name, err });
+    }) catch |err| return printError(io, "could not start '{s}': {t}", .{ program, err });
 }
 
 /// Waits until the operord that holds the lock in the runtime directory has
