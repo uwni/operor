@@ -95,12 +95,7 @@ fn restrictToOwner(io: std.Io, dir: std.Io.Dir) !void {
 /// Fails with `error.SocketInUse` when something accepts connections on the
 /// socket.
 fn ensureUnused(io: std.Io, socket_path: []const u8) !void {
-    const address = try std.Io.net.UnixAddress.init(socket_path);
-    const stream = address.connect(io) catch |err| switch (err) {
-        // No socket, or one that nobody listens on.
-        error.FileNotFound, error.ConnectionRefused => return,
-        else => |e| return e,
-    };
+    const stream = try paths.connectSocket(io, socket_path) orelse return;
     stream.close(io);
     return error.SocketInUse;
 }

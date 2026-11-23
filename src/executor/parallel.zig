@@ -245,7 +245,6 @@ pub fn executeParallel(
         }
     }
 
-    // --- Poll loop ---
     while (true) {
         var all_done = true;
         for (states) |*st| {

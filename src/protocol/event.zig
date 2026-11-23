@@ -136,9 +136,10 @@ pub const RunError = union(enum) {
     /// Teardown step `step` failed; the steps after it still ran. `err` is
     /// the error name.
     teardown_step_failed: struct { step: usize, err: []const u8 },
-    /// The teardown took longer than allowed, so steps from `step` on did
-    /// not run.
-    teardown_timed_out: struct { step: usize },
+    /// The teardown took longer than the `limit_s` seconds it may take, so
+    /// steps from `step` on did not run. Runs recorded before the limit was
+    /// part of the event have no `limit_s`.
+    teardown_timed_out: struct { step: usize, limit_s: ?u64 = null },
 
     pub const serde = .{ .tag = .internal, .tag_field = "kind" };
 };
@@ -148,6 +149,10 @@ pub const Summary = struct {
     max_buffer_usage: usize,
     current_buffer_usage: usize,
     frame_buffer_overflows: u64,
+    /// The two usages as a share of the capacity, rounded down. Runs
+    /// recorded before they were part of the summary have none.
+    max_usage_percent: ?u8 = null,
+    current_usage_percent: ?u8 = null,
 };
 
 pub const State = struct {

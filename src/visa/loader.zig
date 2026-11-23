@@ -2,7 +2,6 @@ const std = @import("std");
 const windows = std.os.windows;
 const builtin = @import("builtin");
 const c = @import("bindings.zig").c;
-const tty = @import("../tty.zig");
 
 // ---------------------------------------------------------------------------
 // Vtable — resolved once at startup by `load()`.
@@ -38,24 +37,6 @@ pub const LoadDiagnostic = struct {
     path: ?[]const u8 = null,
     /// Name of the missing symbol (only set for `VisaSymbolMissing`).
     symbol: ?[]const u8 = null,
-
-    pub fn write(self: *const LoadDiagnostic, writer: *std.Io.Writer, err: Error) !void {
-        try writer.writeAll(tty.error_prefix);
-        switch (err) {
-            error.VisaLibraryNotFound => if (self.path) |p|
-                try writer.print("VISA library not found at '{s}'.\n", .{p})
-            else
-                try writer.writeAll(
-                    "VISA library not found. Install a VISA implementation " ++
-                        "(e.g. NI-VISA, Keysight IO Libraries) or specify the path with --visa-lib.\n",
-                ),
-            error.VisaSymbolMissing => try writer.print(
-                "VISA library found but symbol '{s}' is missing. " ++
-                    "Try reinstalling your VISA implementation.\n",
-                .{self.symbol.?},
-            ),
-        }
-    }
 };
 
 /// Platform-specific VISA shared library names tried in order when no explicit path is given.

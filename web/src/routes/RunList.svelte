@@ -1,6 +1,6 @@
 <script lang="ts">
   import StatusBadge from "../components/StatusBadge.svelte";
-  import { app, hasEnded, rpc } from "../lib/app.svelte";
+  import { app, hasEnded, removeRun, stopRun } from "../lib/app.svelte";
   import { baseName, dateTime, duration } from "../lib/format";
   import type { RunInfo } from "../lib/protocol.gen";
   import { href } from "../lib/route.svelte";
@@ -11,16 +11,15 @@
 
   async function stop(run: RunInfo): Promise<void> {
     try {
-      await rpc().call("run.cancel", { run: run.id });
+      await stopRun(run.id);
     } catch (error) {
       problem = `Could not stop ${run.id}: ${errorText(error)}`;
     }
   }
 
   async function remove(run: RunInfo): Promise<void> {
-    if (!confirm(`Remove run ${run.id} and its log? Measurement data are kept.`)) return;
     try {
-      await rpc().call("run.remove", { run: run.id });
+      await removeRun(run.id);
     } catch (error) {
       problem = `Could not remove ${run.id}: ${errorText(error)}`;
     }

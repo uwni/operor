@@ -34,7 +34,8 @@ pub const BoolFormat = struct {
 };
 
 /// Instrument-level defaults declared in a adapter document.
-/// These fields configure VISA session behaviour and identity matching.
+/// These fields configure the VISA session. `manufacturer`, `models` and
+/// `firmware` only describe the instrument; nothing checks them.
 pub const InstrumentSpec = struct {
     /// Optional timeout applied to VISA I/O for this adapter's instruments.
     timeout_ms: ?u32 = null,
@@ -46,12 +47,11 @@ pub const InstrumentSpec = struct {
     query_delay_ms: ?u32 = null,
     /// Optional read chunk size for owned response collection.
     chunk_size: ?usize = null,
-    /// Manufacturer name expected in `*IDN?` responses (e.g. `"Keysight Technologies"`).
+    /// Manufacturer as `*IDN?` reports it (e.g. `"Keysight Technologies"`).
     manufacturer: ?[]const u8 = null,
-    /// Optional list of supported device models (e.g. `["PSU-3303", "PSU-3305"]`).
-    /// Matched against the model field in `*IDN?` responses.
+    /// Models the adapter is written for (e.g. `["PSU-3303", "PSU-3305"]`).
     models: ?[]const []const u8 = null,
-    /// Optional firmware version or pattern for `*IDN?` validation.
+    /// Firmware version the adapter is written for.
     firmware: ?[]const u8 = null,
     /// Default bool format for all commands in this adapter.
     /// Must be set explicitly when any command uses bool args.
@@ -121,8 +121,8 @@ pub const ReadSpecObject = struct {
     type: ?[]const u8 = null,
 };
 
-/// Parsed command entry from a adapter document.
-/// All owned data lives in the arena passed to `parse`; no individual `deinit` needed.
+/// Parsed command entry from a adapter document. `parse` allocates in the
+/// allocator it is given; when that is an arena, `deinit` is not needed.
 pub const Command = struct {
     /// Optional human-readable description of the command.
     description: ?[]const u8 = null,

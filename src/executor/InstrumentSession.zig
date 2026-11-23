@@ -118,19 +118,30 @@ pub fn describeOpenError(
     };
 }
 
+/// What the errors of instruments mean, in words, by error name. Runs that
+/// cannot open an instrument and the web UI say it the same way.
+pub const error_descriptions = .{
+    .InstrumentLocked = "another program or VISA session is using it",
+    .ResourceNotFound = "VISA does not know this resource",
+    .TimeoutError = "the instrument did not answer in time",
+    .ConnectionError = "the connection to the instrument was lost",
+    .InvalidSession = "the VISA session is no longer valid",
+    .VisaError = "VISA reported an error",
+    .TerminationTooLong = std.fmt.comptimePrint("a termination has at most {d} bytes", .{visa.Termination.max_len}),
+    .OutOfMemory = "out of memory",
+};
+
 /// Says in words what an error of a session's operation means.
 pub fn describeError(err: anyerror) []const u8 {
-    return switch (err) {
-        error.InstrumentLocked => "another program or VISA session is using it",
-        error.ResourceNotFound => "VISA does not know this resource",
-        error.TimeoutError => "the instrument did not answer in time",
-        error.ConnectionError => "the connection to the instrument was lost",
-        error.InvalidSession => "the VISA session is no longer valid",
-        error.VisaError => "VISA reported an error",
-        error.TerminationTooLong => std.fmt.comptimePrint("a termination has at most {d} bytes", .{visa.Termination.max_len}),
-        error.OutOfMemory => "out of memory",
-        else => @errorName(err),
-    };
+    return describeErrorName(@errorName(err));
+}
+
+/// `describeError` for an error that travels by name, as in events.
+pub fn describeErrorName(name: []const u8) []const u8 {
+    inline for (comptime std.meta.fieldNames(@TypeOf(error_descriptions))) |known| {
+        if (std.mem.eql(u8, name, known)) return @field(error_descriptions, known);
+    }
+    return name;
 }
 
 test "settings are checked before any of them changes" {

@@ -3,6 +3,8 @@
 
 export const protocolVersion = 2;
 export const maxMessageLength = 1048576;
+/** The statuses of a run that has ended (`Status.isFinal`). */
+export const finalStatuses: readonly Status[] = ["finished", "failed", "cancelled"];
 
 export interface Methods {
   "hello": { params: HelloParams; result: HelloResult };
@@ -201,13 +203,15 @@ export type DiagnosticMessage =
 export type RunError =
   | { kind: "file_sink_write_failed"; err: string }
   | { kind: "teardown_step_failed"; step: number; err: string }
-  | { kind: "teardown_timed_out"; step: number };
+  | { kind: "teardown_timed_out"; step: number; limit_s?: number | null };
 
 export interface Summary {
   buffer_capacity: number;
   max_buffer_usage: number;
   current_buffer_usage: number;
   frame_buffer_overflows: number;
+  max_usage_percent?: number | null;
+  current_usage_percent?: number | null;
 }
 
 export type Teardown = Record<string, never>;

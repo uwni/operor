@@ -130,10 +130,7 @@ fn stop(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.
             },
         }
     }
-    daemon_client.waitForExit(gpa, io, location, daemon_client.stop_timeout) catch |err| switch (err) {
-        error.Timeout => return daemon_client.printError(io, "{s} did not exit within {d} s", .{ daemon_name, daemon_client.stop_timeout.toSeconds() }),
-        else => |e| return e,
-    };
+    try daemon_client.awaitExit(gpa, io, location);
     if (managed) {
         try printOut(io, "{s} stopped; the service manager starts it again when a client connects\n", .{daemon_name});
     } else {

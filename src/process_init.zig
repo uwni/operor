@@ -9,7 +9,6 @@
 //! socket read and shutdown hung. The default `std.process.Init` allocator
 //! records stack traces in Debug builds. Leaks are still detected.
 const std = @import("std");
-const builtin = @import("builtin");
 
 /// Builds a `std.process.Init` from `minimal` and calls `body` with it.
 pub fn run(minimal: std.process.Init.Minimal, comptime body: fn (std.process.Init) void) void {

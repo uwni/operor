@@ -262,7 +262,7 @@ fn runTeardown(state: *SamplerState) void {
     const deadline: std.Io.Clock.Timestamp = .fromNow(ctx.io, .{ .raw = teardown_timeout, .clock = .awake });
     for (steps, 0..) |*step, step_idx| {
         if (deadline.durationFromNow(ctx.io).raw.nanoseconds <= 0) {
-            state.pipeline_runtime.emit(.{ .run_error = .{ .teardown_timed_out = .{ .step = step_idx } } });
+            state.pipeline_runtime.emit(.{ .run_error = .{ .teardown_timed_out = .{ .step = step_idx, .limit_s = @intCast(teardown_timeout.toSeconds()) } } });
             state.teardown_failed = true;
             return;
         }

@@ -48,7 +48,7 @@ pub fn init(
     return self;
 }
 
-/// Releases all context-owned keys and values.
+/// Releases the values the context owns.
 pub fn deinit(self: *Context) void {
     for (self.values) |*slot| self.freeStored(slot);
     self.allocator.free(self.values);
@@ -179,7 +179,7 @@ fn floatToIntFloor(f: f64) !i64 {
 
 fn listAtFn(ctx: *const anyopaque, index: usize) ?expr.ResolvedValue {
     const ptr: [*]const Value = @ptrCast(@alignCast(ctx));
-    // Caller already bounds-checked via integer subscript; this is a safety net.
+    // The interpreter has checked `index` against the list's length (expr/bytecode.zig).
     const item = ptr[index];
     return item.toResolvedValue();
 }
@@ -363,14 +363,13 @@ test "Context list round-trip through setSlot and varResolver" {
     }, &.{});
     defer ctx.deinit();
 
-    // Verify getSlot returns the list.
     const got = ctx.getSlot(0);
     switch (got) {
         .list => |l| try testing.expectEqual(@as(usize, 3), l.len()),
         else => return error.TestUnexpectedResult,
     }
 
-    // Evaluate len(${arr}) via resolver.
+    // Index the list through the resolver.
     var slots: std.StringArrayHashMapUnmanaged(void) = .empty;
     defer slots.deinit(testing.allocator);
     try slots.put(testing.allocator, "arr", {});

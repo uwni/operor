@@ -35,7 +35,7 @@ pub const Attr = enum {
 
 pub const reset = "\x1b[0m";
 
-/// Returns true when `fd` is connected to an interactive terminal.
+/// Whether standard output is an interactive terminal.
 pub fn isatty(io: std.Io) bool {
     return std.Io.File.stdout().isTty(io) catch false;
 }
@@ -111,9 +111,6 @@ pub const warning_prefix = styledText("warning: ", .{.yellow});
 pub const cursor = struct {
     pub inline fn goLeft(writer: *std.Io.Writer, n: anytype) !void {
         try writer.print("\x1b[{d}D", .{n});
-    }
-    pub inline fn goRight(writer: *std.Io.Writer, n: anytype) !void {
-        try writer.print("\x1b[{d}C", .{n});
     }
     /// Move cursor up `n` lines, to the beginning of that line.
     pub inline fn goUp(writer: *std.Io.Writer, n: anytype) !void {

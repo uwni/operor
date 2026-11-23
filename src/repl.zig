@@ -6,7 +6,6 @@ const std = @import("std");
 const protocol = @import("protocol");
 const tty = @import("tty.zig");
 const TextRenderer = @import("executor/TextRenderer.zig");
-const Termination = @import("instrument.zig").Termination;
 const repl_parser = @import("repl/parser.zig");
 const LineEditor = @import("repl/LineEditor.zig");
 
@@ -284,7 +283,7 @@ fn handleOpen(
 ) !void {
     if (args.name) |n| {
         if (!isValidName(n)) {
-            try out.print(err_label ++ " invalid name '{s}'; use [a-zA-Z][a-zA-Z0-9_]*, must not be a command name\n", .{n});
+            try out.print(err_label ++ " invalid name '{s}'; " ++ repl_parser.valid_name_hint ++ "\n", .{n});
             return;
         }
         if (repl.find(n) != null) {
@@ -423,15 +422,14 @@ fn handleSet(arena: std.mem.Allocator, repl: anytype, target: ?[]const u8, paylo
                     return;
                 },
                 []const u8 => termination: {
-                    const parsed = unescape(raw_value) catch |err| {
-                        const msg = switch (err) {
-                            error.InvalidEscape => "invalid escape sequence",
-                            error.Overflow => "termination too long (max 4 bytes)",
-                        };
-                        try out.print(err_label ++ " {s}: '{s}'\n", .{ msg, raw_value });
-                        return;
+                    // How long a termination may be is the session's rule.
+                    break :termination unescape(arena, raw_value) catch |err| switch (err) {
+                        error.InvalidEscape => {
+                            try out.print(err_label ++ " invalid escape sequence: '{s}'\n", .{raw_value});
+                            return;
+                        },
+                        error.OutOfMemory => |e| return e,
                     };
-                    break :termination try arena.dupe(u8, parsed.constSlice());
                 },
                 else => @compileError("no parser for setting " ++ @tagName(field)),
             };
@@ -441,25 +439,25 @@ fn handleSet(arena: std.mem.Allocator, repl: anytype, target: ?[]const u8, paylo
     try out.writeAll("ok\n");
 }
 
-fn unescape(input: []const u8) error{ InvalidEscape, Overflow }!Termination {
-    var out: Termination = .{};
+fn unescape(arena: std.mem.Allocator, input: []const u8) error{ InvalidEscape, OutOfMemory }![]const u8 {
+    var out: std.ArrayList(u8) = try .initCapacity(arena, input.len);
     var i: usize = 0;
     while (i < input.len) {
         if (input[i] == '\\' and i + 1 < input.len) {
-            out.append(switch (input[i + 1]) {
+            out.appendAssumeCapacity(switch (input[i + 1]) {
                 'n' => '\n',
                 'r' => '\r',
                 't' => '\t',
                 '\\' => '\\',
                 else => return error.InvalidEscape,
-            }) catch return error.Overflow;
+            });
             i += 2;
         } else {
-            out.append(input[i]) catch return error.Overflow;
+            out.appendAssumeCapacity(input[i]);
             i += 1;
         }
     }
-    return out;
+    return out.items;
 }
 
 /// Handles the `list` command: shows all resources without numbering.
@@ -940,15 +938,13 @@ test "repl set rejects invalid integer" {
 }
 
 test "unescape termination literals" {
-    const newline = try unescape("\\n");
-    try std.testing.expectEqualStrings("\n", newline.constSlice());
-
-    const crlf = try unescape("\\r\\n");
-    try std.testing.expectEqualStrings("\r\n", crlf.constSlice());
-
-    const backslash = try unescape("\\\\");
-    try std.testing.expectEqualStrings("\\", backslash.constSlice());
-
-    try std.testing.expectError(error.InvalidEscape, unescape("\\x"));
-    try std.testing.expectError(error.Overflow, unescape("abcde"));
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    try std.testing.expectEqualStrings("\n", try unescape(arena, "\\n"));
+    try std.testing.expectEqualStrings("\r\n", try unescape(arena, "\\r\\n"));
+    try std.testing.expectEqualStrings("\\", try unescape(arena, "\\\\"));
+    try std.testing.expectError(error.InvalidEscape, unescape(arena, "\\x"));
+    // The session decides how long a termination may be.
+    try std.testing.expectEqualStrings("abcde", try unescape(arena, "abcde"));
 }

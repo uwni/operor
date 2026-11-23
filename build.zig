@@ -28,8 +28,7 @@ pub fn build(b: *std.Build) !void {
         .optimize = optimize,
     }).module("clap");
 
-    // What operord and its clients exchange. Clients such as a GUI can use
-    // this module without pulling in the execution engine.
+    // What operord and its clients exchange, without the execution engine.
     const protocol_mod = b.addModule("protocol", .{
         .root_source_file = b.path("src/protocol/root.zig"),
         .target = target,

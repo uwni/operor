@@ -53,7 +53,9 @@ fn generate() []const u8 {
     checkNames(named);
 
     var out: []const u8 = header;
-    out = out ++ std.fmt.comptimePrint("export const protocolVersion = {d};\nexport const maxMessageLength = {d};\n\n", .{ api.version, rpc.max_message_len });
+    out = out ++ std.fmt.comptimePrint("export const protocolVersion = {d};\nexport const maxMessageLength = {d};\n", .{ api.version, rpc.max_message_len });
+    out = out ++ "/** The statuses of a run that has ended (`Status.isFinal`). */\n";
+    out = out ++ "export const finalStatuses: readonly Status[] = [" ++ finalStatuses() ++ "];\n\n";
 
     out = out ++ "export interface Methods {\n";
     for (methods) |name| {
@@ -67,6 +69,16 @@ fn generate() []const u8 {
     out = out ++ "}\n";
 
     for (named) |T| out = out ++ "\n" ++ declaration(T);
+    return out;
+}
+
+fn finalStatuses() []const u8 {
+    const Status = protocol.event.Status;
+    var out: []const u8 = "";
+    for (std.meta.fieldNames(Status)) |name| {
+        if (!@field(Status, name).isFinal()) continue;
+        out = out ++ (if (out.len > 0) ", " else "") ++ "\"" ++ name ++ "\"";
+    }
     return out;
 }
 

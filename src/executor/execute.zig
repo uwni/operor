@@ -121,11 +121,10 @@ test "executor pipeline creates csv frame sink during dry run" {
     const file_data = try workspace.readFileAlloc(gpa, "recipes/samples.csv", 8 * 1024);
     defer gpa.free(file_data);
 
-    try std.testing.expectEqualStrings(
-        "\"$ITER\",\"$TASK_IDX\",\"$ELAPSED_MS\"\n" ++
-            "\"0\",\"0\",\"0\"\n",
-        file_data,
-    );
+    // $ELAPSED_MS depends on how busy the machine is.
+    const header = "\"$ITER\",\"$TASK_IDX\",\"$ELAPSED_MS\"\n";
+    try std.testing.expect(std.mem.startsWith(u8, file_data, header ++ "\"0\",\"0\",\""));
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, file_data, "\n"));
     try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "[SUMMARY]"));
     try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "buffer capacity: 64"));
 }

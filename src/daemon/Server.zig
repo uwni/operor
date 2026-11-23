@@ -9,12 +9,21 @@ const Env = @import("../executor/Env.zig");
 const Activity = @import("Activity.zig");
 const Connection = @import("Connection.zig");
 const Runs = @import("Runs.zig");
+const scheduler = @import("../executor/scheduler.zig");
 
 /// How long an operord that is started on demand stays without clients and
 /// runs before it exits, unless told otherwise.
 pub const default_idle_timeout: std.Io.Duration = .fromSeconds(10 * 60);
 /// How long shutting down waits for the runs in progress to stop.
 pub const shutdown_timeout: std.Io.Duration = .fromSeconds(30);
+/// How long operord may take to exit once asked to: the runs' shutdown and
+/// a little more. `operor daemon stop` and the service manager wait this long.
+pub const exit_timeout: std.Io.Duration = .fromSeconds(shutdown_timeout.toSeconds() + 10);
+
+comptime {
+    // A run's teardown has to fit in the shutdown.
+    std.debug.assert(scheduler.teardown_timeout.toSeconds() < shutdown_timeout.toSeconds());
+}
 
 pub const Options = struct {
     /// The directory with the runs' records; created if needed.

@@ -77,7 +77,7 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, iter: *std.process.Args.
         // worded as `operor attach` words it.
         var buffer: [256]u8 = undefined;
         var stderr = std.Io.File.stderr().writerStreaming(io, &buffer);
-        stderr.interface.print(operor.tty.error_prefix ++ "the run failed: {t}\n", .{err}) catch {};
+        operor.TextRenderer.writeRunFailed(&stderr.interface, @errorName(err)) catch {};
         stderr.interface.flush() catch {};
         return error.Diagnosed;
     };

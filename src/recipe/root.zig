@@ -69,13 +69,11 @@ pub fn writePreview(compiled: *const PrecompiledRecipe, log: *std.Io.Writer) !vo
         compiled.pipeline.file_path != null or
         compiled.pipeline.api_port != null)
     {
+        // What a run uses, so the preview shows the defaults and the rounding.
+        const resolved = compiled.pipeline.resolve(.{});
         try log.print(
             "Pipeline: mode={s} buffer_size={d} warn_usage_percent={d}\n",
-            .{
-                @tagName(compiled.pipeline.mode orelse .safe),
-                compiled.pipeline.buffer_size orelse 0,
-                compiled.pipeline.warn_usage_percent orelse 85,
-            },
+            .{ @tagName(resolved.mode), resolved.buffer_size, resolved.warn_usage_percent },
         );
         if (compiled.pipeline.file_path) |path| {
             try log.print("  file={s}\n", .{path});

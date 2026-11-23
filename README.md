@@ -7,7 +7,7 @@ Operor loads instrument adapters and recipes from YAML, precompiles command temp
 ## Requirements
 
 - Instruments with VISA interface
-- A VISA implementation to talk to instruments at runtime, such as NI-VISA or Keysight IO Libraries[^1]
+- A VISA implementation to talk to instruments at runtime, such as [NI-VISA](https://www.ni.com/en/support/downloads/drivers/download.ni-visa.html) or Keysight IO Libraries[^1]. If it is not installed in a standard location, pass its path with `--visa-lib <path>`.
 - On Windows, Windows 10 version 1803 or later
 
 [^1]: `--preview` does not open VISA sessions, so it can be used without a VISA library installed.
@@ -31,18 +31,12 @@ Operor loads instrument adapters and recipes from YAML, precompiles command temp
  powershell -ExecutionPolicy Bypass -NoProfile -Command "iwr https://raw.githubusercontent.com/uwni/operor/main/install.ps1 | iex"
  ```
 
-## Requirements
-
-To run an existing Operor binary, only the VISA runtime is required. You can download it from [National Instrument](https://www.ni.com/en/support/downloads/drivers/download.ni-visa.html).
-
-If your VISA library is not installed in a standard location, pass it explicitly with `--visa-lib <path>`.
-
 ## Quick Start
 
 Preview the bundled example recipe without opening instruments:
 
 ```sh
-operor run -d test-data/adapters test-data/recipes/r1_set.yaml --preview
+operor run -d test-data/adapters test-data/recipes/phase_power.yaml --preview
 ```
 
 Open an interactive REPL and discover instruments:
@@ -60,7 +54,7 @@ operor repl -r USB0::...::INSTR
 Execute a recipe:
 
 ```sh
-operor run -d test-data/adapters test-data/recipes/r1_set_voltage.yaml
+operor run -d test-data/adapters test-data/recipes/phase_power.yaml
 ```
 
 ## CLI
@@ -91,7 +85,7 @@ Command behavior:
 `run` executes the recipe in the `operor` process itself, so the run ends with it. To keep a run going after the terminal is closed or the client crashes, hand it to `operord`, a separate program that runs recipes in the background. It is installed with `operor`, and started when a client connects: by systemd on Linux and by launchd on macOS, which the install script sets up with `operor daemon install`, and by `operor` itself on Windows:
 
 ```sh
-operor submit -d test-data/adapters test-data/recipes/r1_set_voltage.yaml
+operor submit -d test-data/adapters test-data/recipes/phase_power.yaml
 operor ps                                  # list runs and their status
 operor attach 20261118-153012-1            # show a run's output, as `run` would
 operor stop 20261118-153012-1              # stop it like Ctrl-C stops `run`
@@ -491,8 +485,5 @@ Bundled examples live in:
 
 Useful starting points:
 
-- `test-data/adapters/psu.yaml`
-- `test-data/adapters/dmm.yaml`
-- `test-data/recipes/r1_set.yaml`
-- `test-data/recipes/r1_set_voltage.yaml`
-- `test-data/recipes/r2_stop_when.yaml`
+- `test-data/recipes/phase_power.yaml`, which uses `test-data/adapters/pm100d.yaml` (Thorlabs PM100D power meter) and `test-data/adapters/pmx.yaml` (Kikusui PMX power supply)
+- `test-data/adapters/keysight8163b.yaml`, `keysight_n77xx.yaml` and `santec_tsl210.yaml`

@@ -5,13 +5,10 @@ const diagnostic = @import("../../diagnostic.zig");
 const recipe_ir = @import("../compiled.zig");
 const expr = @import("../../expr.zig");
 const slot_map_mod = @import("slot_map.zig");
-const adapter_mod = @import("adapter.zig");
 const expr_compile = @import("expr_compile.zig");
 
 const SlotMap = slot_map_mod.SlotMap;
 const DiagnosticContext = slot_map_mod.DiagnosticContext;
-pub const ArgBuildEntry = adapter_mod.ArgBuildEntry;
-
 pub fn compileStepArgs(
     arena: std.mem.Allocator,
     command: *const recipe_ir.PrecompiledCommand,
@@ -167,10 +164,6 @@ pub fn makeLiteralExpr(arena: std.mem.Allocator, op: expr.Op) !expr.Expression {
     return .{ .ops = ops };
 }
 
-pub fn findArgEntryIndex(arg_entries: []const ArgBuildEntry, name: []const u8) ?usize {
-    return adapter_mod.findArgEntryIndex(arg_entries, name);
-}
-
 pub fn validateOptionDocArg(
     format: recipe_ir.ArgFormat,
     doc_arg: config.ArgValueDoc,
@@ -201,12 +194,4 @@ pub fn validateOptionDocScalar(
         if (std.mem.eql(u8, entry.key, key)) return;
     }
     return diag.withContext(context).fail(null, .{ .invalid_option_value = {} });
-}
-
-pub fn compileInitialValue(arena: std.mem.Allocator, value: config.ArgValueDoc) !recipe_ir.Value {
-    return slot_map_mod.compileInitialValue(arena, value);
-}
-
-pub fn compileScalarValue(arena: std.mem.Allocator, value: config.ArgScalarDoc) !recipe_ir.Value {
-    return slot_map_mod.compileScalarValue(arena, value);
 }

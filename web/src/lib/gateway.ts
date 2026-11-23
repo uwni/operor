@@ -10,7 +10,11 @@ export interface GatewayInfo {
   /** Where `operor web` runs; choosing files starts here. */
   cwd: string;
   /** Formats of the diagnostic messages, by kind (src/diagnostic_messages.zon). */
+  diagnostics: Record<string, string>;
+  /** Formats of the lines of a run's events, as `operor run` prints them (src/run_messages.zon). */
   messages: Record<string, string>;
+  /** What instrument errors mean, by error name (`error_descriptions` in src/executor/InstrumentSession.zig). */
+  instrument_errors: Record<string, string>;
 }
 
 const tokenKey = "operor-web-token";
@@ -21,7 +25,8 @@ const tokenKey = "operor-web-token";
  * which belongs to this origin alone, and takes it off the address bar.
  */
 export function readToken(): string | null {
-  const match = /^#token=([0-9a-f]{64})$/.exec(location.hash);
+  // The gateway decides what a valid token is.
+  const match = /^#token=([0-9a-f]+)$/.exec(location.hash);
   if (match?.[1]) {
     try {
       localStorage.setItem(tokenKey, match[1]);

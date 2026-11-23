@@ -76,7 +76,7 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, environ: *const std.proc
     operor.repl.run(allocator, io, &backend, resource, in, out) catch |err| switch (err) {
         error.Disconnected => {
             out.flush() catch {};
-            return daemon_client.printError(io, "lost the connection to {s}", .{daemon});
+            return daemon_client.lostConnection(io);
         },
         else => |e| return e,
     };

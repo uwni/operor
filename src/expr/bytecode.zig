@@ -53,8 +53,10 @@ pub const Op = union(enum) {
             .call_join => 0,
             // pop two operands, push result — net -1
             .add, .sub, .mul, .div, .cmp, .call_min, .call_max => -1,
-            // consume top-of-stack, produce bool/negation in-place — net 0
-            .negate, .not, .to_bool, .jump_if_false, .jump_if_true => 0,
+            // replace the top of the stack — net 0
+            .negate, .not, .to_bool => 0,
+            // look at the top of the stack and leave it — net 0
+            .jump_if_false, .jump_if_true => 0,
             .pop => -1,
         };
     }

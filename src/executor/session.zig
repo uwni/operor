@@ -5,7 +5,7 @@ pub const Context = @import("Context.zig");
 
 /// What a run executes and how.
 pub const RunSpec = struct {
-    /// Directory containing adapter documents and the registry cache.
+    /// Directory containing adapter documents.
     adapter_dir: []const u8,
     /// Path to the recipe document to execute.
     recipe_path: []const u8,
@@ -26,7 +26,7 @@ pub const RunSpec = struct {
 
 /// Options for `execute`, which runs one recipe to completion and prints its output.
 pub const ExecOptions = struct {
-    /// Directory containing adapter documents and the registry cache.
+    /// Directory containing adapter documents.
     adapter_dir: []const u8,
     /// Path to the recipe document to execute.
     recipe_path: []const u8,

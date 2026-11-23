@@ -1,4 +1,4 @@
-//! operord: the daemon that runs recipes for `operor` and GUI clients, so
+//! operord: the daemon that runs recipes for `operor` and the web UI, so
 //! that runs survive client crashes (docs/daemon.md).
 const std = @import("std");
 

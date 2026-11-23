@@ -18,9 +18,6 @@ pub const starts_daemon = builtin.os.tag == .windows;
 /// How long an operord that was just started, or the service manager that
 /// was just told to listen for it, may take to accept connections.
 const start_timeout_ms = 2000;
-/// How long `operor daemon stop` waits for operord to exit: as long as
-/// operord waits for its runs to stop, and a little more.
-pub const stop_timeout: std.Io.Duration = .fromSeconds(35);
 
 /// Where operord is, as this process sees it.
 pub const Location = struct {
@@ -30,15 +27,12 @@ pub const Location = struct {
     /// Problems are printed, followed by `error.Diagnosed`.
     pub fn init(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map) !Location {
         const runtime_dir = paths.runtimeDir(io, gpa, environ) catch |err| switch (err) {
-            error.RelativePath => return printError(io, "{s} must be an absolute path", .{paths.runtime_dir_env}),
+            error.RelativePath => return printError(io, paths.relative_path_message, .{paths.runtime_dir_env}),
             else => |e| return e,
         };
         errdefer gpa.free(runtime_dir);
         const socket_path = paths.socketPath(gpa, runtime_dir) catch |err| switch (err) {
-            error.NameTooLong => return printError(io, "the socket path in '{s}' is too long; set {s} to a shorter directory", .{
-                runtime_dir,
-                paths.runtime_dir_env,
-            }),
+            error.NameTooLong => return printError(io, paths.socket_path_too_long_message, .{runtime_dir}),
             else => |e| return e,
         };
         return .{ .runtime_dir = runtime_dir, .socket_path = socket_path };
@@ -105,11 +99,7 @@ pub fn connectExisting(gpa: std.mem.Allocator, io: std.Io, location: Location) !
 /// Connects to operord's socket. Fails with `error.NotRunning` when nothing
 /// accepts connections on it.
 pub fn openSocket(io: std.Io, location: Location) !std.Io.net.Stream {
-    const address = try std.Io.net.UnixAddress.init(location.socket_path);
-    return address.connect(io) catch |err| switch (err) {
-        error.FileNotFound, error.ConnectionRefused => error.NotRunning,
-        else => |e| e,
-    };
+    return try paths.connectSocket(io, location.socket_path) orelse error.NotRunning;
 }
 
 /// Like `openSocket`, but starts operord where `operor` does that
@@ -125,6 +115,11 @@ pub fn openSocketStarting(gpa: std.mem.Allocator, io: std.Io, environ: *const st
         },
         else => |e| return e,
     };
+}
+
+/// Says that the connection to operord broke while a command used it.
+pub fn lostConnection(io: std.Io) error{Diagnosed} {
+    return printError(io, "lost the connection to {s}", .{daemon_name});
 }
 
 /// Says how to get operord running where the service manager starts it.
@@ -204,9 +199,20 @@ fn launch(gpa: std.mem.Allocator, io: std.Io) !void {
     }) catch |err| return printError(io, "could not start '{s}': {t}", .{ program, err });
 }
 
+/// Waits until an operord that was asked to shut down has exited, as long as
+/// it may take (`Server.exit_timeout`). Problems are printed, followed by
+/// `error.Diagnosed`.
+pub fn awaitExit(gpa: std.mem.Allocator, io: std.Io, location: Location) !void {
+    const timeout = operor.daemon.Server.exit_timeout;
+    waitForExit(gpa, io, location, timeout) catch |err| switch (err) {
+        error.Timeout => return printError(io, "{s} did not exit within {d} s", .{ daemon_name, timeout.toSeconds() }),
+        else => |e| return e,
+    };
+}
+
 /// Waits until the operord that holds the lock in the runtime directory has
 /// exited, at most `timeout`. Fails with `error.Timeout` when it has not.
-pub fn waitForExit(gpa: std.mem.Allocator, io: std.Io, location: Location, timeout: std.Io.Duration) !void {
+fn waitForExit(gpa: std.mem.Allocator, io: std.Io, location: Location, timeout: std.Io.Duration) !void {
     const lock_path = try std.fs.path.join(gpa, &.{ location.runtime_dir, paths.lock_name });
     defer gpa.free(lock_path);
     const file = std.Io.Dir.cwd().openFile(io, lock_path, .{}) catch |err| switch (err) {

@@ -45,7 +45,6 @@ pub fn executeStep(
     instruments: []session.InstrumentRuntime,
     float_precision: ?u8,
 ) !void {
-    // Evaluate optional `if` guard.
     if (step.@"if") |*if_expr| {
         if (!try if_expr.isTruthy(ctx.resolver(), allocator)) return;
     }

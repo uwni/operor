@@ -1,12 +1,11 @@
 <script lang="ts">
   import Plot from "../components/Plot.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
-  import { app, hasEnded, rpc } from "../lib/app.svelte";
-  import { logLines, type LogLine } from "../lib/events";
+  import { app, hasEnded, removeRun, rpc, stopRun } from "../lib/app.svelte";
+  import { logLines, type LogLine, type Texts } from "../lib/events";
   import { dateTime, duration } from "../lib/format";
   import { FrameSeries } from "../lib/frames";
-  import type { Live, RunInfo } from "../lib/protocol.gen";
-  import { Code } from "../lib/protocol.gen";
+  import { Code, finalStatuses, type Live, type RunInfo } from "../lib/protocol.gen";
   import { errorText, RpcFailure } from "../lib/rpc";
 
   let { id }: { id: string } = $props();
@@ -26,6 +25,8 @@
   let log: HTMLDivElement | undefined = $state();
   /** The next event to ask for when subscribing (again). */
   let nextSeq = 1;
+  const noTexts: Texts = { diagnostics: {}, messages: {}, instrument_errors: {} };
+  const texts: Texts = $derived(app.info ?? noTexts);
 
   $effect(() => {
     const connection = rpc();
@@ -37,8 +38,8 @@
       }
       if (params.seq < nextSeq) return;
       nextSeq = params.seq + 1;
-      if (params.event.type === "state" && params.event.data.status !== "running") live = null;
-      append(logLines(params.event, app.info?.messages ?? {}));
+      if (params.event.type === "state" && finalStatuses.includes(params.event.data.status)) live = null;
+      append(logLines(params.event, texts));
     });
     const stopFrames = connection.on("run.frames", (params) => {
       if (params.run !== id || series === null) return;
@@ -84,17 +85,15 @@
 
   async function stop(): Promise<void> {
     try {
-      await rpc().call("run.cancel", { run: id });
+      await stopRun(id);
     } catch (error) {
       problem = errorText(error);
     }
   }
 
   async function remove(): Promise<void> {
-    if (!confirm(`Remove run ${id} and its log? Measurement data are kept.`)) return;
     try {
-      await rpc().call("run.remove", { run: id });
-      location.hash = "#/";
+      if (await removeRun(id)) location.hash = "#/";
     } catch (error) {
       problem = errorText(error);
     }

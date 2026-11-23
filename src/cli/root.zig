@@ -18,24 +18,24 @@ pub fn main(init: std.process.Init) !void {
 
     var cli_diag: args_mod.CliDiagnostic = .{};
     return dispatch(allocator, io, init.minimal.args, init.environ_map, &cli_diag) catch |err| {
-        switch (err) {
-            error.MissingCommand,
-            error.UnknownCommand,
-            error.MissingAdapterDirectory,
-            error.MissingRecipePath,
-            error.MissingResourceAddress,
-            error.MissingRunId,
-            => |cli_err| {
-                var buf: [256]u8 = undefined;
-                var w = std.Io.File.stderr().writerStreaming(io, &buf);
-                cli_diag.write(&w.interface, cli_err) catch {};
-                w.interface.flush() catch {};
-                return error.Diagnosed;
-            },
-            else => {},
+        if (usageError(err)) |cli_err| {
+            var buf: [256]u8 = undefined;
+            var w = std.Io.File.stderr().writerStreaming(io, &buf);
+            cli_diag.write(&w.interface, cli_err) catch {};
+            w.interface.flush() catch {};
+            return error.Diagnosed;
         }
         return err;
     };
+}
+
+/// `err` as a mistake in the command line that `CliDiagnostic` explains.
+fn usageError(err: anyerror) ?args_mod.CliDiagnostic.Error {
+    const Error = args_mod.CliDiagnostic.Error;
+    inline for (comptime std.meta.fieldNames(Error)) |name| {
+        if (err == @field(Error, name)) return @field(Error, name);
+    }
+    return null;
 }
 
 fn dispatch(

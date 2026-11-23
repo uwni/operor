@@ -437,7 +437,7 @@ pub const PipelineMode = enum {
 
 /// Optional pipeline configuration attached to a recipe.
 pub const PipelineConfig = struct {
-    /// Requested ring buffer size; executor normalizes it to a power of two.
+    /// Requested ring buffer size; `resolve` normalizes it to a power of two.
     buffer_size: ?usize = null,
     /// Warning threshold for current buffer usage.
     warn_usage_percent: ?u8 = null,
@@ -452,6 +452,35 @@ pub const PipelineConfig = struct {
     record: ?ColumnConfig = null,
     /// Optional live echo: displays these variables on a single overwriting CLI line.
     echo: ?ColumnConfig = null,
+
+    /// Settings that take precedence over the recipe's.
+    pub const Overrides = struct {
+        mode: ?PipelineMode = null,
+        buffer_size: ?usize = null,
+        warn_usage_percent: ?u8 = null,
+    };
+
+    /// The settings a run uses: the overrides, else the recipe's, else the
+    /// defaults, within their limits.
+    pub const Resolved = struct {
+        mode: PipelineMode,
+        buffer_size: usize,
+        warn_usage_percent: u8,
+    };
+
+    pub fn resolve(cfg: *const PipelineConfig, overrides: Overrides) Resolved {
+        const mode = overrides.mode orelse cfg.mode orelse .safe;
+        const buffer_size: usize = overrides.buffer_size orelse cfg.buffer_size orelse switch (mode) {
+            .safe => 4096,
+            .realtime => 8192,
+        };
+        const warn_usage_percent = overrides.warn_usage_percent orelse cfg.warn_usage_percent orelse 85;
+        return .{
+            .mode = mode,
+            .buffer_size = std.math.ceilPowerOfTwo(usize, @max(buffer_size, 64)) catch @max(buffer_size, 64),
+            .warn_usage_percent = if (warn_usage_percent == 0) 85 else @min(warn_usage_percent, 100),
+        };
+    }
 
     pub fn clone(
         cfg: *const PipelineConfig,
@@ -573,12 +602,6 @@ fn writeValueWithFormat(writer: anytype, value: Value, fmt: ArgFormat, float_pre
             }
         },
     }
-}
-
-fn containsOptionKey(entries: []const OptionEntry, key: []const u8) bool {
-    return for (entries) |entry| {
-        if (std.mem.eql(u8, entry.key, key)) break true;
-    } else false;
 }
 
 fn renderInternal(

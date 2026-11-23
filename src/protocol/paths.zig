@@ -14,6 +14,22 @@ pub const log_name = "operord.log";
 /// absolute path.
 pub const runtime_dir_env = "OPEROR_RUNTIME_DIR";
 
+/// Connects to the socket at `socket_path`, or returns null when nothing
+/// accepts connections on it: there is no socket, or nobody listens on it.
+pub fn connectSocket(io: std.Io, socket_path: []const u8) !?std.Io.net.Stream {
+    const address = try std.Io.net.UnixAddress.init(socket_path);
+    return address.connect(io) catch |err| switch (err) {
+        error.FileNotFound, error.ConnectionRefused => null,
+        else => |e| e,
+    };
+}
+
+/// What to tell the user about `error.RelativePath`; takes the variable's name.
+pub const relative_path_message = "{s} must be an absolute path";
+/// What to tell the user about `error.NameTooLong` from `socketPath`; takes
+/// the runtime directory.
+pub const socket_path_too_long_message = "the socket path in '{s}' is too long; set " ++ runtime_dir_env ++ " to a shorter directory";
+
 /// Environment variable that overrides where operord keeps its log and the
 /// runs' records: the log goes into this directory, the records into its
 /// `runs` subdirectory. Tests use it to keep them out of the user's files.

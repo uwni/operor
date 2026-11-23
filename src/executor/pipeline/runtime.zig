@@ -153,11 +153,16 @@ pub const Runtime = struct {
         // The consumer is done; let the hub deliver the remaining frames and exit.
         if (self.hub) |hub| hub.stopAndJoin();
 
+        const capacity = self.frame_queue.capacity;
+        const max_usage = self.frame_queue.highWatermark();
+        const current_usage = self.frame_queue.usage();
         const summary: event.Summary = .{
-            .buffer_capacity = self.frame_queue.capacity,
-            .max_buffer_usage = self.frame_queue.highWatermark(),
-            .current_buffer_usage = self.frame_queue.usage(),
+            .buffer_capacity = capacity,
+            .max_buffer_usage = max_usage,
+            .current_buffer_usage = current_usage,
             .frame_buffer_overflows = self.frame_queue.overflowCount(),
+            .max_usage_percent = usagePercent(max_usage, capacity),
+            .current_usage_percent = usagePercent(current_usage, capacity),
         };
 
         self.events.close();

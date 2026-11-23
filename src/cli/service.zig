@@ -103,10 +103,9 @@ pub const systemd = struct {
 /// A launch agent: a job in the user's launchd domain.
 pub const launchd = struct {
     pub const label = "io.github.uwni." ++ daemon_name;
-    /// How long launchd lets operord shut down before it kills it. operord
-    /// waits up to `Server.shutdown_timeout` for its runs and their teardown;
-    /// launchd's default is 20 s.
-    const exit_timeout_s = operor.daemon.Server.shutdown_timeout.toSeconds() + 10;
+    /// How long launchd lets operord shut down before it kills it; launchd's
+    /// default, 20 s, is shorter than operord may need.
+    const exit_timeout_s = operor.daemon.Server.exit_timeout.toSeconds();
 
     pub fn writePropertyList(w: *std.Io.Writer, definition: Definition) std.Io.Writer.Error!void {
         try w.writeAll(
@@ -314,10 +313,7 @@ fn stopRunning(gpa: std.mem.Allocator, io: std.Io, location: daemon_client.Locat
             return daemon_client.printError(io, "{s} has runs in progress; try again when they have finished", .{daemon_name});
         },
     }
-    daemon_client.waitForExit(gpa, io, location, daemon_client.stop_timeout) catch |err| switch (err) {
-        error.Timeout => return daemon_client.printError(io, "{s} did not exit within {d} s", .{ daemon_name, daemon_client.stop_timeout.toSeconds() }),
-        else => |e| return e,
-    };
+    try daemon_client.awaitExit(gpa, io, location);
 }
 
 /// Stops the service manager from listening for operord. Says nothing when

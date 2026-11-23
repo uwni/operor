@@ -1,7 +1,6 @@
 const std = @import("std");
 const doc_parse = @import("../../doc_parse.zig");
 const Adapter = @import("../../adapter/Adapter.zig");
-const adapter_schema = @import("../../adapter/schema.zig");
 const testing = @import("../../testing.zig");
 const config = @import("../config.zig");
 const diagnostic = @import("../../diagnostic.zig");
@@ -15,7 +14,6 @@ const pipeline_mod = @import("pipeline.zig");
 const expr_compile = @import("expr_compile.zig");
 
 // Re-export public symbols that callers may need.
-pub const SlotMap = slot_map_mod.SlotMap;
 pub const buildSlotMap = slot_map_mod.buildSlotMap;
 pub const loadAdapters = adapter_mod.loadAdapters;
 pub const compileCommand = adapter_mod.compileCommand;
@@ -69,13 +67,16 @@ pub fn precompilePathWithReporter(
 
 /// Converts a parsed recipe document into the arena-owned runtime form used by preview and execution.
 ///
-/// Precompile walks the recipe in dependency order while accumulating recoverable diagnostics:
-/// 1. Create the arena that will own the returned recipe plus a temporary adapter cache used only during validation.
-/// 2. Walk `recipe.instruments`, eagerly load every referenced adapter, assign each instrument a dense `instrument_idx`, and copy it into a `PrecompiledInstrument` with an empty per-instrument command cache.
-/// 3. Walk `recipe.tasks`, classify each task (sequential, loop, or conditional), and allocate the arena-owned `Task` and `Step` arrays.
-/// 4. For every step, resolve the referenced instrument and adapter command, compiling that command on first use so runtime only keeps commands this recipe actually calls while binding each command to its owning precompiled instrument.
-/// 5. Clone step arguments into the runtime representation, preserving literal types while validating them against the compiled command placeholders, and bind each step directly to the precompiled command pointer it will execute.
-/// 6. Parse `stop_when` and return a fully validated `PrecompiledRecipe` whose data is owned by the arena.
+/// Precompiles a recipe whose adapters the caller has loaded, collecting the
+/// recoverable diagnostics:
+/// 1. Assign the recipe's variables to slots.
+/// 2. Copy each instrument's settings from its adapter into a `PrecompiledInstrument`.
+/// 3. Normalize the tasks and the teardown: resolve each step's instrument and
+///    command, compile a command on first use, so that a run keeps only the
+///    commands its recipe calls, and check the step's arguments against the
+///    command's placeholders.
+/// 4. Resolve the pipeline's record and echo columns.
+/// 5. Parse `stop_when`.
 ///
 /// Precompile only validates and reshapes recipe data; it does not perform VISA I/O or talk to hardware.
 /// `gpa` is the parent allocator for the returned recipe arena.
@@ -89,18 +90,18 @@ fn precompileInternal(
     loaded_adapters: *const std.StringHashMap(Adapter),
     reporter: diagnostic.Reporter,
 ) !recipe_ir.PrecompiledRecipe {
-    // 1. Create the arena-owned result lifetime.
     var result_arena: std.heap.ArenaAllocator = .init(gpa);
     errdefer result_arena.deinit();
     const arena = result_arena.allocator();
 
+    // 1. Assign the variables to slots.
     var slot_map = try buildSlotMap(scratch_alloc, arena, recipe, reporter);
     defer slot_map.deinit();
 
-    // 3. Compile instrument metadata from loaded adapters.
+    // 2. Compile instrument metadata from loaded adapters.
     var precompiled_instruments = try precompileInstruments(arena, recipe, loaded_adapters);
 
-    // 3-5. Normalize tasks and steps, resolving commands and validating
+    // 3. Normalize tasks and steps, resolving commands and validating
     // arguments; the teardown's steps too, so that both are diagnosed.
     const tasks = steps_mod.precompileTasks(scratch_alloc, arena, recipe, &slot_map, loaded_adapters, &precompiled_instruments, reporter) catch |err| switch (err) {
         error.AnalysisFail => null,
@@ -112,10 +113,10 @@ fn precompileInternal(
     };
     if (tasks == null or teardown == null) return error.AnalysisFail;
 
-    // 6. Validate and resolve pipeline record and echo configuration.
+    // 4. Validate and resolve pipeline record and echo configuration.
     const record_resolution = try pipeline_mod.resolvePipelineConfig(scratch_alloc, arena, recipe, &slot_map, reporter);
 
-    // 8. Parse optional stop_when expression.
+    // 5. Parse optional stop_when expression.
     var stop_when: ?expr.Expression = null;
     var stop_when_failed = false;
     if (recipe.stop_when) |src|
@@ -957,12 +958,10 @@ test "float_precision controls decimal places in rendered command" {
 
     var stack_buf: [64]u8 = undefined;
 
-    // With precision 2: "VOLT 3.14\n"
     var r2 = try compiled.render(gpa, stack_buf[0..], args[0..], instrument.write_termination, 2);
     defer r2.deinit(gpa);
     try std.testing.expectEqualStrings("VOLT 3.14\n", r2.bytes);
 
-    // With precision 0: "VOLT 3\n"
     var r0 = try compiled.render(gpa, stack_buf[0..], args[0..], instrument.write_termination, 0);
     defer r0.deinit(gpa);
     try std.testing.expectEqualStrings("VOLT 3\n", r0.bytes);

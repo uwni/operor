@@ -111,16 +111,18 @@ fn parseOpenArgs(args: []const u8) Command {
     return .{ .open = .{ .addr = args, .name = null } };
 }
 
-const reserved_names = [_][]const u8{ "help", "quit", "list", "open", "close", "select", "read", "write", "query", "set" };
+/// What `isValidName` accepts, as the REPL tells the user.
+pub const valid_name_hint = "use [a-zA-Z_][a-zA-Z0-9_]*, must not be a command name";
 
+/// A name for a connection: an identifier that is not a command.
 pub fn isValidName(name: []const u8) bool {
     if (name.len == 0) return false;
     if (!std.ascii.isAlphabetic(name[0]) and name[0] != '_') return false;
     for (name) |c| {
         if (!std.ascii.isAlphanumeric(c) and c != '_') return false;
     }
-    for (reserved_names) |r| {
-        if (std.mem.eql(u8, name, r)) return false;
+    for (std.meta.fieldNames(Command)) |command| {
+        if (std.mem.eql(u8, name, command)) return false;
     }
     return true;
 }

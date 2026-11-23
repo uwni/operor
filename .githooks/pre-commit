@@ -1,0 +1,31 @@
+#!/bin/sh
+# Refuses commits of files over 5,000 tokens (bytes / 4, about 20 KB), so
+# that no file costs an agent more than that to read. Files agents do not
+# read are skipped: lock files, generated code, vendored headers and
+# instrument data.
+limit_tokens=5000
+
+# Prints the staged files that are over the limit, one per line.
+list_too_big() {
+  while IFS= read -r path; do
+    case "$path" in
+      *.lock | package-lock.json | */package-lock.json) continue ;;
+      *.gen.ts) continue ;;
+      include/*) continue ;;
+      test-data/*) continue ;;
+    esac
+    bytes=$(git cat-file -s ":$path" 2>/dev/null) || continue
+    tokens=$((bytes / 4))
+    if [ "$tokens" -gt "$limit_tokens" ]; then
+      printf '  %s: %d bytes, about %d tokens\n' "$path" "$bytes" "$tokens"
+    fi
+  done
+}
+
+too_big=$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR | list_too_big)
+
+if [ -n "$too_big" ]; then
+  printf 'Commit refused: these files are over %d tokens (bytes / 4):\n%s\n' "$limit_tokens" "$too_big" >&2
+  printf 'Split each one by function into several files, then commit again.\n' >&2
+  exit 1
+fi

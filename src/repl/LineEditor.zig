@@ -37,7 +37,7 @@ pub fn deinit(self: *LineEditor) void {
 }
 
 /// Reads one line of input with full editing support.
-/// Returns the line content, or null on Ctrl+D (empty line) / EOF.
+/// Returns the line content, or null when Ctrl+D is pressed on an empty line.
 pub fn editLine(self: *LineEditor, prompt: []const u8) !?[]const u8 {
     // Flush pending output before entering raw mode, where \n no longer implies \r.
     try self.out.flush();

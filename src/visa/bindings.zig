@@ -1,4 +1,3 @@
-const std = @import("std");
 const instrument = @import("../instrument.zig");
 
 /// Raw VISA C bindings translated from `visa_c.h`.
@@ -38,7 +37,6 @@ pub const Error = error{
     InstrumentLocked,
 };
 
-pub const Termination = instrument.Termination;
 pub const InstrumentOptions = instrument.InstrumentOptions;
 
 /// Converts a raw VISA status code into a Zig error when the call failed.

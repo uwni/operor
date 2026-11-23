@@ -1,18 +1,38 @@
 import { describe, expect, it } from "vitest";
-import { diagnosticLine, logLines, messageText } from "./events";
+import { diagnosticLine, fill, logLines, messageText, type Texts } from "./events";
 import { FrameSeries, toNumber } from "./frames";
 
-const messages = {
-  unknown_variable: "variable '{[variable]s}' is not declared in recipe 'vars' section",
-  list_index_out_of_bounds: "list index {[index]d} is out of bounds for list of length {[len]d}",
-  missing_closing_brace: "missing closing '}}'",
+// A few entries in the shape /api/info serves them; the real wording lives
+// in src/run_messages.zon and src/diagnostic_messages.zon.
+const texts: Texts = {
+  diagnostics: {
+    unknown_variable: "variable '{[variable]s}' is not declared in recipe 'vars' section",
+    list_index_out_of_bounds: "list index {[index]d} is out of bounds for list of length {[len]d}",
+    missing_closing_brace: "missing closing '}}'",
+  },
+  messages: {
+    plan_unbounded: "[PLAN] Expected iterations: Unknown (running until manual stop or time limit)",
+    dry_run: "[dry-run] {[adapter]s} -> {[command]s}",
+    summary_max_usage: "[SUMMARY] max buffer usage: {[used]d}/{[capacity]d} ({[percent]d}%)",
+    instrument_open: "error: cannot open instrument '{[instrument]s}' at '{[resource]s}': {[reason]s}",
+    teardown_timed_out: "[ERROR] teardown took longer than {[limit_s]d} s; steps from {[step]d} on did not run",
+    run_failed: "error: the run failed: {[err]s}",
+  },
+  instrument_errors: { InstrumentLocked: "another program or VISA session is using it" },
 };
+
+describe("formats", () => {
+  it("are filled from the event's fields, with ? for what older records lack", () => {
+    expect(fill("{[a]s} and {[b]d}", { a: "x", b: 2 })).toBe("x and 2");
+    expect(fill("{[missing]d} s", { missing: null })).toBe("? s");
+    expect(fill("closing '}}' or '{{'", {})).toBe("closing '}' or '{'");
+  });
+});
 
 describe("diagnostics", () => {
   it("fill in the message's fields", () => {
-    expect(messageText({ kind: "unknown_variable", variable: "v" }, messages)).toBe("variable 'v' is not declared in recipe 'vars' section");
-    expect(messageText({ kind: "list_index_out_of_bounds", index: 4, len: 2 }, messages)).toBe("list index 4 is out of bounds for list of length 2");
-    expect(messageText({ kind: "missing_closing_brace" }, messages)).toBe("missing closing '}'");
+    expect(messageText({ kind: "unknown_variable", variable: "v" }, texts.diagnostics)).toBe("variable 'v' is not declared in recipe 'vars' section");
+    expect(messageText({ kind: "list_index_out_of_bounds", index: 4, len: 2 }, texts.diagnostics)).toBe("list index 4 is out of bounds for list of length 2");
   });
 
   it("say where the problem is, as operor run does", () => {
@@ -28,7 +48,7 @@ describe("diagnostics", () => {
           message: { kind: "unknown_variable", variable: "v" },
         },
       },
-      messages,
+      texts.diagnostics,
     );
     expect(line).toEqual({
       level: "error",
@@ -39,29 +59,45 @@ describe("diagnostics", () => {
   it("name teardown steps", () => {
     const line = diagnosticLine(
       { file_path: "r.yaml", item: { severity: "warning", context: { teardown: true, step_idx: 2 }, message: { kind: "missing_closing_brace" } } },
-      messages,
+      texts.diagnostics,
     );
     expect(line.text).toBe("warning: 'r.yaml' at teardown step 2: missing closing '}'");
   });
 });
 
 describe("events", () => {
-  it("are worded as operor run prints them", () => {
-    expect(logLines({ type: "plan", data: { expected_iterations: null } }, messages)[0]?.text).toBe(
+  it("take their lines from the tables", () => {
+    expect(logLines({ type: "plan", data: { expected_iterations: null } }, texts)[0]?.text).toBe(
       "[PLAN] Expected iterations: Unknown (running until manual stop or time limit)",
     );
-    expect(logLines({ type: "dry_run", data: { adapter: "psu.yaml", command: "VOLT 5" } }, messages)).toEqual([
+    expect(logLines({ type: "dry_run", data: { adapter: "psu.yaml", command: "VOLT 5" } }, texts)).toEqual([
       { level: "dry-run", text: "[dry-run] psu.yaml -> VOLT 5" },
     ]);
-    const summary = logLines({ type: "summary", data: { buffer_capacity: 64, max_buffer_usage: 16, current_buffer_usage: 0, frame_buffer_overflows: 0 } }, messages);
+    const summary = logLines(
+      { type: "summary", data: { buffer_capacity: 64, max_buffer_usage: 16, current_buffer_usage: 0, frame_buffer_overflows: 0, max_usage_percent: 25 } },
+      texts,
+    );
     expect(summary.map((line) => line.text)).toContain("[SUMMARY] max buffer usage: 16/64 (25%)");
-    expect(logLines({ type: "state", data: { status: "failed", err: "TeardownFailed" } }, messages)).toEqual([
+    expect(logLines({ type: "state", data: { status: "failed", err: "TeardownFailed" } }, texts)).toEqual([
       { level: "error", text: "error: the run failed: TeardownFailed" },
     ]);
   });
 
+  it("describe instrument errors as operor run does", () => {
+    const [line] = logLines(
+      { type: "setup_error", data: { kind: "instrument_open", instrument: "psu", resource: "GPIB0::5::INSTR", err: "InstrumentLocked" } },
+      texts,
+    );
+    expect(line?.text).toBe("error: cannot open instrument 'psu' at 'GPIB0::5::INSTR': another program or VISA session is using it");
+  });
+
+  it("show ? for a teardown limit that older records do not have", () => {
+    const [line] = logLines({ type: "run_error", data: { kind: "teardown_timed_out", step: 2 } }, texts);
+    expect(line?.text).toBe("[ERROR] teardown took longer than ? s; steps from 2 on did not run");
+  });
+
   it("leave live values to the live panel", () => {
-    expect(logLines({ type: "live", data: { task_index: 0, task_name: "t", values: [] } }, messages)).toEqual([]);
+    expect(logLines({ type: "live", data: { task_index: 0, task_name: "t", values: [] } }, texts)).toEqual([]);
   });
 });
 

@@ -1,11 +1,11 @@
 // The page's shared state: the gateway's info, the connection to operord,
 // and the list of runs, which operord keeps up to date (`runs.subscribe`).
 import { fetchInfo, forgetToken, readToken, rpcUrl, type GatewayInfo } from "./gateway";
-import type { RunInfo } from "./protocol.gen";
+import { finalStatuses, type RunInfo } from "./protocol.gen";
 import { Rpc, RpcFailure, type ConnectionState } from "./rpc";
 
 /** Why the page cannot talk to operord at all. */
-export type Problem = "no-token" | "wrong-token" | "no-gateway";
+type Problem = "no-token" | "wrong-token" | "no-gateway";
 
 export const app = $state({
   info: null as GatewayInfo | null,
@@ -74,5 +74,17 @@ async function followRuns(): Promise<void> {
 
 /** Whether the run has ended, so that it can be removed but not stopped. */
 export function hasEnded(run: RunInfo): boolean {
-  return run.status === "finished" || run.status === "failed" || run.status === "cancelled";
+  return finalStatuses.includes(run.status);
+}
+
+/** Asks operord to stop the run. */
+export async function stopRun(id: string): Promise<void> {
+  await rpc().call("run.cancel", { run: id });
+}
+
+/** Removes the run after asking, since its log cannot be restored. Returns whether it was removed. */
+export async function removeRun(id: string): Promise<boolean> {
+  if (!confirm(`Remove run ${id} and its log? Measurement data are kept.`)) return false;
+  await rpc().call("run.remove", { run: id });
+  return true;
 }

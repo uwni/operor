@@ -106,7 +106,7 @@ pub const Diagnostics = struct {
 pub fn write(writer: *std.Io.Writer, file_path: []const u8, item: Diagnostic) !void {
     try writer.writeAll(switch (item.severity) {
         .fatal => tty.error_prefix,
-        .warning => comptime tty.styledText("warning: ", .{.yellow}),
+        .warning => tty.warning_prefix,
     });
     try writer.print("'{s}'", .{file_path});
     if (item.context.teardown) {

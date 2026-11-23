@@ -1,0 +1,31 @@
+// The lines `operor run` prints for a run's events (executor/TextRenderer.zig),
+// which `operor web` also gives the page through /api/info, so both word them
+// alike. Placeholders are std.fmt's named ones; the renderer colors a leading
+// "[TAG]", "error: " or "warning: ".
+.{
+    .plan = "[PLAN] Expected iterations: {[total]d}",
+    .plan_unbounded = "[PLAN] Expected iterations: Unknown (running until manual stop or time limit)",
+    .task = "[task] {[name]s}",
+    .dry_run = "[dry-run] {[adapter]s} -> {[command]s}",
+    .buffer_usage_high = "[WARN] buffer usage high: {[percent]d}%",
+    .frame_buffer_overflows = "[WARN] frame buffer overflows: {[count]d}",
+    .frame_buffer_full = "[WARN] frame buffer overflow; stopping run",
+    .dropped_events = "[WARN] dropped log messages: {[count]d}",
+    .buffer_hint = "[HINT] increase buffer size or reduce sampling rate",
+    .adapter_dir = "error: cannot open adapter directory '{[path]s}': {[err]s}",
+    .visa_library_missing = "error: VISA library not found. Install a VISA implementation (e.g. NI-VISA, Keysight IO Libraries) or specify the path with --visa-lib.",
+    .visa_library_not_at = "error: VISA library not found at '{[path]s}'.",
+    .visa_symbol_missing = "error: VISA library found but symbol '{[symbol]s}' is missing. Try reinstalling your VISA implementation.",
+    .instrument_in_use = "error: cannot use instrument '{[instrument]s}' at '{[resource]s}': {[owner]s} is using it",
+    .instrument_open = "error: cannot open instrument '{[instrument]s}' at '{[resource]s}': {[reason]s}",
+    .file_sink_write_failed = "[ERROR] file sink write failed: {[err]s}",
+    .teardown_step_failed = "[ERROR] teardown step {[step]d} failed: {[err]s}",
+    .teardown_timed_out = "[ERROR] teardown took longer than {[limit_s]d} s; steps from {[step]d} on did not run",
+    .teardown = "[teardown]",
+    .summary_strategy = "[SUMMARY] overflow strategy: warn_and_stop",
+    .summary_capacity = "[SUMMARY] buffer capacity: {[capacity]d}",
+    .summary_max_usage = "[SUMMARY] max buffer usage: {[used]d}/{[capacity]d} ({[percent]d}%)",
+    .summary_current_usage = "[SUMMARY] current usage ratio: {[used]d}/{[capacity]d} ({[percent]d}%)",
+    .summary_overflows = "[SUMMARY] frame buffer overflows: {[count]d}",
+    .run_failed = "error: the run failed: {[err]s}",
+}

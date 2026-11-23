@@ -1,4 +1,4 @@
-//! operord: runs recipes for `operor` and GUI clients, so that a run keeps
+//! operord: runs recipes for `operor` and the web UI, so that a run keeps
 //! going when its client exits or crashes (docs/daemon.md). It never puts
 //! itself into the background: the platform's service manager starts it
 //! when a client connects (`operor daemon install`), or it runs in the
@@ -33,13 +33,13 @@ const parsers = .{
     .seconds = clap.parsers.int(u32, 10),
 };
 
-const params = clap.parseParamsComptime(
+const params = clap.parseParamsComptime(std.fmt.comptimePrint(
     \\-h, --help                     Display this help and exit.
     \\    --visa-lib <path>          Path to the VISA shared library (overrides the platform default).
-    \\    --idle-timeout <seconds>   Exit after this long without clients and runs (default: 600 when the
+    \\    --idle-timeout <seconds>   Exit after this long without clients and runs (default: {d} when the
     \\                               service manager started it, otherwise never; 0: never).
     \\
-);
+, .{Server.default_idle_timeout.toSeconds()}));
 
 pub fn main(minimal: std.process.Init.Minimal) void {
     operor.process_init.run(minimal, runOrExit);
@@ -170,10 +170,7 @@ fn reportOpenError(err: anyerror, dir_path: []const u8) anyerror {
             paths.lock_name,
         }),
         error.NotOwner => std.debug.print(prefix ++ "'{s}' belongs to another user\n", .{dir_path}),
-        error.NameTooLong => std.debug.print(prefix ++ "the socket path in '{s}' is too long; set {s} to a shorter directory\n", .{
-            dir_path,
-            paths.runtime_dir_env,
-        }),
+        error.NameTooLong => std.debug.print(prefix ++ paths.socket_path_too_long_message ++ "\n", .{dir_path}),
         error.SocketInUse => std.debug.print(prefix ++ "something already accepts connections on '{s}{c}{s}': another {s}, or the service manager ('operor daemon uninstall' removes that)\n", .{
             dir_path,
             std.fs.path.sep,
@@ -187,7 +184,7 @@ fn reportOpenError(err: anyerror, dir_path: []const u8) anyerror {
 
 fn reportPathError(err: anyerror, variable: []const u8) anyerror {
     switch (err) {
-        error.RelativePath => std.debug.print(operor.tty.error_prefix ++ "{s} must be an absolute path\n", .{variable}),
+        error.RelativePath => std.debug.print(operor.tty.error_prefix ++ paths.relative_path_message ++ "\n", .{variable}),
         else => return err,
     }
     return error.Diagnosed;

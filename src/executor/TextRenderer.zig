@@ -5,19 +5,14 @@ const TextRenderer = @This();
 const std = @import("std");
 const tty = @import("../tty.zig");
 const diagnostic = @import("../diagnostic.zig");
-const visa_loader = @import("../visa/loader.zig");
 const event = @import("event.zig");
 const pipeline = @import("pipeline/root.zig");
-
-const plan_tag = tty.styledText("[PLAN]", .{.aqua});
 const scheduler = @import("scheduler.zig");
+const InstrumentSession = @import("InstrumentSession.zig");
+/// The wording of every line, shared with the web UI.
+pub const messages = @import("../run_messages.zon");
+
 const task_tag = tty.styledText("[task]", .{.aqua});
-const teardown_tag = tty.styledText("[teardown]", .{.aqua});
-const dry_run_tag = tty.styledText("[dry-run]", .{.fuchsia});
-const warn_tag = tty.styledText("[WARN]", .{.yellow});
-const error_tag = tty.styledText("[ERROR]", .{.red});
-const summary_tag = tty.styledText("[SUMMARY]", .{.aqua});
-const buffer_hint = tty.styledText("[HINT]", .{.aqua}) ++ " increase buffer size or reduce sampling rate\n";
 
 allocator: std.mem.Allocator,
 writer: *std.Io.Writer,
@@ -95,67 +90,90 @@ fn drawLive(self: *TextRenderer) !void {
 pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
     switch (ev) {
         .plan => |plan| if (plan.expected_iterations) |total| {
-            try writer.print(plan_tag ++ " Expected iterations: {d}\n", .{total});
+            try writer.print(line(messages.plan), .{ .total = total });
         } else {
-            try writer.writeAll(plan_tag ++ " Expected iterations: Unknown (running until manual stop or time limit)\n");
+            try writer.print(line(messages.plan_unbounded), .{});
         },
-        .task => |task| try writer.print(task_tag ++ " {s}\n", .{task.name}),
-        .dry_run => |dry_run| try writer.print(dry_run_tag ++ " {s} -> {s}\n", .{ dry_run.adapter, dry_run.command }),
+        .task => |task| try writer.print(line(messages.task), .{ .name = task.name }),
+        .dry_run => |dry_run| try writer.print(line(messages.dry_run), .{ .adapter = dry_run.adapter, .command = dry_run.command }),
         .live => |live| try writeLive(writer, live),
         .warning => |warning| switch (warning) {
-            .buffer_usage_high => |w| try writer.print(warn_tag ++ " buffer usage high: {d}%\n" ++ buffer_hint, .{w.percent}),
-            .frame_buffer_overflows => |w| try writer.print(warn_tag ++ " frame buffer overflows: {d}\n" ++ buffer_hint, .{w.count}),
-            .frame_buffer_full => try writer.writeAll(warn_tag ++ " frame buffer overflow; stopping run\n"),
-            .dropped_events => |w| try writer.print(warn_tag ++ " dropped log messages: {d}\n", .{w.count}),
+            .buffer_usage_high => |w| try writer.print(line(messages.buffer_usage_high) ++ line(messages.buffer_hint), .{ .percent = w.percent }),
+            .frame_buffer_overflows => |w| try writer.print(line(messages.frame_buffer_overflows) ++ line(messages.buffer_hint), .{ .count = w.count }),
+            .frame_buffer_full => try writer.print(line(messages.frame_buffer_full), .{}),
+            .dropped_events => |w| try writer.print(line(messages.dropped_events), .{ .count = w.count }),
         },
         .setup_error => |setup_error| switch (setup_error) {
-            .adapter_dir => |e| try writer.print(
-                tty.error_prefix ++ "cannot open adapter directory '{s}': {s}\n",
-                .{ e.path, e.err },
-            ),
-            .visa_library => |e| {
-                const load_diag: visa_loader.LoadDiagnostic = .{ .path = e.path, .symbol = e.symbol };
-                try load_diag.write(writer, if (e.symbol != null) error.VisaSymbolMissing else error.VisaLibraryNotFound);
+            .adapter_dir => |e| try writer.print(line(messages.adapter_dir), .{ .path = e.path, .err = e.err }),
+            .visa_library => |e| if (e.symbol) |symbol| {
+                try writer.print(line(messages.visa_symbol_missing), .{ .symbol = symbol });
+            } else if (e.path) |path| {
+                try writer.print(line(messages.visa_library_not_at), .{ .path = path });
+            } else {
+                try writer.print(line(messages.visa_library_missing), .{});
             },
-            .instrument_in_use => |e| try writer.print(
-                tty.error_prefix ++ "cannot use instrument '{s}' at '{s}': {s} is using it\n",
-                .{ e.instrument, e.resource, e.owner },
-            ),
-            .instrument_open => |e| if (std.mem.eql(u8, e.err, "InstrumentLocked")) try writer.print(
-                tty.error_prefix ++ "cannot open instrument '{s}' at '{s}': another program or VISA session is using it\n",
-                .{ e.instrument, e.resource },
-            ) else try writer.print(
-                tty.error_prefix ++ "cannot open instrument '{s}' at '{s}': {s}\n",
-                .{ e.instrument, e.resource, e.err },
-            ),
+            .instrument_in_use => |e| try writer.print(line(messages.instrument_in_use), .{ .instrument = e.instrument, .resource = e.resource, .owner = e.owner }),
+            .instrument_open => |e| try writer.print(line(messages.instrument_open), .{
+                .instrument = e.instrument,
+                .resource = e.resource,
+                .reason = InstrumentSession.describeErrorName(e.err),
+            }),
         },
         .diagnostic => |d| try diagnostic.write(writer, d.file_path, d.item),
         .run_error => |run_error| switch (run_error) {
-            .file_sink_write_failed => |e| try writer.print(error_tag ++ " file sink write failed: {s}\n", .{e.err}),
-            .teardown_step_failed => |e| try writer.print(error_tag ++ " teardown step {d} failed: {s}\n", .{ e.step, e.err }),
-            .teardown_timed_out => |e| try writer.print(error_tag ++ " teardown took longer than {d} s; steps from {d} on did not run\n", .{
-                scheduler.teardown_timeout.toSeconds(),
-                e.step,
+            .file_sink_write_failed => |e| try writer.print(line(messages.file_sink_write_failed), .{ .err = e.err }),
+            .teardown_step_failed => |e| try writer.print(line(messages.teardown_step_failed), .{ .step = e.step, .err = e.err }),
+            .teardown_timed_out => |e| try writer.print(line(messages.teardown_timed_out), .{
+                .limit_s = e.limit_s orelse @as(u64, @intCast(scheduler.teardown_timeout.toSeconds())),
+                .step = e.step,
             }),
         },
-        .teardown => try writer.writeAll(teardown_tag ++ "\n"),
+        .teardown => try writer.print(line(messages.teardown), .{}),
         .summary => |s| {
-            try writer.writeAll(summary_tag ++ " overflow strategy: warn_and_stop\n");
-            try writer.print(summary_tag ++ " buffer capacity: {d}\n", .{s.buffer_capacity});
-            try writer.print(summary_tag ++ " max buffer usage: {d}/{d} ({d}%)\n", .{
-                s.max_buffer_usage,
-                s.buffer_capacity,
-                pipeline.usagePercent(s.max_buffer_usage, s.buffer_capacity),
+            try writer.print(line(messages.summary_strategy), .{});
+            try writer.print(line(messages.summary_capacity), .{ .capacity = s.buffer_capacity });
+            try writer.print(line(messages.summary_max_usage), .{
+                .used = s.max_buffer_usage,
+                .capacity = s.buffer_capacity,
+                .percent = s.max_usage_percent orelse pipeline.usagePercent(s.max_buffer_usage, s.buffer_capacity),
             });
-            try writer.print(summary_tag ++ " current usage ratio: {d}/{d} ({d}%)\n", .{
-                s.current_buffer_usage,
-                s.buffer_capacity,
-                pipeline.usagePercent(s.current_buffer_usage, s.buffer_capacity),
+            try writer.print(line(messages.summary_current_usage), .{
+                .used = s.current_buffer_usage,
+                .capacity = s.buffer_capacity,
+                .percent = s.current_usage_percent orelse pipeline.usagePercent(s.current_buffer_usage, s.buffer_capacity),
             });
-            try writer.print(summary_tag ++ " frame buffer overflows: {d}\n", .{s.frame_buffer_overflows});
-            if (s.frame_buffer_overflows > 0) try writer.writeAll(buffer_hint);
+            try writer.print(line(messages.summary_overflows), .{ .count = s.frame_buffer_overflows });
+            if (s.frame_buffer_overflows > 0) try writer.print(line(messages.buffer_hint), .{});
         },
         .state => {},
+    }
+}
+
+/// The line that ends `operor run` and `operor attach` when the run failed.
+pub fn writeRunFailed(writer: *std.Io.Writer, err: []const u8) !void {
+    try writer.print(line(messages.run_failed), .{ .err = err });
+}
+
+/// `text` as the terminal shows it: its leading tag, "error: " or
+/// "warning: " colored, and a newline.
+fn line(comptime text: []const u8) []const u8 {
+    comptime {
+        if (std.mem.startsWith(u8, text, "error: ")) return tty.error_prefix ++ text["error: ".len..] ++ "\n";
+        if (std.mem.startsWith(u8, text, "warning: ")) return tty.warning_prefix ++ text["warning: ".len..] ++ "\n";
+        if (text.len > 0 and text[0] == '[') {
+            const end = std.mem.indexOfScalar(u8, text, ']').? + 1;
+            const tag = text[0..end];
+            const styled_tag = if (std.mem.eql(u8, tag, "[dry-run]"))
+                tty.styledText(tag, .{.fuchsia})
+            else if (std.mem.eql(u8, tag, "[WARN]"))
+                tty.styledText(tag, .{.yellow})
+            else if (std.mem.eql(u8, tag, "[ERROR]"))
+                tty.styledText(tag, .{.red})
+            else
+                tty.styledText(tag, .{.aqua});
+            return styled_tag ++ text[end..] ++ "\n";
+        }
+        return text ++ "\n";
     }
 }
 

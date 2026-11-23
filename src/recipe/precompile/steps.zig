@@ -1,6 +1,5 @@
 const std = @import("std");
 const Adapter = @import("../../adapter/Adapter.zig");
-const adapter_schema = @import("../../adapter/schema.zig");
 const config = @import("../config.zig");
 const diagnostic = @import("../../diagnostic.zig");
 const recipe_ir = @import("../compiled.zig");

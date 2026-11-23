@@ -17,6 +17,8 @@ const std = @import("std");
 const protocol = @import("protocol");
 const websocket = @import("websocket.zig");
 const diagnostic_messages = @import("../diagnostic_messages.zon");
+const TextRenderer = @import("../executor/TextRenderer.zig");
+const InstrumentSession = @import("../executor/InstrumentSession.zig");
 
 const rpc = protocol.rpc;
 
@@ -256,7 +258,7 @@ fn fromBrowser(gateway: *Gateway, socket: *websocket.Socket, stream: std.Io.net.
                 error.ProtocolError => .{ .protocol_error, "the frames broke the WebSocket protocol" },
                 error.UnsupportedData => .{ .unsupported_data, "only text messages are accepted" },
                 error.InvalidData => .{ .invalid_data, "a text message must be UTF-8" },
-                error.MessageTooBig => .{ .too_big, "a message may have at most 1 MiB" },
+                error.MessageTooBig => .{ .too_big, std.fmt.comptimePrint("a message may have at most {Bi}", .{rpc.max_message_len}) },
                 // Closed, or the connection is gone.
                 else => return,
             };
@@ -292,7 +294,7 @@ fn toBrowser(gateway: *Gateway, socket: *websocket.Socket, stream: std.Io.net.St
                 return;
             },
             error.StreamTooLong => {
-                socket.close(.internal_error, "operord sent a message longer than 1 MiB") catch {};
+                socket.close(.internal_error, std.fmt.comptimePrint("operord sent a message longer than {Bi}", .{rpc.max_message_len})) catch {};
                 return;
             },
         } orelse {
@@ -374,9 +376,10 @@ const no_store: std.http.Header = .{ .name = "cache-control", .value = "no-store
 const no_cache: std.http.Header = .{ .name = "cache-control", .value = "no-cache" };
 const no_sniff: std.http.Header = .{ .name = "x-content-type-options", .value = "nosniff" };
 
-/// What `/api/info` returns: what the page needs before it connects. The
-/// formats of the diagnostic messages come from `diagnostic_messages.zon`,
-/// so that the page words them as `operor run` does.
+/// What `/api/info` returns: what the page needs before it connects, and
+/// the wording of what runs report, so that the page says it as `operor run`
+/// does: the diagnostic messages, the lines of the run's events and what
+/// the instrument errors mean.
 fn infoJson(gpa: std.mem.Allocator, options: Options) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(gpa);
     errdefer out.deinit();
@@ -388,15 +391,24 @@ fn infoJson(gpa: std.mem.Allocator, options: Options) ![]u8 {
     try json.write(protocol.api.version);
     try json.objectField("cwd");
     try json.write(options.cwd);
+    try json.objectField("diagnostics");
+    try writeTexts(&json, diagnostic_messages);
     try json.objectField("messages");
-    try json.beginObject();
-    inline for (comptime std.meta.fieldNames(@TypeOf(diagnostic_messages))) |name| {
-        try json.objectField(name);
-        try json.write(@as([]const u8, @field(diagnostic_messages, name)));
-    }
-    try json.endObject();
+    try writeTexts(&json, TextRenderer.messages);
+    try json.objectField("instrument_errors");
+    try writeTexts(&json, InstrumentSession.error_descriptions);
     try json.endObject();
     return out.toOwnedSlice();
+}
+
+/// Writes a table of texts, a struct of string fields, as a JSON object.
+fn writeTexts(json: *std.json.Stringify, comptime texts: anytype) !void {
+    try json.beginObject();
+    inline for (comptime std.meta.fieldNames(@TypeOf(texts))) |name| {
+        try json.objectField(name);
+        try json.write(@as([]const u8, @field(texts, name)));
+    }
+    try json.endObject();
 }
 
 const TestServer = @import("../daemon/TestServer.zig");
@@ -511,7 +523,8 @@ test "the page and the API answer only to their own host, and the API only with 
     const info = try g.roundTrip(gpa, "GET /api/info HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ host, &g.gateway.token });
     defer gpa.free(info);
     try std.testing.expect(std.mem.startsWith(u8, info, "HTTP/1.1 200"));
-    try std.testing.expect(std.mem.indexOf(u8, info, "\"protocol\":2,\"cwd\":\"/\",\"messages\":{\"file_not_found\":\"file not found\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, info, "\"protocol\":2,\"cwd\":\"/\",\"diagnostics\":{\"file_not_found\":\"file not found\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, info, "\"InstrumentLocked\":\"another program or VISA session is using it\"") != null);
 
     const missing = try g.roundTrip(gpa, "GET /nothing HTTP/1.1\r\nHost: {s}\r\n\r\n", .{host});
     defer gpa.free(missing);

@@ -223,14 +223,6 @@ pub fn cloneOptionalBytes(arena: std.mem.Allocator, bytes: []const u8) ![]const 
     return arena.dupe(u8, bytes);
 }
 
-pub fn cloneStringList(arena: std.mem.Allocator, values: []const []const u8) ![]const []const u8 {
-    const out = try arena.alloc([]const u8, values.len);
-    for (values, 0..) |value, idx| {
-        out[idx] = try arena.dupe(u8, value);
-    }
-    return out;
-}
-
 pub fn isArgType(arg_type: []const u8, expected: []const u8) bool {
     return std.mem.eql(u8, arg_type, expected);
 }

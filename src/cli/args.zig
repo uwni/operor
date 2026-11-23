@@ -50,7 +50,6 @@ pub const CliDiagnostic = struct {
         UnknownCommand,
         MissingAdapterDirectory,
         MissingRecipePath,
-        MissingResourceAddress,
         MissingRunId,
     };
 
@@ -66,7 +65,6 @@ pub const CliDiagnostic = struct {
             error.UnknownCommand => try writer.print("unknown command '{s}'.", .{self.command orelse "<unknown>"}),
             error.MissingAdapterDirectory => try writer.writeAll("missing required option '--adapter-dir'."),
             error.MissingRecipePath => try writer.writeAll("missing required argument '<recipe>'."),
-            error.MissingResourceAddress => try writer.writeAll("missing required option '--resource'."),
             error.MissingRunId => try writer.writeAll("missing required argument '<run>'."),
         }
         if (self.subcommand) |command| {
@@ -88,9 +86,15 @@ pub const root_parsers = .{
 pub const root_params = clap.parseParamsComptime(
     \\-h, --help  Display this help and exit.
     \\<command>
-    \\        Command to run: run, repl, submit, ps, attach, stop, rm, daemon, web.
-    \\
-);
+    \\        Command to run:
+++ " " ++ command_list ++ ".\n");
+
+/// The commands, as the help lists them.
+const command_list = list: {
+    var list: []const u8 = "";
+    for (std.meta.fieldNames(Command), 0..) |name, i| list = list ++ (if (i > 0) ", " else "") ++ name;
+    break :list list;
+};
 
 /// Small test-only argument iterator compatible with `clap.parseEx`.
 pub const SliceArgIter = struct {

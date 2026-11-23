@@ -1,7 +1,7 @@
 // The page's routes live in the address's fragment: `#/` for the list of
 // runs, `#/runs/<id>` for one run.
 
-export type Route = { name: "runs" } | { name: "run"; id: string };
+type Route = { name: "runs" } | { name: "run"; id: string };
 
 function parse(hash: string): Route {
   const run = /^#\/runs\/([^/]+)$/.exec(hash);

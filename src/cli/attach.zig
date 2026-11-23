@@ -62,7 +62,7 @@ pub fn follow(gpa: std.mem.Allocator, io: std.Io, client: *protocol.Client, run_
     while (true) {
         _ = arena.reset(.retain_capacity);
         const notification = try client.next(arena.allocator()) orelse
-            return daemon_client.printError(io, "lost the connection to {s}", .{args_mod.daemon_exe_name});
+            return daemon_client.lostConnection(io);
         const run_event = switch (notification) {
             .@"run.event" => |run_event| run_event,
             else => continue,
@@ -78,7 +78,11 @@ pub fn follow(gpa: std.mem.Allocator, io: std.Io, client: *protocol.Client, run_
         const state = run_event.event.state;
         if (!state.status.isFinal()) continue;
         if (state.status == .failed) {
-            return daemon_client.printError(io, "the run failed: {s}", .{state.err orelse "unknown error"});
+            var buffer: [256]u8 = undefined;
+            var stderr = std.Io.File.stderr().writerStreaming(io, &buffer);
+            operor.TextRenderer.writeRunFailed(&stderr.interface, state.err orelse "unknown error") catch {};
+            stderr.interface.flush() catch {};
+            return error.Diagnosed;
         }
         return;
     }

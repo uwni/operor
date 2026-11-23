@@ -15,7 +15,7 @@ export class RpcFailure extends Error {
 }
 
 /** The connection was not open, or was lost before the answer came. */
-export class Disconnected extends Error {
+class Disconnected extends Error {
   constructor() {
     super("not connected to operord");
     this.name = "Disconnected";
@@ -48,8 +48,6 @@ export class Rpc {
   readonly #listeners = new Map<string, Set<Listener>>();
   readonly #openHandlers = new Set<() => void>();
   #retryDelay = firstRetryDelay;
-  #retryTimer: ReturnType<typeof setTimeout> | null = null;
-  #stopped = false;
   #state: ConnectionState = { status: "connecting" };
   /** Called whenever `state` changes. */
   onState: (state: ConnectionState) => void = () => {};
@@ -60,20 +58,8 @@ export class Rpc {
     this.#client = client;
   }
 
-  get state(): ConnectionState {
-    return this.#state;
-  }
-
   connect(): void {
-    this.#stopped = false;
     this.#open();
-  }
-
-  /** Closes the connection for good. */
-  close(): void {
-    this.#stopped = true;
-    if (this.#retryTimer !== null) clearTimeout(this.#retryTimer);
-    this.#socket?.close(1000);
   }
 
   /** Sends a request once the connection is open, and resolves with its result. */
@@ -164,8 +150,7 @@ export class Rpc {
     this.#pending.clear();
     // A failed hello already said why.
     if (this.#state.status !== "closed") this.#setState({ status: "closed", reason });
-    if (this.#stopped) return;
-    this.#retryTimer = setTimeout(() => this.#open(), this.#retryDelay);
+    setTimeout(() => this.#open(), this.#retryDelay);
     this.#retryDelay = Math.min(this.#retryDelay * 2, maxRetryDelay);
   }
 
