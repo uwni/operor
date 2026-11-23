@@ -65,7 +65,7 @@ pub fn follow(gpa: std.mem.Allocator, io: std.Io, client: *protocol.Client, run_
             return daemon_client.printError(io, "lost the connection to {s}", .{args_mod.daemon_exe_name});
         const run_event = switch (notification) {
             .@"run.event" => |run_event| run_event,
-            .@"run.frames" => continue,
+            else => continue,
         };
         switch (format) {
             .text => renderer.sink().emit(&run_event.event),

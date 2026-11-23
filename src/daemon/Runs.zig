@@ -31,6 +31,37 @@ records: std.StringArrayHashMapUnmanaged(*Record) = .empty,
 started: std.atomic.Value(u64) = .init(0),
 /// Tasks that wait for runs to end and record how they ended.
 watchers: std.Io.Group = .init,
+/// Guards `followers` and what they have not taken yet.
+followers_mutex: std.Io.Mutex = .init,
+/// Broadcast whenever a run changes.
+followers_changed: std.Io.Condition = .init,
+/// Clients that follow the list of runs (`runs.subscribe`).
+followers: std.ArrayList(*Follower) = .empty,
+
+/// A client that follows the list of runs: it learns which runs were added,
+/// changed state or were removed since it last looked.
+pub const Follower = struct {
+    /// IDs of the runs that changed since `nextChanges`. Owned.
+    changed: std.StringArrayHashMapUnmanaged(void) = .empty,
+
+    fn note(follower: *Follower, gpa: std.mem.Allocator, id: []const u8) !void {
+        if (follower.changed.contains(id)) return;
+        const owned = try gpa.dupe(u8, id);
+        errdefer gpa.free(owned);
+        try follower.changed.putNoClobber(gpa, owned, {});
+    }
+};
+
+/// The IDs of runs that changed, from `nextChanges`.
+pub const Changes = struct {
+    ids: std.StringArrayHashMapUnmanaged(void),
+
+    pub fn deinit(changes: *Changes, gpa: std.mem.Allocator) void {
+        for (changes.ids.keys()) |id| gpa.free(id);
+        changes.ids.deinit(gpa);
+        changes.* = undefined;
+    }
+};
 
 /// A run and its record. Reference-counted: `Runs` holds one reference while
 /// the run is listed, and every user takes its own with `acquire`.
@@ -50,11 +81,11 @@ pub const Record = struct {
     /// The run while this operord runs it; null for a run found on disk.
     run: ?*Run,
     log: *EventLog,
-    /// Guards `ended` and `final_result`.
+    /// Guards `final_result`.
     mutex: std.Io.Mutex = .init,
-    /// The run has ended, and how it ended has been recorded as far as
-    /// that was possible.
-    ended: bool = false,
+    /// Set once the run has ended and how it ended has been recorded as far
+    /// as that was possible.
+    ended: std.Io.Event = .unset,
     /// What `run.get` returns once the run has ended, as `run.json` says.
     final_result: ?api.run_get.Result = null,
 
@@ -75,9 +106,16 @@ pub const Record = struct {
     }
 
     pub fn hasEnded(record: *Record) bool {
-        record.mutex.lockUncancelable(record.io);
-        defer record.mutex.unlock(record.io);
-        return record.ended;
+        return record.ended.isSet();
+    }
+
+    /// The run no longer executes: its final state is logged. How it ended
+    /// may still be being recorded, which takes a moment.
+    fn hasStopped(record: *Record) bool {
+        const log = record.log;
+        log.mutex.lockUncancelable(log.io);
+        defer log.mutex.unlock(log.io);
+        return log.final != null;
     }
 
     /// Describes the run, with strings copied into `arena`.
@@ -134,11 +172,7 @@ pub const Record = struct {
 
     /// Records how the run ended, in memory and in `run.json`.
     fn recordEnd(record: *Record, dir: std.Io.Dir) !void {
-        defer {
-            record.mutex.lockUncancelable(record.io);
-            record.ended = true;
-            record.mutex.unlock(record.io);
-        }
+        defer record.ended.set(record.io);
         const final = try record.liveResult(record.arena.allocator());
         {
             record.mutex.lockUncancelable(record.io);
@@ -165,6 +199,9 @@ pub fn deinit(runs: *Runs) void {
     runs.watchers.await(runs.io) catch {};
     for (runs.records.values()) |record| record.release();
     runs.records.deinit(runs.gpa);
+    // The connections, which own the followers, have ended.
+    std.debug.assert(runs.followers.items.len == 0);
+    runs.followers.deinit(runs.gpa);
     runs.dir.close(runs.io);
     runs.* = undefined;
 }
@@ -236,6 +273,7 @@ pub fn add(runs: *Runs, reservation: Reservation, run: *Run, log: *EventLog, spe
 /// ended. When no task can wait for it, cancels the run and waits here.
 pub fn watch(runs: *Runs, record: *Record) void {
     runs.activity.runStarted(runs.io);
+    runs.changed(record.id);
     runs.watchers.concurrent(runs.io, finish, .{ runs, record.acquire() }) catch {
         record.run.?.cancel();
         finish(runs, record);
@@ -245,13 +283,24 @@ pub fn watch(runs: *Runs, record: *Record) void {
 /// Takes back a run that could not be started: removes it, with its record
 /// on disk.
 pub fn discard(runs: *Runs, record: *Record) void {
+    // Its end is all there is to record; `remove` may be waiting for it.
+    record.ended.set(runs.io);
     {
         runs.mutex.lockUncancelable(runs.io);
         defer runs.mutex.unlock(runs.io);
         _ = runs.records.orderedRemove(record.id);
     }
+    runs.changed(record.id);
     runs.dir.deleteTree(runs.io, record.id) catch {};
     record.release();
+}
+
+/// Asks the run to stop, if this operord runs it and it has not ended.
+pub fn cancel(runs: *Runs, record: *Record) void {
+    const run = record.run orelse return;
+    const before = run.status();
+    run.cancel();
+    if (run.status() != before) runs.changed(record.id);
 }
 
 /// Returns the run with a reference for the caller, or null.
@@ -262,17 +311,22 @@ pub fn get(runs: *Runs, id: []const u8) ?*Record {
     return record.acquire();
 }
 
-/// Removes a run that has ended, with its record on disk.
+/// Removes a run that has ended, with its record on disk. A run that has
+/// just stopped is removed once how it ended is recorded, so that a client
+/// that saw its final state can remove it right away.
 pub fn remove(runs: *Runs, id: []const u8) !void {
-    const record = record: {
+    const record = runs.get(id) orelse return error.RunNotFound;
+    defer record.release();
+    if (!record.hasStopped()) return error.RunActive;
+    record.ended.waitUncancelable(runs.io);
+    {
         runs.mutex.lockUncancelable(runs.io);
         defer runs.mutex.unlock(runs.io);
-        const record = runs.records.get(id) orelse return error.RunNotFound;
-        if (!record.hasEnded()) return error.RunActive;
-        _ = runs.records.orderedRemove(id);
-        break :record record;
-    };
-    defer record.release();
+        // Another client may have removed it in the meantime.
+        const listed = runs.records.fetchOrderedRemove(id) orelse return error.RunNotFound;
+        listed.value.release();
+    }
+    runs.changed(record.id);
     try runs.dir.deleteTree(runs.io, record.id);
     std.log.info("run {s} removed", .{record.id});
 }
@@ -290,9 +344,51 @@ pub fn list(runs: *Runs, arena: std.mem.Allocator) ![]api.RunInfo {
 pub fn cancelAll(runs: *Runs) void {
     runs.mutex.lockUncancelable(runs.io);
     defer runs.mutex.unlock(runs.io);
-    for (runs.records.values()) |record| {
-        if (record.run) |run| run.cancel();
+    for (runs.records.values()) |record| runs.cancel(record);
+}
+
+/// Starts telling `follower` which runs change. Call it before listing the
+/// runs, so that no change after the list is missed; a change while the
+/// list is made is reported again.
+pub fn follow(runs: *Runs, follower: *Follower) !void {
+    runs.followers_mutex.lockUncancelable(runs.io);
+    defer runs.followers_mutex.unlock(runs.io);
+    try runs.followers.append(runs.gpa, follower);
+}
+
+/// Stops telling `follower` about changes and frees what it has not taken.
+pub fn unfollow(runs: *Runs, follower: *Follower) void {
+    runs.followers_mutex.lockUncancelable(runs.io);
+    defer runs.followers_mutex.unlock(runs.io);
+    for (runs.followers.items, 0..) |item, i| {
+        if (item != follower) continue;
+        _ = runs.followers.swapRemove(i);
+        break;
     }
+    var rest: Changes = .{ .ids = follower.changed };
+    rest.deinit(runs.gpa);
+    follower.changed = .empty;
+}
+
+/// Waits until runs changed since the last call, and hands over their IDs.
+/// A run that was removed in the meantime is no longer listed.
+pub fn nextChanges(runs: *Runs, follower: *Follower) std.Io.Cancelable!Changes {
+    try runs.followers_mutex.lock(runs.io);
+    defer runs.followers_mutex.unlock(runs.io);
+    while (follower.changed.count() == 0) try runs.followers_changed.wait(runs.io, &runs.followers_mutex);
+    const ids = follower.changed;
+    follower.changed = .empty;
+    return .{ .ids = ids };
+}
+
+/// Tells the followers that run `id` was added, changed state or was removed.
+fn changed(runs: *Runs, id: []const u8) void {
+    runs.followers_mutex.lockUncancelable(runs.io);
+    defer runs.followers_mutex.unlock(runs.io);
+    for (runs.followers.items) |follower| {
+        follower.note(runs.gpa, id) catch std.log.warn("a client misses a change of run {s}: out of memory", .{id});
+    }
+    runs.followers_changed.broadcast(runs.io);
 }
 
 /// Number of runs that have not ended.
@@ -322,6 +418,8 @@ fn finish(runs: *Runs, record: *Record) void {
     defer runs.activity.runEnded(runs.io);
     record.run.?.wait() catch {};
     record.recordEnd(runs.dir) catch |err| std.log.err("could not record how run {s} ended: {t}", .{ record.id, err });
+    // Only now can the run be removed, so this is when followers learn it ended.
+    runs.changed(record.id);
 
     const ended = if (record.finalResult()) |final| final.run else record.liveInfo();
     if (ended.err) |err| {
@@ -422,7 +520,7 @@ fn loadRecord(runs: *Runs, name: []const u8) !void {
         .created_at = result.run.created_at,
         .run = null,
         .log = log,
-        .ended = true,
+        .ended = .is_set,
         .final_result = result,
     };
     runs.records.putAssumeCapacityNoClobber(record.id, record);

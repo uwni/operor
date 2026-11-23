@@ -74,6 +74,7 @@ operor attach <run> [--json]
 operor stop <run>
 operor rm <run>...
 operor daemon start|stop [--cancel-runs]|status|install|uninstall
+operor web [--port <port>] [--no-browser]
 operord [--visa-lib <path>] [--idle-timeout <seconds>]
 ```
 
@@ -115,6 +116,21 @@ operor rm 20261118-153012-1                # delete the record of a finished run
 | Windows | `%LOCALAPPDATA%\operor` | same | same |
 
 Set `OPEROR_RUNTIME_DIR` to move the socket and lock, and `OPEROR_STATE_DIR` to move the log and the records; both must be absolute paths. See [docs/daemon.md](docs/daemon.md) for the design.
+
+### Web UI
+
+`operor web` shows the runs of `operord` in the browser:
+
+```sh
+operor web
+```
+
+It serves a page on `127.0.0.1`, opens it in your default browser, and keeps running until Ctrl-C; the runs in `operord` keep going without it. The page lists the runs, including those started with `operor submit`, and shows a run's output, its live values and a plot of its data as it is produced. Runs can be stopped and removed there.
+
+- Only this computer can reach the page. `operor web` prints the page's address, which ends with a token made at every start; the page works only with the token, so other users of the computer and other web pages cannot use it. Open the printed address again after restarting `operor web`.
+- `--port` picks the port; by default the system picks a free one. `--no-browser` only prints the address.
+- The plot shows the frames produced while the page is open. All data are in the file the recipe writes (`pipeline.file_path`).
+- Editing recipes as flowcharts and controlling single instruments are planned; see section 8.3 of [docs/daemon.md](docs/daemon.md).
 
 > [!WARNING]
 > Prevent your device from sleeping during experiments while running a recipe. Unexpected sleep can interrupt a running workflow; for example, on macOS you can use `caffeinate` to keep the system awake.

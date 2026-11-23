@@ -1,8 +1,8 @@
 # operord 设计
 
-状态：第 1 步（core 改造）、第 2 步（前台运行的 operord 和协议）和第 3 步（生命周期）已实现（2026-11-19）；第 4 步起尚未实现。第 2 节描述的是改造前的代码，行号对应当时的版本。
+状态：第 1 到 4 步已实现（2026-11-19）；第 5 步（Web UI，8.3）的第一部分（`operor web` 和运行页面）已实现（2026-11-23），流程图和仪器面板还没有。第 2 节描述的是改造前的代码，行号对应当时的版本。
 
-operord 是 operor 的 daemon（常驻后台进程），是一个单独的可执行文件。`operor` 命令行和 GUI 都是它的客户端。
+operord 是 operor 的 daemon（常驻后台进程），是一个单独的可执行文件。`operor` 命令行和 Web UI（经由 `operor web`）都是它的客户端。
 
 ## 1. 背景
 
@@ -37,7 +37,7 @@ operor 现在是一次性的 CLI：`operor run` 在自己的进程里预编译 r
 ## 3. 总体结构
 
 ```text
-operor（CLI）─┐                          ┌─ GUI
+operor（CLI）─┐                          ┌─ operor web（8.3）─ 浏览器
               └─ Unix socket + JSON-RPC ─┘
                           │
                        operord
@@ -59,7 +59,8 @@ operor（CLI）─┐                          ┌─ GUI
 | `src/main.zig`、`src/cli/` | `operor` 可执行文件：现有命令，加上连接 operord 的客户端命令 |
 | `src/operord/main.zig` | `operord` 可执行文件的入口：解析参数、处理信号、启动服务端 |
 | `src/daemon/` | 服务端：`Server`（监听、空闲退出和关闭）、`Connection`（每个客户端一个任务）、`Runs`（运行表和磁盘上的运行记录）、`EventLog`（每个运行的事件日志）、`Activity`（客户端和运行的计数）、`RuntimeDir`（目录、锁和 socket 文件）、`activation`（从服务管理器接过监听 socket）、`LogFile`（operord 的日志）。放在 operor 库模块里，`zig build test` 能直接测到 |
-| `src/protocol/` | 双方交换的全部数据：事件和诊断的类型、JSON-RPC 消息、方法和通知、各个目录的位置，以及一个简单的客户端 `Client`。单独做成一个只依赖 std、serde 和 known-folders 的模块，`operor`、`operord` 和以后用 Zig 写的 GUI 共用；GUI 引用它不会把 VISA 和 translate-c 带进来 |
+| `src/protocol/` | 双方交换的全部数据：事件和诊断的类型、JSON-RPC 消息、方法和通知、各个目录的位置，以及一个简单的客户端 `Client`。单独做成一个只依赖 std、serde 和 known-folders 的模块，`operor` 和 `operord` 共用；客户端引用它不会把 VISA 和 translate-c 带进来 |
+| `src/web/`、`web/` | Web UI（8.3，第 5 步）：`src/web/` 是 `operor web` 的网关（HTTP、鉴权、把 WebSocket 转发给 operord、读写文件），`web/` 是前端（Svelte 项目） |
 
 ## 4. core 改造（第 1 步，已实现）
 
@@ -177,6 +178,8 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 ```json
 ← {"jsonrpc":"2.0","method":"run.event","params":{"run":"20261118-153012-1","seq":4,"event":{"type":"task","data":{"index":1,"name":"sweep"}}}}
 ← {"jsonrpc":"2.0","method":"run.frames","params":{"run":"20261118-153012-1","dropped":0,"frames":[{"fields":[{"name":"voltage","value":"1.230"}]}]}}
+← {"jsonrpc":"2.0","method":"run.updated","params":{"run":{"id":"20261118-153012-1","status":"running", …}}}
+← {"jsonrpc":"2.0","method":"run.removed","params":{"run":"20261118-153012-1"}}
 ```
 
 - 事件是 `{"type": <种类>, "data": <内容>}`。内容本身是 union 的（`warning`、`setup_error`、`run_error`，以及诊断的 `message`），用 `kind` 字段区分：`{"type":"warning","data":{"kind":"buffer_usage_high","percent":92}}`。
@@ -200,7 +203,8 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 | `run.cancel` | `run` | `{}` | 幂等 |
 | `run.subscribe` | `run`、`from_seq`（默认 1）、`frames`（默认 false） | `seq` | 之后推送 `run.event`；`frames` 为 true 时还推送 `run.frames`。同一连接重复订阅返回 `already_subscribed` |
 | `run.unsubscribe` | `run` | `{}` | 没订阅也不报错；连接断开时自动取消 |
-| `run.remove` | `run` | `{}` | 只能删除已结束的运行，否则返回 `run_active`；同时删除它在磁盘上的记录 |
+| `run.remove` | `run` | `{}` | 只能删除已结束的运行，否则返回 `run_active`；同时删除它在磁盘上的记录。运行刚停下、还在记录结果时，等记录完再删，所以客户端看到最终状态后马上删除也不会失败 |
+| `runs.subscribe` | — | `runs` | 和 `run.list` 的返回相同。之后有运行新增或状态改变时推送 `run.updated`，删除时推送 `run.removed`；连接断开时取消。响应总是先于第一条通知，列表之后的变化都会推送；同一个运行连续变化几次时，可能只推送最后的状态。同一连接重复订阅返回 `already_subscribed`。结果太长、发不出去时（见 5.2），订阅随之取消 |
 | `session.open` | `resource` | `session` | 打开交互会话（第 7 节）：先占用仪器，再加 VISA 独占锁。仪器被运行或别的会话占用时返回 `instrument_in_use`，打不开（包括被别的程序锁住）时返回 `instrument_error`，加载不了 VISA 时返回 `setup_failed`。会话属于这个连接，连接断开时自动关闭 |
 | `session.close` | `session` | `{}` | 关闭会话，归还仪器 |
 | `session.set` | `session`、`settings` | `{}` | 只改 `settings` 里给出的：`timeout_ms`、`read_termination`、`write_termination`、`query_delay_ms`、`chunk_size`；终止符最多 4 字节 |
@@ -351,14 +355,161 @@ operord 自己的日志写到 `operord.log`：启动和退出、客户端连接�
 
 继续保留，用浏览器看数据很方便，但改为通过 4.5 的订阅接口取数据。默认绑定地址改成 `127.0.0.1`，另加一个 `api_host` 字段，需要从别的机器访问时显式设成 `0.0.0.0`。这是行为变更，实现时要同步更新 `docs/api.md` 和 README。
 
-### 8.3 GUI
+Web UI（8.3）的曲线直接用 `run.subscribe` 推送的帧，不经过 `api_port`。`api_port` 留给用户自己写的前端，以及在远程访问做好之前从别的机器看数据。
 
-GUI 只通过协议和 operord 通信，不链接 operor 的执行代码，所以 dvui 和 Native SDK 都可以用：
+### 8.3 Web UI
 
-- dvui：用 Zig 写，可以直接使用 `src/protocol/` 模块。dvui 的 main 分支要求 Zig 0.17.0，和 operor 一致。
-- Native SDK：它固定使用 Zig 0.16.0，但 GUI 不编译 operor，所以版本不一致没有影响。可以在 TypeScript service（子进程）里直接连 socket，也可以用 `fx.spawn` 运行 `operor attach --json` 逐行读事件（每行上限 4 KiB）。
+状态：设计（2026-11-20）。第一部分已实现（2026-11-23）：`operor web`、鉴权、WebSocket 转发、前端的构建和协议类型的生成、协议版本 2 和 `runs.subscribe`、运行列表和运行详情。流程图（8.3.5）、仪器面板（8.3.6）和它们要用的接口（8.3.4 的文件读写、8.3.9 的其余部分）还没有。
 
-选哪个单独决定，不影响前四步。
+图形界面做成浏览器里的页面，不用原生 GUI（dvui 或 Native SDK）。原因：
+
+- 协议本来就是 JSON，浏览器能直接用。
+- `api_port` 的用户已经在用浏览器看数据，而且是从别的机器看（8.2）。以后开放远程访问时（第 10 节第 6 步），页面不用改，手机上也能看。
+- 流程图编辑器、表盘、曲线和表格都有成熟的前端库；中日文的字体和输入法、复制粘贴、高 DPI 也由浏览器负责。
+- 不引入 GUI 库，整个仓库的 Zig 版本不受它牵制。
+
+代价是本机也要鉴权（8.3.2），浏览器拿不到文件路径、也不能读写文件（8.3.4），前端是一个要用 Node 构建的 Svelte 项目（8.3.8）。
+
+页面有三部分：
+
+- **流程图**（8.3.5）：用节点和连线编辑 recipe，可以代替手写 YAML。命令节点由 adapter 声明的命令生成。
+- **仪器面板**（8.3.6）：单独控制一台仪器。控件和读数由 adapter 的命令生成，读数可以选指针、数字等样式。
+- **运行**（8.3.7）：运行列表和运行详情（事件、实时值、曲线），流程图提交的运行也在这里看。
+
+#### 8.3.1 结构
+
+```text
+浏览器 ── HTTP + WebSocket（127.0.0.1）── operor web ── Unix socket + JSON-RPC ── operord
+```
+
+- 网关是 `operor` 的子命令 `operor web`，在前台运行，和 `operor attach` 一样只是 operord 的客户端。HTTP 不放进 operord：operord 的入口仍然只有 0700 目录里的 Unix socket（5.1），网关崩溃或被关掉也不影响运行。
+- 不另做可执行文件：网关要用的东西 CLI 都有，包括连接 operord（Windows 上顺便启动它）、`protocol` 模块和 Ctrl-C 处理。代价是要开着一个终端，关掉终端页面就断开（运行不受影响），每次启动的端口和 token 都不同。以后要让页面一直可用（比如远程访问），可以让服务管理器像启动 operord 一样启动 `operor web`，那时再改成固定端口，并把 token 存在磁盘上。
+- 每个 WebSocket 连接对应网关到 operord 的一条连接。一条 WebSocket 文本消息就是一条 JSON-RPC 消息（socket 上的一行），网关两个方向原样转发，不解析；`hello`、订阅和会话都由页面自己做，`hello` 用的协议版本由网关告诉页面（`/api/info`）。所以第 4 步的规则原样适用：关掉标签页，它打开的会话就被关闭。
+- 除了转发，网关只做浏览器做不了的文件操作：列目录，读写 recipe 和面板文件（8.3.4）。编译 recipe、解析 adapter、和仪器收发都在 operord 里，经协议完成（8.3.9）。
+- 只监听 `127.0.0.1`，远程访问以后再做。
+- HTTP 和 WebSocket 用 std 的 `std.http.Server`（`src/api/server.zig` 也在用），任务模型和 operord 一样，是 `std.Io` 的 concurrent 和 Group。std 的 `readSmallMessage` 不接受分片的消息，而 RFC 6455 允许分片，所以网关自己读帧：拼接分片、回应 ping、处理关闭。单条消息最长 `rpc.max_message_len`，超出时以 1009 关闭。
+- 浏览器读得慢时，网关写 WebSocket 会阻塞，也就不再读 operord 的 socket。operord 那边和对待别的慢客户端一样：事件落后但不丢，帧会丢并计入 `dropped`（5.4）。
+
+#### 8.3.2 鉴权
+
+本机的 TCP 端口谁都能连：同一台电脑上的其他用户（实验室电脑常常多人共用），还有浏览器里打开的任何网页（WebSocket 不受同源策略限制，还可能借 DNS rebinding）。这个页面能给仪器发命令、能写文件，所以：
+
+- 每次启动生成一个随机 token（32 字节）。打开的地址是 `http://127.0.0.1:<端口>/#token=<token>`：token 在 `#` 后面，浏览器不会把它发给任何服务器。页面把它存进 `localStorage`（按源隔离，源包括端口），然后从地址栏去掉。
+- 不用 cookie。cookie 不按端口隔离（RFC 6265 第 8.5 节），同一台电脑上别人开在其他端口的服务也会收到它。
+- `/api/*` 要求 `Authorization: Bearer <token>`，WebSocket 握手要求 `?token=<token>`，用常数时间比较。别的网页的脚本跨源请求时带不了 `Authorization` 头（要先预检，网关不响应预检），也读不到这个源的 `localStorage`。网关的日志里不出现 token。
+- 每个请求都检查 `Host` 是 `127.0.0.1:<端口>` 或 `localhost:<端口>`，挡住 DNS rebinding；WebSocket 握手还检查 `Origin` 是 `http://` 加上同一个 `Host`。
+- 页面、脚本和样式不要求 token：它们和源代码一样，不含任何数据。
+- 打开浏览器时，带 token 的地址不出现在命令行上，因为其他用户用 `ps` 能看到。网关在运行时目录（0700）里写一个跳转到这个地址的 HTML 文件，打开这个文件，退出时删掉；Jupyter 的 `use_redirect_file` 也是这样做的。终端里照常打印完整地址，方便复制。
+- 响应带 `Content-Security-Policy`，只允许本源的脚本。仪器或 recipe 里的文字一律当作文本插入页面。
+
+#### 8.3.3 `operor web`
+
+`operor web [--port <n>] [--no-browser]`
+
+- 先像 `operor ps` 一样连一次 operord：Windows 上 operord 没运行就启动它；Linux、macOS 上没运行就说明怎样让服务管理器启动它（6.2），然后退出。之后每个 WebSocket 各自连接 operord，所以 operord 空闲退出后再被按需拉起也不影响网关。
+- 默认由系统挑一个空闲端口，`--port` 指定端口。
+- 打印地址，然后用默认浏览器打开（macOS 用 `open`，Linux 用 `xdg-open`，Windows 用 `ShellExecuteW`）。加 `--no-browser` 时只打印。
+- 按 Ctrl-C 结束：不再接受连接，关闭所有 WebSocket（operord 随之关闭它们的会话），删掉跳转文件，以 0 退出。
+
+#### 8.3.4 HTTP 接口
+
+| 路径 | 要求 token | 内容 |
+|---|---|---|
+| `GET /`、`GET /assets/…` | 否 | 页面、脚本和样式，编进 `operor` 可执行文件 |
+| `GET /api/info` | 是 | operor 的版本、协议版本、`operor web` 的工作目录（选文件从这里开始），以及诊断消息的格式（8.3.7） |
+| `GET /api/files?dir=<绝对路径>` | 是 | 目录里的子目录和 YAML 文件，按名字排序，加上上一级目录 |
+| `GET /api/file?path=<绝对路径>` | 是 | 读一个 recipe 或面板文件，最大 1 MiB |
+| `PUT /api/file?path=<绝对路径>` | 是 | 写一个文件：先写临时文件再改名，不会留下写了一半的文件。只能写 `.yaml`、`.yml` 和 `.panel.json` |
+| `GET /rpc?token=<token>` | 是 | WebSocket，转发给 operord |
+
+浏览器的文件选择框只给文件内容、不给路径，也不能写回文件，而 `run.start` 要的是绝对路径（5.5），所以文件由网关读写。第一版只在本机用，能读写的文件和用户自己的权限一样；开放远程访问时再限制在某个根目录下。
+
+#### 8.3.5 流程图
+
+流程图是 recipe 的另一种编辑方式，不是另一种格式：
+
+- **YAML 仍是唯一的来源**。打开 recipe 时把 YAML 解析成流程图，编辑后写回 YAML，operord 照旧执行 YAML。手写的 recipe 能在流程图里打开，流程图做出的 recipe 也能手改。编辑直接改 YAML 的文档树（`yaml` 库的 Document），没动过的部分连注释和顺序都保留。
+- **连线表示执行顺序**。仪器的操作有先后（先设电压再测量），这从数据依赖里看不出来，所以流程图画的是控制流，和 recipe 一样：任务从上到下依次执行，任务里的步骤依次执行。
+- **表达能力和 recipe 相同**。recipe 没有的结构（比如 if/else 分支、任务里的嵌套循环）要先加进 recipe 和执行器，流程图再跟上。
+
+对应关系：
+
+| recipe | 流程图 |
+|---|---|
+| 任务（`tasks` 的一项） | 一个分组框，标题是 `name`，框上可以设 `while`、`if` 和 `iter: false` |
+| `call` 步骤 | 命令节点，如 `psu.set_voltage`。每个参数一个输入，按占位符的类型给出数字框、开关（`bool`）、下拉框（`option`，选项来自 adapter）、文本框或列表；值可以是常量，也可以是变量。命令有 `read` 时节点有一个结果输出，对应 `assign` |
+| `compute` 步骤 | 计算节点：表达式和结果变量 |
+| `sleep_ms` 步骤 | 等待节点 |
+| `parallel` 步骤 | 任务里的并行框，框里的节点之间没有连线，不能嵌套 |
+| 步骤的 `if` | 节点上的条件 |
+| `teardown` | 最后的"收尾"分组框 |
+| `instruments`、`consts`、`vars`、`pipeline`、`stop_when`、`expected_iterations`、`float_precision` | 侧栏里的表单，不画成节点 |
+
+- 左侧的节点库按 recipe 里的仪器列出各自 adapter 的全部命令（`adapters.describe`，8.3.9），拖到图上就生成命令节点；另外有计算、等待、并行和任务。
+- 从一个节点的结果拖到另一个节点的参数上，就是让那个参数引用结果变量（`${变量}`）；结果还没有变量时，自动在 `vars` 里声明一个。变量的引用关系（从 `assign` 到 `${变量}`）画成虚线。
+- 排版按结构自动完成：任务和步骤自上而下，并行框里的节点横向排开，调整顺序靠拖动。不保存节点的位置：recipe 里没有地方放，另存的话，手改 YAML 之后就对不上了。
+- 表达式（`compute`、`if`、`while`、`stop_when`）仍然是文本，输入时提示变量名。
+- 校验：编辑时把当前内容交给 operord 预编译（`recipe.preview` 的 `source`，8.3.9）。诊断带着任务和步骤的序号（`context`），对应的节点标红。
+- 保存之后可以 dry-run 或运行（`run.start`），然后跳到运行详情。运行用的总是磁盘上的文件，这样运行记录里的路径才有意义。
+
+#### 8.3.6 仪器面板
+
+面板单独控制一台仪器，相当于它的前面板。选一个 adapter 和资源地址（`resources.list`）打开：
+
+- **会话带 adapter**：`session.open` 带上 adapter（8.3.9），operord 按 adapter 的 `instrument` 设置终止符、超时等。之后用 `session.call` 按命令名收发：参数的格式化和 recipe 里完全一样（`bool_format`、`options`、`precision`、列表的分隔符），响应按 `read` 解析后返回。
+- **控件**：没有 `read` 的命令是控件。按参数类型给出数字框、滑块、开关、下拉框或分段按钮、文本框，改动后发送，或者按"发送"。
+- **读数**：有 `read` 的命令是读数，可以定时读（间隔由每个读数自己设），也可以手动读。数值的样式可选：指针表盘、数字（可以是七段数码管的样子）、条形、趋势（最近一段时间的小曲线）；`bool` 显示成指示灯，字符串显示成文本。可以设单位、量程和报警区间。带参数的读命令（比如指定通道），参数在读数里固定下来；列表结果的每一项可以单独显示。
+- **原始命令**：对应 `operor repl`，用 `session.write`、`read`、`query` 收发 adapter 里没有的命令；不是文本的响应显示成十六进制。
+- **布局**：第一次打开时按 adapter 自动生成，控件在前，数值读数用数字样式。改样式、拖动排列之后保存成面板文件 `<adapter 名>.panel.json`，放在 adapter 旁边，同一型号的仪器共用。adapter 里后来加的命令出现在"未放置"列表里。
+- **独占**：面板开着就占着仪器（第 7 节），这期间用到它的运行无法开始，冲突信息是 `session N (operor web …)`。面板上标明正在占用，可以随时释放（关闭会话）。仪器被运行占用时面板打不开，并提示是哪个运行。
+- **独立连接**：每个面板用自己的 WebSocket，也就是自己到 operord 的连接。VISA 的读写会阻塞同一连接上后面的请求（第 11 节），这样一台慢仪器不会拖住页面的其他部分。一个面板同时只有一个请求在途，定时读按顺序排队。
+
+#### 8.3.7 运行
+
+- **运行列表**：由 `runs.subscribe`（8.3.9）维持，命令行提交的运行也会出现。显示 ID、recipe、状态、开始和结束时间、是否 dry-run；可以停止、删除，可以在流程图里打开它的 recipe。
+- **运行详情**：先 `run.get`，再 `run.subscribe`（`frames: true`）。事件按顺序列出，警告和错误用颜色区分；`live` 事件单独显示，只保留最新值。断线重连后用 `from_seq` 接着订阅，不重复也不遗漏（5.4）。
+- **曲线**：画 `run.frames` 推送的帧，列名来自 `run.get` 的 `columns`。横轴默认是帧的序号，也可以选某一列；纵轴可以选几列；值按数字解析，不是数字的地方断开。帧不回放（5.4），所以只能画出打开页面之后收到的帧，加上 `run.get` 的最新一帧；每条曲线只保留最近的一部分点（上限待定）。
+- **状态栏**：和网关的连接状态，operord 的版本和 pid（`daemon.status`）。
+
+事件的文字：诊断消息的格式只有一份，就是 `src/diagnostic_messages.zon`。网关把它放进 `/api/info`，页面把 `{[variable]s}` 这样的占位符换成消息里的字段。其他事件的文字由页面自己写，内容和 `TextRenderer` 对应，一共二十来种。渲染代码对事件的每个类型和 `kind` 做穷尽的 switch，类型来自生成的协议类型（8.3.8），新增事件时少写一种，TypeScript 就编译不过。
+
+#### 8.3.8 前端
+
+流程图和表盘都要用组件框架，前端也就有了一定规模，所以用常规的做法：组件框架、TypeScript 和构建工具。
+
+- Svelte 5 加 TypeScript，用 Vite 构建成单页应用，不用 SvelteKit。代码在仓库根目录的 `web/`，是一个 npm 项目，依赖的版本由 `package-lock.json` 固定。
+- 库：
+  - 流程图：Svelte Flow（`@xyflow/svelte`），xyflow 团队维护，MIT 许可。画布角上默认有它的署名链接，保留。
+  - YAML：`yaml`，能在保留注释的情况下修改文档。
+  - 曲线：uPlot。
+  - 指针表盘：ECharts 的 gauge，只打包 gauge 和 canvas 渲染的部分。
+- 构建：`zig build` 调用 `npm ci` 和 `npm run build`，把产物（`index.html`、`assets/index.js`、`assets/index.css`，文件名固定，不拆分代码）用 `@embedFile` 编进 `operor`。`npm ci` 只在 `package-lock.json` 变了时重跑；Vite 的那一步把 `web/src` 下的每个文件和各个配置文件登记为输入，因为构建系统只按路径、不按内容缓存目录参数。`-Dweb=false` 时跳过，`operor web` 会说明这个版本没有页面。`zig build test` 用的是不带页面的版本，不需要 Node；CI 和发布构建要装 Node。
+- 开发：`operor web --port 7070 --no-browser` 加上 `web/` 里的 `npm run dev`。Vite 的开发服务器把 `/api` 和 `/rpc` 转给 `operor web`，并把 WebSocket 的 `Origin` 改成 `operor web` 自己的，所以鉴权照常生效。
+- 协议类型：`zig build` 用 comptime 反射从 `src/protocol/` 生成 TypeScript 类型（JSON 的形状按 serde 的规则，`src/web/protocol_ts.zig`），写进 `web/src/lib/protocol.gen.ts` 并提交，不手写。协议改了而前端没跟上，前端就编译不过；CI 检查提交的文件是最新的。
+- 支持近几年的 Chromium、Firefox 和 Safari，深色模式跟随系统。
+
+#### 8.3.9 协议补充
+
+`runs.subscribe` 和协议版本 2 已实现，见 5.3。其余的实现后并入 5.3：
+
+| 方法 | 参数 | 返回 | 说明 |
+|---|---|---|---|
+| `adapters.describe` | `adapter_dir` | `adapters`、`events` | 目录里每个 adapter 的说明、型号和命令：每个命令的参数（名字、类型、是否可选、`option` 的选项、默认值）和 `read` 的形状。解析失败的 adapter 不在 `adapters` 里，诊断放在 `events` |
+| `recipe.preview` | 新增 `source`（可选） | 不变 | 给出 `source` 时编译这段内容，不读文件；`recipe` 仍用来解析相对路径和标注诊断 |
+| `session.open` | 新增 `adapter_dir`、`adapter`（可选） | 不变 | 按 adapter 的 `instrument` 设置会话，之后可以 `session.call` |
+| `session.call` | `session`、`command`、`args` | `value` | 按 adapter 的命令渲染、发送，有 `read` 时读回并解析。`args` 的写法和 recipe 的 `args` 相同，但只能是常量；`value` 是数字、布尔、字符串、列表或对象，没有 `read` 时是 null。会话打开时没带 adapter，或者没有这个命令时，返回 `invalid_params` |
+
+- `session.call` 和运行共用代码：用 `compileCommand` 预编译命令，用 `PrecompiledCommand.render` 渲染。响应的解析现在直接写进运行上下文的变量槽（`step.zig` 的 `parseResponseIntoSlot`），要先拆成"解析出值"和"存进变量"两步，两边共用前一步。
+- 协议版本已经升到 2（随 `runs.subscribe` 一起）。旧的 operord 会把新请求理解错，比如不认识 `source` 时预览的是磁盘上的旧文件，所以不能只靠 `method_not_found`；旧的 operord 还在运行时 `hello` 失败，按第 11 节"版本不一致"的办法提示先 `operor daemon stop`。版本 2 包括第 5 步的全部改动：三次合并之间不发布，后两次就不用再升；中间发布了的话，加上面这些时要再升一次。
+
+#### 8.3.10 第一版不做
+
+- 远程访问（第 10 节第 6 步）。
+- 自由摆放流程图的节点（8.3.5）。
+- 表达式的图形化编辑：表达式仍然写成文本。
+- 面板显示运行中的数据：运行占着仪器时面板读不了它。以后可以让表盘显示运行的帧和 `live` 值。
+- 曲线的历史数据（第 11 节）。
+- 托盘图标和系统通知。以后要独立窗口时，可以用系统的 WebView 把页面包起来，页面不用改；Windows 上要用 WebView2，它在 LTSC 上是否预装还要确认。
 
 ## 9. 测试
 
@@ -378,6 +529,10 @@ dry-run 不接触硬件，下面的测试都能在现在的 CI（Ubuntu）上跑
 - **仪器**（已实现）：注册表、`set` 的单元测试；teardown 在任务结束和取消之后都执行，出错的步骤被报告、其余照样执行；预编译检查 teardown；会话在没有 VISA 时返回 `setup_failed`、不存在的会话返回 `session_not_found`（`Server.zig`）；REPL 的命令处理用模拟后端测试；`data` 的 base64 往返。
   
   端到端用 NI-VISA 和一个 TCP 上的假 SCPI 仪器（`TCPIP0::127.0.0.1::5025::SOCKET`）手动跑过：REPL 经 operord 收发；REPL 占着仪器时提交运行，报出是哪个会话；kill -9 掉 REPL 之后会话被关闭，运行能开始；运行占着仪器时 REPL 打不开它，报出运行 ID；同时在另一个进程里 `operor run` 被 VISA 锁挡住；operord 关闭后 REPL 报告断开；没有 operord 时 REPL 在本进程打开仪器，用别的写法再打开同一台时报冲突；二进制块经 base64 原样返回；超时和错误的设置在两种方式下输出相同；取消运行后 teardown 的命令确实发到了仪器。这些检查还没有进 CI。
+- **Web UI**（第 5 步）：
+  - 已实现：读 WebSocket 帧的单元测试（分片中间夹着 ping、关闭、超长、不是 UTF-8、二进制、没有掩码，`src/web/websocket.zig`）。网关和真的服务端一起测（`src/web/Gateway.zig`，用 websocket.zig 的客户端）：页面和 `/api/info` 只回应自己的 `Host`，`/api/info` 要 token，返回协议版本和 `diagnostic_messages.zon` 的格式；token 不对、`Origin` 不对时握手被拒；经网关完成 `hello`；关掉 WebSocket 后 operord 那边的连接也断开（`daemon.status` 的 `clients`）。`runs.subscribe`（`Server.zig`）：先拿到列表，再收到别的客户端启动的运行、取消和删除。前端用 Vitest 测事件的文字（诊断的占位符、位置、摘要）和帧的数值转换。
+  - 在真实的浏览器里手动跑过（2026-11-23，内置浏览器，临时目录里的 operord）：页面打开后 token 从地址栏消失；命令行 `submit` 的 dry-run 立刻出现在列表里；运行中打开详情，事件从第一条补齐，实时值和曲线跟着更新，结束后状态、时间和按钮随之变化；在页面上停止、删除运行；`daemon stop` 后页面显示原因并重连，operord 再启动后自动恢复，列表从磁盘读回；token 不对时页面说明原因；深色模式；用替身的 `open` 确认浏览器只拿到跳转文件的路径，文件权限 0600，Ctrl-C 后被删掉、以 0 退出；Vite 开发服务器转发的握手成功，直接用别的 `Origin` 连仍被拒。
+  - 还没有（后两次合并）：列目录和读写文件；`adapters.describe`、`recipe.preview` 的 `source`、`session.call`；流程图和 YAML 互相转换的 Vitest（示例 recipe 转过去再转回来内容不变、注释还在）；面板在假 SCPI 仪器上的手动测试。真正的 Windows 上还没跑过 `operor web`（打开浏览器用 `ShellExecuteW`），只交叉编译过。
 - **内存**：连续启动、结束几十个运行，用 `std.testing.allocator` 检查泄漏。
 - **Windows**：CI 现在只在 Ubuntu 上跑测试，Windows 只做交叉编译。socket 相关的代码至少要在 Windows 上实际跑一遍，或者给 CI 加一个 Windows 测试任务。
 
@@ -389,8 +544,11 @@ dry-run 不接触硬件，下面的测试都能在现在的 CI（Ubuntu）上跑
 2. **前台运行的 operord 和协议**（第 5 节、6.1、8.1，已完成）：新增 `operord` 可执行文件、`src/protocol/` 和 `src/daemon/`；实现 `hello`、`daemon.status`、`daemon.shutdown`、`run.*`、`resources.list`、`recipe.preview`；`operor` 增加 `submit`、`ps`、`attach`、`stop`；单实例锁；配 dry-run 集成测试。Windows 最低版本也在这一步提到了 1803。
 3. **生命周期**（6.2 到 6.6，已完成）：由服务管理器按需启动（`operor daemon install|uninstall`）、空闲退出、运行记录落盘和读回、operord 日志、`operor daemon start|stop|status` 和 `operor rm`、关闭时最多等 30 秒、发布包和安装脚本加入 operord。和原计划不同的地方：operord 不再由客户端在后台启动，而是由 systemd、launchd 按需启动，只有 Windows 由客户端启动（6.2）；没有 `operord.json`（6.1），改为 `daemon.status`、`daemon.shutdown` 不要求 `hello`；运行记录一直保留到 `operor rm`（第 11 节）。
 4. **仪器**（第 7 节，已完成）：注册表、VISA 独占锁、teardown、交互会话，REPL 改用 operord。和原计划不同的地方：锁由 `viOpen` 直接加，没有绑定 `viLock`；会话多了 `session.set`，收发的数据可以是 base64；`plan` 事件改在运行准备好之后才发，准备失败时不再先打印计划。
-5. **GUI**（8.3）。
-6. **以后按需要再做**：系统级服务（开机启动、不依赖用户登录）和 Windows 服务、运行队列、远程访问（TLS 加 token）、每个运行一个子进程。
+5. **Web UI**（8.3）。分三次合并：
+   - 基础（已完成，2026-11-23）：`operor web` 的网关和鉴权、前端的构建（npm、Vite、生成协议类型）、协议版本 2 和 `runs.subscribe`、运行列表和运行详情（事件、实时值、曲线、停止和删除）。和设计不同的地方：`run.remove` 遇到刚停下、还在记录结果的运行时会等它记完（5.3），以免客户端看到最终状态后马上删除却得到 `run_active`；结果太长、发不出去的 `run.subscribe` 和 `runs.subscribe` 会撤销订阅；页面打开时运行已经结束的话，曲线处说明数据在文件 sink 里，不画只有一个点的图。
+   - 流程图：`adapters.describe`、`recipe.preview` 的 `source`、读写文件的接口、编辑器（打开、编辑、校验、保存、运行）。
+   - 仪器面板：`session.open` 带 adapter 和 `session.call`（先拆开响应的解析）、面板（控件、读数的样式、定时读、原始命令）、面板文件。
+6. **以后按需要再做**：系统级服务（开机启动、不依赖用户登录）和 Windows 服务、运行队列、远程访问（网关监听其他地址并加上 TLS，沿用 8.3.2 的 token，选文件限制在某个根目录下）、每个运行一个子进程。
 
 README 的 Requirements 还要写明 Windows 最低版本是 Windows 10 1803（5.1）。
 
@@ -399,10 +557,17 @@ README 的 Requirements 还要写明 Windows 最低版本是 Windows 10 1803（5
 - **单进程风险**：所有运行都在 operord 这一个进程里，VISA 驱动崩溃或 operor 自身的 bug 会让所有运行一起中断。缓解办法是以后让 operord 为每个运行启动一个 worker 子进程，operord 只负责管理和转发，协议不用改。
 - **版本不一致**：`operor` 和 `operord` 一起发布、一起安装，但升级后旧的 operord 进程可能还在运行。协议版本不同时 `hello` 失败，客户端用 `daemon.status` 问出对方的版本，提示先 `operor daemon stop`；协议相同、只是版本号不同时照常工作，`operor daemon status` 列出两边的版本，旧进程空闲退出后自然换成新版本。没有做自动重启：那要在客户端里替用户关掉一个可能有人在用的 operord。
 - **系统睡眠**：README 提醒实验期间要防止电脑睡眠。operord 可以在有运行进行时主动阻止系统睡眠（macOS 用 IOPMAssertion，Windows 用 `SetThreadExecutionState`）。
-- **运行记录只增不减**：记录一直保留到 `operor rm`，`ps` 的列表和 `runs/` 会越来越大。每条记录通常很小，但长时间的 dry-run 每条命令一个事件，`events.jsonl` 可能很大。本进程启动的运行在结束后仍占着内存（流水线缓冲等），直到删除或 operord 退出；从磁盘读回的运行只占少量内存。
+- **运行记录只增不减**：记录一直保留到 `operor rm`，`ps` 的列表和 `runs/` 会越来越大。到几千条时，`run.list` 和 `runs.subscribe` 的结果会超过一条消息的 1 MiB，`ps` 和页面就列不出来了（页面会说明原因）。每条记录通常很小，但长时间的 dry-run 每条命令一个事件，`events.jsonl` 可能很大。本进程启动的运行在结束后仍占着内存（流水线缓冲等），直到删除或 operord 退出；从磁盘读回的运行只占少量内存。
 - **Windows**：operord、socket 和 Ctrl-C 处理在 Windows 上只交叉编译过，没有实际运行过。
 - **会话的读写会阻塞**：VISA 的读写是阻塞调用，一个连接上的请求按顺序处理。会话正在读一个迟迟不回应的仪器时，这个连接要等读写超时才能处理下一条请求；客户端断开或 operord 关闭时，也要等它结束才关闭会话。超时由会话的 `timeout_ms` 决定。
 - **大块数据**：一次 `session.read` 读到的数据编码后超过 1 MiB 时，operord 回复 `internal_error`，这些数据就丢了。REPL 本来就不适合读大块数据，读波形应该写进 recipe。
+- **构建要用 Node**：`zig build` 要调用 npm，CI、发布和开发都要装 Node；只改 Zig 代码时可以用 `-Dweb=false`。npm 的依赖要单独跟进更新。
+- **界面没有自动测试**：Vitest 测得到流程图和 YAML 的转换这类逻辑，测不到界面交互，界面的问题只能在浏览器里手动发现。
+- **流程图改写 YAML**：没改过的部分保持原样，改过的部分按 `yaml` 库的风格输出，可能和手写的格式不同。
+- **面板的定时读**：读数多、间隔短时会占满仪器和连接。默认间隔 1 秒，一个面板同时只有一个请求。
+- **事件的文字有两份**：除了诊断，事件的文字在 `TextRenderer` 和页面里各写一份，改一边要记得改另一边。
+- **曲线只有实时数据**：打开页面之前的帧画不出来，运行结束后刷新页面，曲线就没了；完整的数据只在文件 sink 里。
+- **浏览器**：实验室电脑上要有近几年的浏览器；Windows 10 LTSC 自带的浏览器够不够新，要在实际的电脑上确认。
 
 已知问题：Zig 0.17.1 的 `std.debug.captureCurrentStackTrace` 会用可取消的锁锁住 std.debug 的模块表。分配器在 Debug 构建下默认记录调用栈，锁有争用时，它会拿走正在分配内存的任务尚未处理的取消请求，并丢掉 `error.Canceled`；那个任务就再也不知道自己被取消了。实际表现是测试里 operord 关闭时偶尔卡住：连接任务停在 socket 读上，`Group.cancel` 一直等它。为此 `operor` 和 `operord` 都通过 `src/process_init.zig` 启动：内容和 `std.process.Init` 相同，只是分配器不记录调用栈（Debug 构建仍然检查泄漏）。测试里的服务端也这样配置。等 std.debug 在这里屏蔽取消（它的其他函数已经用 `swapCancelProtection(.blocked)` 这样做）后去掉这层。
 
@@ -411,3 +576,6 @@ README 的 Requirements 还要写明 Windows 最低版本是 Windows 10 1803（5
 - `api_port` 默认绑定地址改成 `127.0.0.1`，会影响现在从别的机器访问的用户。
 - 仪器会话每次运行都开关，还是由 operord 保持。
 - operord 是否负责阻止系统睡眠。
+- Web UI 的曲线要不要历史数据：可以由 operord 为每个运行保留抽样后的帧，或者从文件 sink 读回。
+- 有了 Web UI 之后，`api_port` 还要不要保留。
+- 面板文件放在 adapter 旁边、同型号共用，还是按资源地址每台仪器各存一份。

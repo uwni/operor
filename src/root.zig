@@ -21,6 +21,8 @@ pub const process_init = @import("process_init.zig");
 pub const daemon = @import("daemon/root.zig");
 /// The interactive prompt of `operor repl`.
 pub const repl = @import("repl.zig");
+/// The gateway of `operor web`, between the browser and operord.
+pub const web = @import("web/root.zig");
 
 /// Execution options re-exported from the executor module.
 pub const ExecOptions = executor.ExecOptions;

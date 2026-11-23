@@ -22,6 +22,7 @@ pub const Command = enum {
     stop,
     rm,
     daemon,
+    web,
 };
 
 /// Prints "Usage: <name> <usage>" followed by the full help text to `file`.
@@ -87,7 +88,7 @@ pub const root_parsers = .{
 pub const root_params = clap.parseParamsComptime(
     \\-h, --help  Display this help and exit.
     \\<command>
-    \\        Command to run: run, repl, submit, ps, attach, stop, rm, daemon.
+    \\        Command to run: run, repl, submit, ps, attach, stop, rm, daemon, web.
     \\
 );
 

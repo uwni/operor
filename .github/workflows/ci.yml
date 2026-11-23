@@ -28,6 +28,21 @@ jobs:
           version: 0.17.1
       - name: Run tests
         run: zig build test
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Check the web UI
+        working-directory: web
+        run: |
+          npm ci
+          npm run check
+          npm test
+      - name: Check that the web UI's protocol types are up to date
+        run: |
+          zig build web-types
+          git diff --exit-code web/src/lib/protocol.gen.ts
 
   build_and_release:
     name: Build & Release
@@ -67,6 +82,12 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
+      # zig build builds the web UI with npm and embeds it in operor.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - name: Build (${{ matrix.target }})
         run: zig build -Dtarget=${{ matrix.target }} -Doptimize=fast
       - name: Package Artifact

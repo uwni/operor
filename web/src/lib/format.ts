@@ -1,0 +1,20 @@
+/** A time in milliseconds since the Unix epoch, as local date and time. */
+export function dateTime(ms: number): string {
+  const date = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+/** How long from `start` to `end`, e.g. "1 h 02 min" or "12.3 s". */
+export function duration(start: number, end: number): string {
+  const seconds = Math.max(0, (end - start) / 1000);
+  if (seconds < 60) return `${seconds.toFixed(1)} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min ${String(Math.floor(seconds % 60)).padStart(2, "0")} s`;
+  return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`;
+}
+
+/** The last part of a path, on any platform. */
+export function baseName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}

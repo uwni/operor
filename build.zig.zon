@@ -50,6 +50,7 @@
         "build.zig",
         "build.zig.zon",
         "src",
+        "web",
         "LICENSE",
         "README.md",
     },

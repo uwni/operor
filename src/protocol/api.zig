@@ -7,7 +7,7 @@ const rpc = @import("rpc.zig");
 
 /// Version of the protocol. It changes only when a change would break
 /// existing clients or servers; both sides check it in `hello`.
-pub const version: u32 = 1;
+pub const version: u32 = 2;
 
 pub const Empty = struct {};
 
@@ -24,6 +24,7 @@ pub const Method = enum {
     @"run.subscribe",
     @"run.unsubscribe",
     @"run.remove",
+    @"runs.subscribe",
     @"session.open",
     @"session.close",
     @"session.set",
@@ -64,6 +65,7 @@ pub const Method = enum {
             .@"run.get" => run_get,
             .@"run.cancel", .@"run.unsubscribe", .@"run.remove" => run_action,
             .@"run.subscribe" => run_subscribe,
+            .@"runs.subscribe" => runs_subscribe,
             .@"session.open" => session_open,
             .@"session.close" => session_close,
             .@"session.set" => session_set,
@@ -210,6 +212,15 @@ pub const run_subscribe = struct {
         /// Number of events the run had logged when the subscription began.
         seq: u64,
     };
+};
+
+/// Lists the runs, like `run.list`, and then tells the client about every
+/// change: `run.updated` when a run is added or changes state, `run.removed`
+/// when it is removed. Every change after the list is sent, though several
+/// changes of one run may arrive as one. Ends when the client disconnects.
+pub const runs_subscribe = struct {
+    pub const Params = Empty;
+    pub const Result = run_list.Result;
 };
 
 pub const RunRef = struct {
@@ -361,6 +372,12 @@ pub const Notification = union(enum) {
         dropped: u64,
         frames: []const Frame,
     },
+    /// A run was added or changed state (`runs.subscribe`).
+    @"run.updated": struct {
+        run: RunInfo,
+    },
+    /// A run was removed (`runs.subscribe`).
+    @"run.removed": RunRef,
 };
 
 test "data that is not UTF-8 travels in base64 and comes back unchanged" {

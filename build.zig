@@ -73,25 +73,47 @@ pub fn build(b: *std.Build) !void {
     build_options.addOption([]const u8, "daemon_exe_name", "operord");
     build_options.addOption([]const u8, "version", pkg.version);
 
+    // The web UI (docs/daemon.md, section 8.3): a Svelte app in web/, built
+    // with npm and embedded in operor, which serves it with `operor web`.
+    const web_ui = b.option(bool, "web", "Build the web UI into operor; needs Node.js and npm (default: true)") orelse true;
+
+    // The protocol's types for the page, generated from src/protocol/. They
+    // stay in the source tree, where editors and `npm run dev` see them.
+    const host_protocol_mod = b.createModule(.{
+        .root_source_file = b.path("src/protocol/root.zig"),
+        .target = b.graph.host,
+        .imports = &.{
+            .{ .name = "serde", .module = b.dependency("serde", .{ .target = b.graph.host }).module("serde") },
+            .{ .name = "known_folders", .module = b.dependency("known_folders", .{ .target = b.graph.host }).module("known-folders") },
+        },
+    });
+    const protocol_ts = b.addExecutable(.{
+        .name = "protocol-ts",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/web/protocol_ts.zig"),
+            .target = b.graph.host,
+            .imports = &.{.{ .name = "protocol", .module = host_protocol_mod }},
+        }),
+    });
+    const update_web_types = b.addUpdateSourceFiles();
+    update_web_types.addCopyFileToSource(b.addRunArtifact(protocol_ts).captureStdOut(.{}), "web/src/lib/protocol.gen.ts");
+    b.step("web-types", "Generate web/src/lib/protocol.gen.ts from src/protocol/").dependOn(&update_web_types.step);
+
+    const exe_options: ExeModuleOptions = .{
+        .target = target,
+        .optimize = optimize,
+        .strip = strip,
+        .operor = operor_mod,
+        .protocol = protocol_mod,
+        .clap = clap,
+        .known_folders = known_folders,
+        .build_options = build_options,
+    };
     const exe = b.addExecutable(.{
         .name = "operor",
         .version = semver,
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .strip = strip,
-            .imports = &.{
-                .{ .name = "operor", .module = operor_mod },
-                .{ .name = "protocol", .module = protocol_mod },
-                .{ .name = "clap", .module = clap },
-                // Where `operor daemon install` puts the service definitions.
-                .{ .name = "known_folders", .module = known_folders },
-            },
-            .link_libc = true,
-        }),
+        .root_module = exeModule(b, exe_options, webAssets(b, operor_mod, if (web_ui) buildWebUi(b, &update_web_types.step) else null)),
     });
-    exe.root_module.addOptions("build_options", build_options);
     b.installArtifact(exe);
 
     const daemon_exe = b.addExecutable(.{
@@ -120,12 +142,120 @@ pub fn build(b: *std.Build) !void {
     // Forward `zig build run -- <args>` to the executable.
     run_cmd.addPassthruArgs();
 
+    // The CLI's tests do not need the page, so they run without Node.js.
+    const exe_test_module = exeModule(b, exe_options, webAssets(b, operor_mod, null));
     const test_step = b.step("test", "Run tests");
-    for ([_]*std.Build.Module{ protocol_mod, operor_mod, exe.root_module, daemon_exe.root_module }) |module| {
+    for ([_]*std.Build.Module{ protocol_mod, operor_mod, exe_test_module, daemon_exe.root_module }) |module| {
         const tests = b.addTest(.{
             .root_module = module,
             .filters = test_filters,
         });
         test_step.dependOn(&b.addRunArtifact(tests).step);
     }
+}
+
+const ExeModuleOptions = struct {
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    strip: ?bool,
+    operor: *std.Build.Module,
+    protocol: *std.Build.Module,
+    clap: *std.Build.Module,
+    known_folders: *std.Build.Module,
+    build_options: *std.Build.Step.Options,
+};
+
+/// The root module of the `operor` executable.
+fn exeModule(b: *std.Build, options: ExeModuleOptions, web_assets: *std.Build.Module) *std.Build.Module {
+    const module = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = options.target,
+        .optimize = options.optimize,
+        .strip = options.strip,
+        .imports = &.{
+            .{ .name = "operor", .module = options.operor },
+            .{ .name = "protocol", .module = options.protocol },
+            .{ .name = "clap", .module = options.clap },
+            // Where `operor daemon install` puts the service definitions.
+            .{ .name = "known_folders", .module = options.known_folders },
+            .{ .name = "web_assets", .module = web_assets },
+        },
+        .link_libc = true,
+    });
+    module.addOptions("build_options", options.build_options);
+    return module;
+}
+
+/// The files Vite writes for the page. web/vite.config.ts keeps their names fixed.
+const web_files = [_]struct { []const u8, []const u8 }{
+    .{ "index.html", "text/html; charset=utf-8" },
+    .{ "assets/index.js", "text/javascript; charset=utf-8" },
+    .{ "assets/index.css", "text/css; charset=utf-8" },
+};
+
+/// Builds the page with npm into a directory of `web_files`.
+fn buildWebUi(b: *std.Build, web_types: *std.Build.Step) std.Build.LazyPath {
+    // Installs the packages that package-lock.json lists. The captured
+    // output gives the step a result to cache, so it runs again only when
+    // the lock file changes.
+    const install = b.addSystemCommand(&.{ "npm", "ci", "--no-audit", "--no-fund", "--loglevel=error" });
+    install.setCwd(b.path("web"));
+    install.addFileInput(b.path("web/package-lock.json"));
+    _ = install.captureStdOut(.{});
+
+    const vite = b.addSystemCommand(&.{ "npm", "run", "build", "--", "--emptyOutDir", "--outDir" });
+    vite.setCwd(b.path("web"));
+    const dist = vite.addOutputDirectoryArg("dist");
+    vite.step.dependOn(&install.step);
+    vite.step.dependOn(web_types);
+    // A directory argument is cached by its path, not its contents, so
+    // every source file is an input of its own.
+    for ([_][]const u8{ "index.html", "package.json", "package-lock.json", "tsconfig.json", "svelte.config.js", "vite.config.ts" }) |name| {
+        vite.addFileInput(b.path(b.pathJoin(&.{ "web", name })));
+    }
+    addTreeInputs(b, vite, "web/src") catch |err| std.debug.panic("cannot list web/src: {t}", .{err});
+    return dist;
+}
+
+/// Adds every file under `sub_path` of the build root as an input of `run`.
+fn addTreeInputs(b: *std.Build, run: *std.Build.Step.Run, sub_path: []const u8) !void {
+    const io = b.graph.io;
+    var dir = try b.root.root_dir.handle.openDir(io, b.pathJoin(&.{ b.root.sub_path, sub_path }), .{ .iterate = true });
+    defer dir.close(io);
+    var walker = try dir.walk(b.allocator);
+    defer walker.deinit();
+    while (try walker.next(io)) |entry| {
+        if (entry.kind != .file) continue;
+        run.addFileInput(b.path(b.pathJoin(&.{ sub_path, entry.path })));
+    }
+}
+
+/// The `web_assets` module: the page from `dist`, or, without one, a page
+/// that says the web UI was left out.
+fn webAssets(b: *std.Build, operor_mod: *std.Build.Module, dist: ?std.Build.LazyPath) *std.Build.Module {
+    const files = b.addWriteFiles();
+    var text: []const u8 = "//! The files of the web UI that `operor web` serves.\nconst Asset = @import(\"operor\").web.Gateway.Asset;\n\n";
+    if (dist) |dir| {
+        _ = files.addCopyDirectory(dir, "", .{});
+        text = b.fmt("{s}/// False when operor was built without the web UI.\npub const complete = true;\n\npub const assets = [_]Asset{{\n", .{text});
+        for (web_files) |file| {
+            text = b.fmt("{s}    .{{ .path = \"{s}\", .content_type = \"{s}\", .data = @embedFile(\"{s}\") }},\n", .{ text, file[0], file[1], file[0] });
+        }
+        text = b.fmt("{s}}};\n", .{text});
+    } else {
+        _ = files.add("index.html",
+            \\<!doctype html>
+            \\<meta charset="utf-8">
+            \\<title>operor web</title>
+            \\<p>This operor was built without the web UI (zig build -Dweb=false).</p>
+            \\
+        );
+        text = b.fmt("{s}/// False when operor was built without the web UI.\npub const complete = false;\n\npub const assets = [_]Asset{{\n" ++
+            "    .{{ .path = \"index.html\", .content_type = \"text/html; charset=utf-8\", .data = @embedFile(\"index.html\") }},\n}};\n", .{text});
+    }
+    const root = files.add("assets.zig", text);
+    return b.createModule(.{
+        .root_source_file = root,
+        .imports = &.{.{ .name = "operor", .module = operor_mod }},
+    });
 }

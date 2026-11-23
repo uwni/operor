@@ -23,9 +23,13 @@ const write_buffer_len = 4096;
 /// Connects to the socket at `socket_path`. The first request must be `hello`.
 pub fn connect(io: std.Io, gpa: std.mem.Allocator, socket_path: []const u8) !Client {
     const address = try std.Io.net.UnixAddress.init(socket_path);
-    const stream = try address.connect(io);
-    errdefer stream.close(io);
+    return init(io, gpa, try address.connect(io));
+}
 
+/// Talks to operord over `stream`, which the client owns from now on, also
+/// when this fails. The first request must be `hello`.
+pub fn init(io: std.Io, gpa: std.mem.Allocator, stream: std.Io.net.Stream) !Client {
+    errdefer stream.close(io);
     // The read buffer holds a whole message and its newline.
     const buffers = try gpa.alloc(u8, rpc.max_message_len + 1 + write_buffer_len);
     return .{

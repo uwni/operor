@@ -1,0 +1,272 @@
+<script lang="ts">
+  import Plot from "../components/Plot.svelte";
+  import StatusBadge from "../components/StatusBadge.svelte";
+  import { app, hasEnded, rpc } from "../lib/app.svelte";
+  import { logLines, type LogLine } from "../lib/events";
+  import { dateTime, duration } from "../lib/format";
+  import { FrameSeries } from "../lib/frames";
+  import type { Live, RunInfo } from "../lib/protocol.gen";
+  import { Code } from "../lib/protocol.gen";
+  import { errorText, RpcFailure } from "../lib/rpc";
+
+  let { id }: { id: string } = $props();
+
+  /** Most log lines kept; a long dry run logs every command. */
+  const maxLines = 5000;
+
+  const run = $derived<RunInfo | undefined>(app.runs.find((known) => known.id === id));
+  let lines = $state<LogLine[]>([]);
+  let hiddenLines = $state(0);
+  let live = $state<Live | null>(null);
+  let series = $state<FrameSeries | null>(null);
+  /** Frames operord dropped because the page read too slowly. */
+  let dropped = $state(0);
+  let problem = $state<string | null>(null);
+  let gone = $state(false);
+  let log: HTMLDivElement | undefined = $state();
+  /** The next event to ask for when subscribing (again). */
+  let nextSeq = 1;
+
+  $effect(() => {
+    const connection = rpc();
+    const stopEvents = connection.on("run.event", (params) => {
+      if (params.run !== id) return;
+      if (params.seq === null) {
+        if (params.event.type === "live") live = params.event.data;
+        return;
+      }
+      if (params.seq < nextSeq) return;
+      nextSeq = params.seq + 1;
+      if (params.event.type === "state" && params.event.data.status !== "running") live = null;
+      append(logLines(params.event, app.info?.messages ?? {}));
+    });
+    const stopFrames = connection.on("run.frames", (params) => {
+      if (params.run !== id || series === null) return;
+      dropped = params.dropped;
+      series.add(params.frames);
+    });
+    const stopOpen = connection.onOpen(() => void follow());
+    return () => {
+      stopOpen();
+      stopEvents();
+      stopFrames();
+      connection.call("run.unsubscribe", { run: id }).catch(() => {});
+    };
+  });
+
+  /** Gets the run's state and subscribes from the first event not seen yet. */
+  async function follow(): Promise<void> {
+    try {
+      const got = await rpc().call("run.get", { run: id });
+      if (series === null) {
+        series = new FrameSeries(got.columns, got.frame_count - (got.latest_frame ? 1 : 0));
+        if (got.latest_frame) series.add([got.latest_frame]);
+      }
+      await rpc().call("run.subscribe", { run: id, from_seq: nextSeq, frames: true });
+      problem = null;
+    } catch (error) {
+      if (error instanceof RpcFailure && error.error.code === Code.run_not_found) gone = true;
+      else problem = errorText(error);
+    }
+  }
+
+  function append(added: LogLine[]): void {
+    if (added.length === 0) return;
+    const atBottom = log !== undefined && log.scrollHeight - log.scrollTop - log.clientHeight < 24;
+    lines.push(...added);
+    const excess = lines.length - maxLines;
+    if (excess > 0) {
+      lines.splice(0, excess);
+      hiddenLines += excess;
+    }
+    if (atBottom) requestAnimationFrame(() => log?.scrollTo({ top: log.scrollHeight }));
+  }
+
+  async function stop(): Promise<void> {
+    try {
+      await rpc().call("run.cancel", { run: id });
+    } catch (error) {
+      problem = errorText(error);
+    }
+  }
+
+  async function remove(): Promise<void> {
+    if (!confirm(`Remove run ${id} and its log? Measurement data are kept.`)) return;
+    try {
+      await rpc().call("run.remove", { run: id });
+      location.hash = "#/";
+    } catch (error) {
+      problem = errorText(error);
+    }
+  }
+</script>
+
+<p><a href="#/">← Runs</a></p>
+
+{#if gone}
+  <p class="muted">There is no run <code>{id}</code>; it may have been removed.</p>
+{:else}
+  <div class="head">
+    <h1><code>{id}</code></h1>
+    {#if run}
+      <StatusBadge status={run.status} />
+      {#if run.dry_run}<span class="tag">dry run</span>{/if}
+      <span class="spacer"></span>
+      {#if hasEnded(run)}
+        <button class="danger" onclick={remove}>Remove</button>
+      {:else}
+        <button onclick={stop} disabled={run.status === "stopping"}>Stop</button>
+      {/if}
+    {/if}
+  </div>
+
+  {#if run}
+    <dl>
+      <dt>Recipe</dt>
+      <dd><code>{run.recipe}</code></dd>
+      <dt>Adapters</dt>
+      <dd><code>{run.adapter_dir}</code></dd>
+      <dt>Started</dt>
+      <dd>{dateTime(run.created_at)}</dd>
+      {#if run.finished_at !== null}
+        <dt>Ended</dt>
+        <dd>{dateTime(run.finished_at)} <span class="muted">({duration(run.created_at, run.finished_at)})</span></dd>
+      {/if}
+      {#if run.err}
+        <dt>Error</dt>
+        <dd class="err">{run.err}</dd>
+      {/if}
+    </dl>
+  {/if}
+
+  {#if problem}
+    <p class="err">{problem}</p>
+  {/if}
+
+  {#if live}
+    <section class="panel live">
+      <h2>Live · task {live.task_index + 1} · {live.task_name}</h2>
+      <table>
+        <tbody>
+          {#each live.values as value (value.name)}
+            <tr><th>{value.name}</th><td><code>{value.value}</code></td></tr>
+          {/each}
+        </tbody>
+      </table>
+    </section>
+  {/if}
+
+  {#if series && series.columns.length > 0}
+    <section class="panel">
+      {#if run && hasEnded(run) && series.x.length < 2}
+        <h2>Data</h2>
+        <p class="muted">
+          The page plots the frames it receives while a run is in progress, and this run had ended before the page opened it.
+          Its data are in the file its recipe writes (<code>pipeline.file_path</code>).
+        </p>
+      {:else}
+        <h2>
+          Data
+          <span class="muted">
+            · frames from when this page opened the run{#if dropped > 0}; {dropped} dropped because the page read too slowly{/if}
+          </span>
+        </h2>
+        <Plot {series} />
+      {/if}
+    </section>
+  {/if}
+
+  <section>
+    <h2>Log</h2>
+    <div class="log" bind:this={log}>
+      {#if hiddenLines > 0}
+        <div class="muted">… {hiddenLines} earlier lines are not shown</div>
+      {/if}
+      {#each lines as line, i (i + hiddenLines)}
+        <div class="line {line.level}">{line.text}</div>
+      {/each}
+    </div>
+  </section>
+{/if}
+
+<style>
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  h1 {
+    font-size: 20px;
+    margin: 0;
+  }
+
+  h2 {
+    font-size: 14px;
+    margin: 0 0 8px;
+  }
+
+  .spacer {
+    flex: 1;
+  }
+
+  .tag {
+    font-size: 12px;
+    color: var(--dry);
+  }
+
+  dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 4px 16px;
+    margin: 16px 0;
+  }
+
+  dt {
+    color: var(--muted);
+  }
+
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  section {
+    margin: 16px 0;
+  }
+
+  .live table {
+    width: auto;
+  }
+
+  .log {
+    font-family: var(--mono);
+    font-size: 13px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    max-height: 60vh;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .line.warning {
+    color: var(--warn);
+  }
+
+  .line.error,
+  .err {
+    color: var(--err);
+  }
+
+  .line.dry-run {
+    color: var(--dry);
+  }
+
+  .line.state {
+    color: var(--muted);
+    font-style: italic;
+  }
+</style>

@@ -34,6 +34,16 @@ subscriptions: std.ArrayList(*Subscription) = .empty,
 /// The client's interactive sessions, by number. They are closed when the
 /// client disconnects. Only the connection's own task touches them.
 sessions: std.AutoArrayHashMapUnmanaged(u64, InstrumentSession) = .empty,
+/// Set once the client follows the list of runs (`runs.subscribe`).
+runs_feed: ?*RunsFeed = null,
+
+/// Tells the client how the list of runs changes.
+const RunsFeed = struct {
+    follower: Runs.Follower = .{},
+    /// Set once the response to `runs.subscribe` is written.
+    ready: std.Io.Event = .unset,
+    task: std.Io.Future(void) = undefined,
+};
 
 const Subscription = struct {
     record: *Runs.Record,
@@ -61,6 +71,7 @@ pub fn serve(server: *Server, stream: std.Io.net.Stream) std.Io.Cancelable!void 
         .writer = stream.writer(io, buffers[read_buffer_len..]),
     };
     defer conn.unsubscribeAll();
+    defer conn.stopFollowingRuns();
     defer if (conn.client) |client| {
         std.log.info("client {s} disconnected", .{client});
         server.gpa.free(client);
@@ -113,7 +124,7 @@ fn handle(conn: *Connection, arena: std.mem.Allocator, message: []const u8) !voi
                 else => api.Reply(m){ .failure = .{ .code = .internal_error, .message = @errorName(err) } },
             };
             switch (reply) {
-                .result => |result| if (try conn.sendResult(arena, id, m, result)) conn.afterResponse(m),
+                .result => |result| conn.afterResponse(m, try conn.sendResult(arena, id, m, result)),
                 .failure => |failure| try conn.send(rpc.ErrorResponse(api.ErrorData){ .id = id, .@"error" = failure }),
             }
         },
@@ -141,6 +152,7 @@ fn call(conn: *Connection, comptime method: api.Method, arena: std.mem.Allocator
         .@"run.subscribe" => conn.subscribe(arena, params),
         .@"run.unsubscribe" => conn.unsubscribe(params),
         .@"run.remove" => conn.removeRun(arena, params),
+        .@"runs.subscribe" => conn.followRuns(arena),
         .@"session.open" => conn.openSession(arena, params),
         .@"session.close" => conn.closeSession(arena, params),
         .@"session.set" => conn.setSession(arena, params),
@@ -152,11 +164,14 @@ fn call(conn: *Connection, comptime method: api.Method, arena: std.mem.Allocator
 
 /// Work that has to wait until the response is written: a subscription's
 /// notifications must not arrive before the response that confirms it, and
-/// shutting down cancels this connection.
-fn afterResponse(conn: *Connection, comptime method: api.Method) void {
+/// shutting down cancels this connection. When the result was too long to
+/// be `sent`, the client got an error instead, and a subscription is dropped.
+fn afterResponse(conn: *Connection, comptime method: api.Method, sent: bool) void {
+    const io = conn.server.io;
     switch (method) {
-        .@"run.subscribe" => conn.subscriptions.getLast().ready.set(conn.server.io),
-        .@"daemon.shutdown" => conn.server.requestShutdown(),
+        .@"run.subscribe" => if (sent) conn.subscriptions.getLast().ready.set(io) else conn.stop(conn.subscriptions.pop().?),
+        .@"runs.subscribe" => if (sent) conn.runs_feed.?.ready.set(io) else conn.stopFollowingRuns(),
+        .@"daemon.shutdown" => if (sent) conn.server.requestShutdown(),
         else => {},
     }
 }
@@ -273,7 +288,7 @@ fn getRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef) !api.
 fn cancelRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef) !api.Reply(.@"run.cancel") {
     const record = conn.server.runs.get(params.run) orelse return .{ .failure = try runNotFound(arena, params.run) };
     defer record.release();
-    if (record.run) |run| run.cancel();
+    conn.server.runs.cancel(record);
     return .{ .result = .{} };
 }
 
@@ -337,6 +352,59 @@ fn stop(conn: *Connection, sub: *Subscription) void {
 fn unsubscribeAll(conn: *Connection) void {
     for (conn.subscriptions.items) |sub| conn.stop(sub);
     conn.subscriptions.deinit(conn.server.gpa);
+}
+
+fn followRuns(conn: *Connection, arena: std.mem.Allocator) !api.Reply(.@"runs.subscribe") {
+    if (conn.runs_feed != null) return .{ .failure = .{ .code = .already_subscribed, .message = "already following the runs" } };
+    const server = conn.server;
+    const feed = try server.gpa.create(RunsFeed);
+    errdefer server.gpa.destroy(feed);
+    feed.* = .{};
+    // Before listing, so that every change after the list is sent.
+    try server.runs.follow(&feed.follower);
+    errdefer server.runs.unfollow(&feed.follower);
+    const runs = try server.runs.list(arena);
+    feed.task = try server.io.concurrent(pushRunChanges, .{ conn, feed });
+    conn.runs_feed = feed;
+    return .{ .result = .{ .runs = runs } };
+}
+
+fn stopFollowingRuns(conn: *Connection) void {
+    const feed = conn.runs_feed orelse return;
+    const server = conn.server;
+    feed.task.cancel(server.io);
+    server.runs.unfollow(&feed.follower);
+    server.gpa.destroy(feed);
+    conn.runs_feed = null;
+}
+
+/// Sends `run.updated` or `run.removed` for each run that changed, until
+/// the task is canceled.
+fn pushRunChanges(conn: *Connection, feed: *RunsFeed) void {
+    const server = conn.server;
+    feed.ready.wait(server.io) catch return;
+    var arena: std.heap.ArenaAllocator = .init(server.gpa);
+    defer arena.deinit();
+    while (true) {
+        var changes = server.runs.nextChanges(&feed.follower) catch return;
+        defer changes.deinit(server.gpa);
+        _ = arena.reset(.retain_capacity);
+        conn.sendRunChanges(arena.allocator(), changes.ids.keys()) catch return;
+    }
+}
+
+fn sendRunChanges(conn: *Connection, arena: std.mem.Allocator, ids: []const []const u8) !void {
+    var out: std.Io.Writer.Allocating = .init(arena);
+    for (ids) |id| {
+        const record = conn.server.runs.get(id) orelse {
+            try rpc.write(&out.writer, rpc.Notification(api.RunRef){ .method = "run.removed", .params = .{ .run = id } });
+            continue;
+        };
+        defer record.release();
+        const Updated = @FieldType(api.Notification, "run.updated");
+        try rpc.write(&out.writer, rpc.Notification(Updated){ .method = "run.updated", .params = .{ .run = try record.info(arena) } });
+    }
+    try conn.sendBytes(out.written());
 }
 
 fn openSession(conn: *Connection, arena: std.mem.Allocator, params: api.session_open.Params) !api.Reply(.@"session.open") {

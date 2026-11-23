@@ -149,128 +149,8 @@ pub fn processId() u32 {
     };
 }
 
-const testing = @import("../testing.zig");
 const api = protocol.api;
-const RuntimeDir = @import("RuntimeDir.zig");
-
-/// A workspace with a runtime directory and a state directory, in which
-/// servers can be started one after the other. Like the executables (see
-/// `process_init.zig`), the server side allocates without recording stack
-/// traces, which `std.testing.allocator` would do.
-const TestServer = struct {
-    workspace: testing.TestWorkspace,
-    runtime_dir: RuntimeDir,
-    /// The VISA library the server loads; null: the platform's.
-    visa_lib: ?[]const u8,
-    safe_allocator: std.heap.SafeAllocator,
-    threaded: std.Io.Threaded,
-    env: Env,
-    server: Server,
-    task: std.Io.Future(@typeInfo(@TypeOf(serve)).@"fn".return_type.?),
-
-    fn init(self: *TestServer) !void {
-        self.workspace = .init(std.testing.allocator);
-        errdefer self.workspace.deinit();
-        self.visa_lib = null;
-        try self.workspace.makePath("run");
-        try self.workspace.makePath("state");
-    }
-
-    fn deinit(self: *TestServer) void {
-        self.workspace.deinit();
-    }
-
-    fn start(self: *TestServer, idle_timeout: ?std.Io.Duration) !void {
-        const gpa = std.testing.allocator;
-        const dir_path = try self.workspace.realpathAlloc("run");
-        defer gpa.free(dir_path);
-        self.runtime_dir = try .open(std.testing.io, gpa, dir_path, .operord);
-        errdefer self.runtime_dir.close(std.testing.io, gpa);
-        const state = try self.workspace.realpathAlloc("state");
-        defer gpa.free(state);
-        const runs_dir = try std.fs.path.join(gpa, &.{ state, "runs" });
-        defer gpa.free(runs_dir);
-
-        self.safe_allocator = .init(std.heap.page_allocator, .{ .stack_trace_frames = 0 });
-        const server_gpa = self.safe_allocator.allocator();
-        self.threaded = .init(server_gpa, .{});
-        errdefer self.threaded.deinit();
-        const io = self.threaded.io();
-        self.env = .init(server_gpa, io, self.visa_lib);
-        errdefer self.env.deinit();
-        self.server = try .init(server_gpa, io, &self.env, try self.runtime_dir.listen(io), .{
-            .runs_dir = runs_dir,
-            .log_file = "operord.log",
-            .version = "test",
-            .idle_timeout = idle_timeout,
-        });
-        errdefer self.server.deinit();
-        self.task = try io.concurrent(serve, .{&self.server});
-    }
-
-    /// Shuts the server down and checks that it freed everything.
-    fn stop(self: *TestServer) !void {
-        self.server.requestShutdown();
-        return self.finish();
-    }
-
-    /// Waits for the server to stop by itself, then checks that it freed
-    /// everything.
-    fn finish(self: *TestServer) !void {
-        const result = self.task.await(self.threaded.io());
-        self.server.deinit();
-        self.env.deinit();
-        self.threaded.deinit();
-        const leaks = self.safe_allocator.deinit();
-        self.runtime_dir.close(std.testing.io, std.testing.allocator);
-        try result;
-        if (leaks != 0) return error.MemoryLeak;
-    }
-
-    fn connect(self: *TestServer) !protocol.Client {
-        var client: protocol.Client = try .connect(std.testing.io, std.testing.allocator, self.runtime_dir.socket_path);
-        errdefer client.deinit();
-        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-        defer arena.deinit();
-        const reply = try client.call(arena.allocator(), .hello, .{ .protocol = api.version, .client = "test" });
-        try std.testing.expectEqualStrings("test", reply.result.version);
-        return client;
-    }
-
-    fn path(self: *TestServer, arena: std.mem.Allocator, sub_path: []const u8) ![]const u8 {
-        const real = try self.workspace.realpathAlloc(sub_path);
-        defer std.testing.allocator.free(real);
-        return arena.dupe(u8, real);
-    }
-
-    fn writeDryRunRecipe(self: *TestServer) !void {
-        try self.workspace.writeFile("adapters/psu.yaml",
-            \\metadata: {}
-            \\commands:
-            \\  set_voltage:
-            \\    write: "VOLT {voltage:float}"
-        );
-        try self.workspace.writeFile("recipes/r.yaml",
-            \\instruments:
-            \\  d1:
-            \\    adapter: psu.yaml
-            \\    resource: "USB0::1::INSTR"
-            \\pipeline:
-            \\  record: all
-            \\vars:
-            \\  v: 0
-            \\tasks:
-            \\  - name: sweep
-            \\    while: "$ITER < 3"
-            \\    steps:
-            \\      - compute: "$ITER"
-            \\        assign: v
-            \\      - call: d1.set_voltage
-            \\        args:
-            \\          voltage: "${v}"
-        );
-    }
-};
+const TestServer = @import("TestServer.zig");
 
 /// Reads `run.event` notifications until the run's final state and returns
 /// their sequence numbers and types.
@@ -280,7 +160,7 @@ fn collectEvents(client: *protocol.Client, arena: std.mem.Allocator) !struct { s
     while (try client.next(arena)) |notification| {
         const run_event = switch (notification) {
             .@"run.event" => |run_event| run_event,
-            .@"run.frames" => continue,
+            else => continue,
         };
         const seq = run_event.seq orelse continue;
         try seqs.append(arena, seq);
@@ -335,6 +215,80 @@ test "a client starts a dry run and receives its events, and another one resumes
     _ = (try client.call(arena, .@"run.unsubscribe", .{ .run = run_id })).result;
     _ = (try client.call(arena, .@"run.remove", .{ .run = run_id })).result;
     try std.testing.expectEqual(protocol.rpc.Code.run_not_found, (try client.call(arena, .@"run.get", .{ .run = run_id })).failure.code);
+}
+
+/// Reads `run.updated` notifications for run `run_id` until it has status
+/// `until`, and returns the statuses seen. Updates of other runs are
+/// skipped: a run that has just ended is reported again once its end is
+/// recorded, which may be after the follower subscribed.
+fn collectUpdates(client: *protocol.Client, arena: std.mem.Allocator, run_id: []const u8, until: protocol.event.Status) ![]protocol.event.Status {
+    var statuses: std.ArrayList(protocol.event.Status) = .empty;
+    while (try client.next(arena)) |notification| {
+        const info = switch (notification) {
+            .@"run.updated" => |updated| updated.run,
+            else => return error.UnexpectedNotification,
+        };
+        if (!std.mem.eql(u8, run_id, info.id)) continue;
+        try statuses.append(arena, info.status);
+        if (info.status == until) return statuses.items;
+    }
+    return error.ConnectionClosed;
+}
+
+test "a client follows the list of runs as they start, stop and are removed" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var t: TestServer = undefined;
+    try t.init();
+    defer t.deinit();
+    try t.start(null);
+    defer t.stop() catch |err| std.debug.panic("server failed: {s}", .{@errorName(err)});
+    try t.writeDryRunRecipe();
+    try t.workspace.writeFile("recipes/forever.yaml",
+        \\instruments: {}
+        \\pipeline:
+        \\  record: all
+        \\tasks:
+        \\  - name: forever
+        \\    while: true
+        \\    steps:
+        \\      - sleep_ms: 1
+    );
+    const adapters = try t.path(arena, "adapters");
+
+    var client = try t.connect();
+    defer client.deinit();
+    const finished_id = (try client.call(arena, .@"run.start", .{ .adapter_dir = adapters, .recipe = try t.path(arena, "recipes/r.yaml"), .dry_run = true })).result.run;
+    _ = (try client.call(arena, .@"run.subscribe", .{ .run = finished_id })).result;
+    _ = try collectEvents(&client, arena);
+
+    var follower = try t.connect();
+    defer follower.deinit();
+    const listed = (try follower.call(arena, .@"runs.subscribe", .{})).result.runs;
+    try std.testing.expectEqual(@as(usize, 1), listed.len);
+    try std.testing.expectEqualStrings(finished_id, listed[0].id);
+    try std.testing.expectEqual(protocol.rpc.Code.already_subscribed, (try follower.call(arena, .@"runs.subscribe", .{})).failure.code);
+
+    // A run another client starts shows up, and so does its cancellation.
+    const run_id = (try client.call(arena, .@"run.start", .{ .adapter_dir = adapters, .recipe = try t.path(arena, "recipes/forever.yaml"), .dry_run = true })).result.run;
+    try std.testing.expectEqual(protocol.event.Status.running, (try collectUpdates(&follower, arena, run_id, .running))[0]);
+    _ = (try client.call(arena, .@"run.cancel", .{ .run = run_id })).result;
+    const statuses = try collectUpdates(&follower, arena, run_id, .cancelled);
+    for (statuses[0 .. statuses.len - 1]) |seen| try std.testing.expectEqual(protocol.event.Status.stopping, seen);
+
+    // Once a run is reported to have ended, it can be removed.
+    _ = (try client.call(arena, .@"run.remove", .{ .run = run_id })).result;
+    while (try follower.next(arena)) |notification| switch (notification) {
+        // The end may be reported twice: when it is logged and when it is recorded.
+        .@"run.updated" => |updated| try std.testing.expectEqual(protocol.event.Status.cancelled, updated.run.status),
+        .@"run.removed" => |removed| {
+            try std.testing.expectEqualStrings(run_id, removed.run);
+            break;
+        },
+        else => return error.UnexpectedNotification,
+    } else return error.ConnectionClosed;
 }
 
 test "requests that cannot be served are answered with errors" {

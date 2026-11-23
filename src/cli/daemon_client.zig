@@ -99,9 +99,31 @@ pub fn hello(io: std.Io, arena: std.mem.Allocator, client: *protocol.Client) !ap
 /// `daemon.status` and `daemon.shutdown`. Fails with `error.NotRunning`
 /// when nothing accepts connections on its socket.
 pub fn connectExisting(gpa: std.mem.Allocator, io: std.Io, location: Location) !protocol.Client {
-    return protocol.Client.connect(io, gpa, location.socket_path) catch |err| switch (err) {
+    return protocol.Client.init(io, gpa, try openSocket(io, location));
+}
+
+/// Connects to operord's socket. Fails with `error.NotRunning` when nothing
+/// accepts connections on it.
+pub fn openSocket(io: std.Io, location: Location) !std.Io.net.Stream {
+    const address = try std.Io.net.UnixAddress.init(location.socket_path);
+    return address.connect(io) catch |err| switch (err) {
         error.FileNotFound, error.ConnectionRefused => error.NotRunning,
         else => |e| e,
+    };
+}
+
+/// Like `openSocket`, but starts operord where `operor` does that
+/// (`starts_daemon`). Elsewhere fails with `error.NotRunning` without
+/// printing anything, so that a caller that connects again and again does
+/// not repeat itself.
+pub fn openSocketStarting(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, location: Location) !std.Io.net.Stream {
+    return openSocket(io, location) catch |err| switch (err) {
+        error.NotRunning => {
+            if (!starts_daemon) return err;
+            try launch(gpa, io);
+            return waitForSocket(gpa, io, environ, location);
+        },
+        else => |e| return e,
     };
 }
 
@@ -125,12 +147,19 @@ pub fn start(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Env
 /// starts to listen for it, once its socket accepts connections. Problems
 /// are printed, followed by `error.Diagnosed`.
 pub fn connectStarting(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, location: Location) !protocol.Client {
+    return protocol.Client.init(io, gpa, try waitForSocket(gpa, io, environ, location));
+}
+
+/// Connects to operord's socket once it accepts connections, waiting a
+/// little for an operord that is starting. Problems are printed, followed by
+/// `error.Diagnosed`.
+fn waitForSocket(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, location: Location) !std.Io.net.Stream {
     // Another client may be starting operord at the same time; then that one
     // keeps running and this one exits, and either way the socket appears.
     var waited_ms: i64 = 0;
     var delay_ms: i64 = 5;
     while (true) {
-        if (connectExisting(gpa, io, location)) |client| return client else |err| switch (err) {
+        if (openSocket(io, location)) |stream| return stream else |err| switch (err) {
             error.NotRunning => {},
             else => |e| return e,
         }

@@ -1,0 +1,89 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import ConnectionStatus from "./components/ConnectionStatus.svelte";
+  import { app, start } from "./lib/app.svelte";
+  import { route } from "./lib/route.svelte";
+  import RunDetail from "./routes/RunDetail.svelte";
+  import RunList from "./routes/RunList.svelte";
+
+  onMount(() => {
+    void start();
+  });
+</script>
+
+<header>
+  <a class="brand" href="#/">operor</a>
+  <nav>
+    <a href="#/" class:active={route.current.name === "runs" || route.current.name === "run"}>Runs</a>
+  </nav>
+  <ConnectionStatus />
+</header>
+
+<main>
+  {#if app.problem === "no-token" || app.problem === "wrong-token"}
+    <section class="panel problem">
+      <h2>{app.problem === "no-token" ? "This page needs its token" : "The token is not valid any more"}</h2>
+      <p>
+        Open the address that <code>operor web</code> printed in its terminal; it ends with <code>#token=…</code>.
+        Every start of <code>operor web</code> makes a new token.
+      </p>
+    </section>
+  {:else if app.problem === "no-gateway"}
+    <section class="panel problem">
+      <h2>operor web is not running</h2>
+      <p>Start it with <code>operor web</code> and open the address it prints.</p>
+    </section>
+  {:else if route.current.name === "run"}
+    {#key route.current.id}
+      <RunDetail id={route.current.id} />
+    {/key}
+  {:else}
+    <RunList />
+  {/if}
+</main>
+
+<style>
+  header {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    padding: 10px 24px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .brand {
+    font-weight: 700;
+    font-size: 16px;
+    color: var(--fg);
+  }
+
+  nav {
+    display: flex;
+    gap: 16px;
+    flex: 1;
+  }
+
+  nav a {
+    color: var(--muted);
+  }
+
+  nav a.active {
+    color: var(--fg);
+    font-weight: 600;
+  }
+
+  main {
+    padding: 20px 24px;
+    max-width: 1400px;
+    margin: 0 auto;
+  }
+
+  .problem {
+    max-width: 640px;
+    margin: 48px auto;
+  }
+
+  .problem h2 {
+    margin-top: 0;
+  }
+</style>
