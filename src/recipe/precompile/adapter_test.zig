@@ -5,6 +5,7 @@ const Adapter = @import("../../adapter/Adapter.zig");
 const testing = @import("../../testing.zig");
 const diagnostic = @import("../../diagnostic.zig");
 const recipe_ir = @import("../compiled.zig");
+const command_mod = @import("../command.zig");
 const compileCommand = @import("adapter.zig").compileCommand;
 const precompilePath = @import("root.zig").precompilePath;
 
@@ -67,7 +68,7 @@ test "precompiled command renders via helper" {
     var instrument = recipe_ir.PrecompiledInstrument{
         .adapter_name = "psu",
         .resource = "USB0::1::INSTR",
-        .commands = std.StringHashMap(*const recipe_ir.PrecompiledCommand).init(alloc),
+        .commands = std.StringHashMap(*const command_mod.PrecompiledCommand).init(alloc),
         .write_termination = "\n",
         .options = .{},
     };
@@ -104,7 +105,7 @@ test "precompiled command render falls back to heap when suffix leaves too littl
     var instrument = recipe_ir.PrecompiledInstrument{
         .adapter_name = "psu",
         .resource = "USB0::1::INSTR",
-        .commands = std.StringHashMap(*const recipe_ir.PrecompiledCommand).init(alloc),
+        .commands = std.StringHashMap(*const command_mod.PrecompiledCommand).init(alloc),
         .write_termination = "\r\n",
         .options = .{},
     };
@@ -137,7 +138,7 @@ test "float_precision controls decimal places in rendered command" {
     var instrument = recipe_ir.PrecompiledInstrument{
         .adapter_name = "psu",
         .resource = "USB0::1::INSTR",
-        .commands = std.StringHashMap(*const recipe_ir.PrecompiledCommand).init(alloc),
+        .commands = std.StringHashMap(*const command_mod.PrecompiledCommand).init(alloc),
         .write_termination = "\n",
         .options = .{},
     };
@@ -233,7 +234,7 @@ test "precompiled command applies bool format from adapter defaults" {
     var instrument = recipe_ir.PrecompiledInstrument{
         .adapter_name = "psu",
         .resource = "USB0::1::INSTR",
-        .commands = std.StringHashMap(*const recipe_ir.PrecompiledCommand).init(alloc),
+        .commands = std.StringHashMap(*const command_mod.PrecompiledCommand).init(alloc),
         .write_termination = "\n",
         .options = .{},
     };

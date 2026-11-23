@@ -6,6 +6,7 @@ const parse_mod = @import("../../adapter/parse.zig");
 const config = @import("../config.zig");
 const diagnostic = @import("../../diagnostic.zig");
 const recipe_ir = @import("../compiled.zig");
+const command_mod = @import("../command.zig");
 const instrument_mod = @import("../../instrument.zig");
 const slot_map_mod = @import("slot_map.zig");
 
@@ -69,13 +70,13 @@ pub fn getOrCompileCommand(
     adapter_float_precision: ?u8,
     diag: diagnostic.Reporter,
     context: DiagnosticContext,
-) !*const recipe_ir.PrecompiledCommand {
+) !*const command_mod.PrecompiledCommand {
     if (instrument.commands.get(call)) |command| return command;
 
     const key = try arena.dupe(u8, call);
     const compiled_value = try compileCommand(scratch_alloc, arena, source, instrument, adapter_bool_format, adapter_float_precision, diag, context);
 
-    const compiled = try arena.create(recipe_ir.PrecompiledCommand);
+    const compiled = try arena.create(command_mod.PrecompiledCommand);
     compiled.* = compiled_value;
 
     try instrument.commands.put(key, compiled);
@@ -93,12 +94,12 @@ pub fn compileCommand(
     adapter_float_precision: ?u8,
     diag: diagnostic.Reporter,
     base_context: DiagnosticContext,
-) !recipe_ir.PrecompiledCommand {
+) !command_mod.PrecompiledCommand {
     var arg_entries: std.ArrayList(ArgBuildEntry) = .empty;
     defer arg_entries.deinit(scratch_alloc);
     const segments = try compileSegments(scratch_alloc, arena, source.template, &arg_entries, false, diag, base_context);
 
-    const args = try arena.alloc(recipe_ir.CommandArg, arg_entries.items.len);
+    const args = try arena.alloc(command_mod.CommandArg, arg_entries.items.len);
     for (arg_entries.items, 0..) |entry, idx| {
         var arg_context = base_context;
         arg_context.argument_name = entry.name;
@@ -127,8 +128,8 @@ pub fn compileArgFormat(
     adapter_float_precision: ?u8,
     diag: diagnostic.Reporter,
     context: DiagnosticContext,
-) !recipe_ir.ArgFormat {
-    var format: recipe_ir.ArgFormat = .{};
+) !command_mod.ArgFormat {
+    var format: command_mod.ArgFormat = .{};
     var bool_format = adapter_bool_format;
     format.float_precision = adapter_float_precision;
     const obj_spec: ?adapter_schema.ArgSpec = if (source_args) |args_map| args_map.get(arg_name) else null;
@@ -210,7 +211,7 @@ pub fn cloneResponseSpec(
 pub fn cloneBoolTextMap(
     arena: std.mem.Allocator,
     source: ?adapter_schema.BoolFormat,
-) !?recipe_ir.BoolTextMap {
+) !?command_mod.BoolTextMap {
     const src = source orelse return null;
     return .{
         .true_text = try arena.dupe(u8, src.true_text),
@@ -238,8 +239,8 @@ pub fn isKnownArgType(arg_type: []const u8) bool {
 pub fn compileOptionEntries(
     arena: std.mem.Allocator,
     options: std.StringHashMap([]const u8),
-) ![]recipe_ir.OptionEntry {
-    const entries = try arena.alloc(recipe_ir.OptionEntry, options.count());
+) ![]command_mod.OptionEntry {
+    const entries = try arena.alloc(command_mod.OptionEntry, options.count());
     var it = options.iterator();
     var idx: usize = 0;
     while (it.next()) |kv| : (idx += 1) {
@@ -290,8 +291,8 @@ pub fn compileSegments(
     in_optional: bool,
     diag: diagnostic.Reporter,
     base_context: DiagnosticContext,
-) ![]recipe_ir.CompiledSegment {
-    const segments = try arena.alloc(recipe_ir.CompiledSegment, template_segments.len);
+) ![]command_mod.CompiledSegment {
+    const segments = try arena.alloc(command_mod.CompiledSegment, template_segments.len);
 
     for (template_segments, 0..) |segment, idx| {
         segments[idx] = switch (segment) {
@@ -352,7 +353,7 @@ fn compileArgDefault(
     arena: std.mem.Allocator,
     source_args: ?std.StringHashMap(adapter_schema.ArgSpec),
     arg_name: []const u8,
-) !?recipe_ir.StepArg {
+) !?command_mod.StepArg {
     const args_map = source_args orelse return null;
     const spec = args_map.get(arg_name) orelse return null;
     return if (spec.default) |default_value|
@@ -364,7 +365,7 @@ fn compileArgDefault(
 fn compileAdapterDefaultArg(
     arena: std.mem.Allocator,
     value: adapter_schema.ArgDefault,
-) !recipe_ir.StepArg {
+) !command_mod.StepArg {
     const expr = @import("../../expr.zig");
     return switch (value) {
         .scalar => |scalar| .{ .scalar = try compileAdapterDefaultScalar(arena, scalar) },

@@ -2,17 +2,18 @@ const std = @import("std");
 const diagnostic = @import("../diagnostic.zig");
 const precompile_mod = @import("precompile/root.zig");
 const recipe_ir = @import("compiled.zig");
+const command_mod = @import("command.zig");
 
 /// Executable command prepared during recipe precompilation.
-pub const PrecompiledCommand = recipe_ir.PrecompiledCommand;
+pub const PrecompiledCommand = command_mod.PrecompiledCommand;
 /// Borrowed-or-owned bytes produced by rendering a precompiled command.
-pub const RenderedCommand = recipe_ir.RenderedCommand;
+pub const RenderedCommand = command_mod.RenderedCommand;
 /// Parsed and validated recipe step ready for execution.
 pub const Step = recipe_ir.Step;
 /// Parsed representation of a step argument value.
-pub const StepArg = recipe_ir.StepArg;
+pub const StepArg = command_mod.StepArg;
 /// Optional adapter text mapping for boolean true/false values.
-pub const BoolTextMap = recipe_ir.BoolTextMap;
+pub const BoolTextMap = command_mod.BoolTextMap;
 /// Task variant describing when and how steps are executed.
 pub const Task = recipe_ir.Task;
 /// Runtime mode presets for the sampling pipeline.

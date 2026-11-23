@@ -5,6 +5,7 @@ const testing = @import("../../testing.zig");
 const config = @import("../config.zig");
 const diagnostic = @import("../../diagnostic.zig");
 const recipe_ir = @import("../compiled.zig");
+const command_mod = @import("../command.zig");
 const expr = @import("../../expr.zig");
 
 const slot_map_mod = @import("slot_map.zig");
@@ -186,7 +187,7 @@ fn precompileOwnedInstrument(arena: std.mem.Allocator, instrument_cfg: *const co
     return .{
         .adapter_name = adapter_copy,
         .resource = resource_copy,
-        .commands = std.StringHashMap(*const recipe_ir.PrecompiledCommand).init(arena),
+        .commands = std.StringHashMap(*const command_mod.PrecompiledCommand).init(arena),
         .write_termination = write_termination,
         .bool_map = bool_map,
         .options = .{

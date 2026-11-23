@@ -2,7 +2,7 @@ const std = @import("std");
 const adapter_schema = @import("../../adapter/schema.zig");
 const config = @import("../config.zig");
 const diagnostic = @import("../../diagnostic.zig");
-const recipe_ir = @import("../compiled.zig");
+const command_mod = @import("../command.zig");
 const expr = @import("../../expr.zig");
 const slot_map_mod = @import("slot_map.zig");
 const expr_compile = @import("expr_compile.zig");
@@ -11,13 +11,13 @@ const SlotMap = slot_map_mod.SlotMap;
 const DiagnosticContext = slot_map_mod.DiagnosticContext;
 pub fn compileStepArgs(
     arena: std.mem.Allocator,
-    command: *const recipe_ir.PrecompiledCommand,
+    command: *const command_mod.PrecompiledCommand,
     doc_args: ?std.StringHashMap(config.ArgValueDoc),
     slot_map: *const SlotMap,
     diag: diagnostic.Reporter,
     base_context: DiagnosticContext,
-) ![]recipe_ir.StepArg {
-    const args = try arena.alloc(recipe_ir.StepArg, command.args.len);
+) ![]command_mod.StepArg {
+    const args = try arena.alloc(command_mod.StepArg, command.args.len);
     var has_error = false;
 
     for (command.args, 0..) |arg, idx| {
@@ -80,7 +80,7 @@ pub fn compileArg(
     slot_map: *const SlotMap,
     diag: diagnostic.Reporter,
     context: DiagnosticContext,
-) !recipe_ir.StepArg {
+) !command_mod.StepArg {
     return switch (doc_arg) {
         .scalar => |scalar| .{ .scalar = try compileArgScalar(arena, scalar, slot_map, diag, context) },
         .list => |items| blk: {
@@ -97,7 +97,7 @@ pub fn compileArgDefault(
     arena: std.mem.Allocator,
     source_args: ?std.StringHashMap(adapter_schema.ArgSpec),
     arg_name: []const u8,
-) !?recipe_ir.StepArg {
+) !?command_mod.StepArg {
     const args_map = source_args orelse return null;
     const spec = args_map.get(arg_name) orelse return null;
     return if (spec.default) |default_value|
@@ -109,7 +109,7 @@ pub fn compileArgDefault(
 pub fn compileAdapterDefaultArg(
     arena: std.mem.Allocator,
     value: adapter_schema.ArgDefault,
-) !recipe_ir.StepArg {
+) !command_mod.StepArg {
     return switch (value) {
         .scalar => |scalar| .{ .scalar = try compileAdapterDefaultScalar(arena, scalar) },
         .list => |items| blk: {
@@ -154,7 +154,7 @@ pub fn compileArgScalar(
     };
 }
 
-pub fn makeEmptyStringArg(arena: std.mem.Allocator) !recipe_ir.StepArg {
+pub fn makeEmptyStringArg(arena: std.mem.Allocator) !command_mod.StepArg {
     return .{ .scalar = try makeLiteralExpr(arena, .{ .push_string = try arena.dupe(u8, "") }) };
 }
 
@@ -165,7 +165,7 @@ pub fn makeLiteralExpr(arena: std.mem.Allocator, op: expr.Op) !expr.Expression {
 }
 
 pub fn validateOptionDocArg(
-    format: recipe_ir.ArgFormat,
+    format: command_mod.ArgFormat,
     doc_arg: config.ArgValueDoc,
     diag: diagnostic.Reporter,
     context: DiagnosticContext,
@@ -180,7 +180,7 @@ pub fn validateOptionDocArg(
 }
 
 pub fn validateOptionDocScalar(
-    entries: []const recipe_ir.OptionEntry,
+    entries: []const command_mod.OptionEntry,
     scalar: config.ArgScalarDoc,
     diag: diagnostic.Reporter,
     context: DiagnosticContext,
