@@ -1,23 +1,22 @@
-/// Lightweight expression evaluator for compute steps and `if` guards.
-///
-/// Supports:
-///   - Arithmetic: `+`, `-`, `*`, `/`
-///   - Comparison: `>`, `<`, `>=`, `<=`, `==`, `!=`
-///   - Logical:    `&&`, `||`, `!`
-///   - Parentheses for grouping
-///   - Number literals: integer (`42`) and float (`3.14`, `1e3`)
-///   - String literals: `"hello"`
-///   - Variable references: `${name}`
-///
-/// Type rules:
-///   - Integer literals produce `int`; literals with `.` or exponent produce `float`.
-///   - `int` is implicitly promoted to `float` when the other operand is `float`.
-///   - `float` can **never** be demoted to `int`; float subscripts are rejected.
-///   - Division (`/`) always produces `float`.
-///   - Comparison and logical operators always produce `bool`.
-///   - `len()` returns `int`; `min()`/`max()` follow promotion rules.
+//! Lightweight expression evaluator for compute steps and `if` guards.
+//!
+//! Supports:
+//!   - Arithmetic: `+`, `-`, `*`, `/`
+//!   - Comparison: `>`, `<`, `>=`, `<=`, `==`, `!=`
+//!   - Logical:    `&&`, `||`, `!`
+//!   - Parentheses for grouping
+//!   - Number literals: integer (`42`) and float (`3.14`, `1e3`)
+//!   - String literals: `"hello"`
+//!   - Variable references: `${name}`
+//!
+//! Type rules:
+//!   - Integer literals produce `int`; literals with `.` or exponent produce `float`.
+//!   - `int` is implicitly promoted to `float` when the other operand is `float`.
+//!   - `float` can **never** be demoted to `int`; float subscripts are rejected.
+//!   - Division (`/`) always produces `float`.
+//!   - Comparison and logical operators always produce `bool`.
+//!   - `len()` returns `int`; `min()`/`max()` follow promotion rules.
 const std = @import("std");
-const diagnostic_mod = @import("diagnostic.zig");
 
 const types = @import("expr/types.zig");
 const ast_mod = @import("expr/ast.zig");
@@ -53,178 +52,16 @@ pub const parseAst = parse_ast_mod.parseAst;
 
 // ── Tests ───────────────────────────────────────────────────────────────
 
-fn lowerTestExpr(allocator: std.mem.Allocator, source: []const u8) !Expression {
-    var temp_arena = std.heap.ArenaAllocator.init(allocator);
-    defer temp_arena.deinit();
-
-    var common_diagnostics = diagnostic_mod.Diagnostics.init(null, "<expr-test>");
-    defer common_diagnostics.deinit();
-    const diagnostics = common_diagnostics.reporter().withSource(.expression, source);
-
-    var ast = try parseAst(temp_arena.allocator(), source, diagnostics);
-    return try ast.lower(allocator, diagnostics);
-}
-
-fn lowerBoundTestExpr(allocator: std.mem.Allocator, source: []const u8, slots: anytype) !Expression {
-    var temp_arena = std.heap.ArenaAllocator.init(allocator);
-    defer temp_arena.deinit();
-
-    var common_diagnostics = diagnostic_mod.Diagnostics.init(null, "<expr-test>");
-    defer common_diagnostics.deinit();
-    const diagnostics = common_diagnostics.reporter().withSource(.expression, source);
-
-    var ast = try parseAst(temp_arena.allocator(), source, diagnostics);
-    try ast.bindVariables(slots, diagnostics);
-    return try ast.lower(allocator, diagnostics);
-}
-
-/// Test helper: parse + eval in one shot (no variable binding).
-fn testEval(allocator: std.mem.Allocator, source: []const u8, resolver: anytype) !Value {
-    var expr_obj = try lowerTestExpr(allocator, source);
-    defer expr_obj.deinit(allocator);
-    const result = try expr_obj.eval(resolver, allocator);
-    std.debug.assert(result.owned == null);
-    return result.value;
-}
-
-/// Test helper: resolves slots back to string values via a name-indexed HashMap.
-const TestContext = struct {
-    vars: *const std.StringHashMap([]const u8),
-    slot_names: [32][]const u8 = undefined,
-    count: usize = 0,
-
-    fn addVar(self: *TestContext, name: []const u8) usize {
-        for (self.slot_names[0..self.count], 0..) |n, i| {
-            if (std.mem.eql(u8, n, name)) return i;
-        }
-        const idx = self.count;
-        self.slot_names[self.count] = std.testing.allocator.dupe(u8, name) catch unreachable;
-        self.count += 1;
-        return idx;
-    }
-
-    fn deinit(self: *TestContext) void {
-        for (self.slot_names[0..self.count]) |name| {
-            std.testing.allocator.free(name);
-        }
-        self.* = undefined;
-    }
-
-    pub fn resolve(self: *const TestContext, binding: VariableBinding) ?ResolvedValue {
-        return switch (binding) {
-            .slot => |slot| {
-                if (slot >= self.count) return null;
-                const s = self.vars.get(self.slot_names[slot]) orelse return null;
-                if (std.fmt.parseInt(i64, s, 10)) |i| return .{ .int = i } else |_| {}
-                if (std.fmt.parseFloat(f64, s)) |f| return .{ .float = f } else |_| {}
-                return .{ .string = s };
-            },
-            .builtin => null,
-        };
-    }
-};
-
-fn testBoundEval(source: []const u8, vars: *const std.StringHashMap([]const u8)) !Value {
-    var tc = TestContext{ .vars = vars };
-    defer tc.deinit();
-    var slots: std.StringArrayHashMapUnmanaged(void) = .empty;
-    defer slots.deinit(std.testing.allocator);
-    var temp_arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer temp_arena.deinit();
-    var common_diagnostics = diagnostic_mod.Diagnostics.init(null, "<expr-test>");
-    defer common_diagnostics.deinit();
-    const diagnostics = common_diagnostics.reporter().withSource(.expression, source);
-    const ast = try parseAst(temp_arena.allocator(), source, diagnostics);
-    try collectAstNames(ast.root, &tc, &slots);
-    var expr_obj = try lowerBoundTestExpr(std.testing.allocator, source, &slots);
-    defer expr_obj.deinit(std.testing.allocator);
-    var result = try expr_obj.eval(&tc, std.testing.allocator);
-    defer result.deinit();
-    return result.value;
-}
-
-fn collectAstNames(
-    node: *const Ast.Node,
-    tc: *TestContext,
-    slots: *std.StringArrayHashMapUnmanaged(void),
-) !void {
-    switch (node.data) {
-        .load_var => |ref| switch (ref) {
-            .name => |name| try addAstName(tc, slots, name),
-            .binding => {},
-        },
-        .load_list_len => |ref| switch (ref) {
-            .name => |name| try addAstName(tc, slots, name),
-            .binding => {},
-        },
-        .load_list_elem => |data| {
-            switch (data.ref) {
-                .name => |name| try addAstName(tc, slots, name),
-                .binding => {},
-            }
-            try collectAstNames(data.index, tc, slots);
-        },
-        .call_join => |data| {
-            switch (data.ref) {
-                .name => |name| try addAstName(tc, slots, name),
-                .binding => {},
-            }
-            try collectAstNames(data.delim, tc, slots);
-        },
-        .unary => |data| try collectAstNames(data.child, tc, slots),
-        .binary => |data| {
-            try collectAstNames(data.lhs, tc, slots);
-            try collectAstNames(data.rhs, tc, slots);
-        },
-        .logical_and => |data| {
-            try collectAstNames(data.lhs, tc, slots);
-            try collectAstNames(data.rhs, tc, slots);
-        },
-        .logical_or => |data| {
-            try collectAstNames(data.lhs, tc, slots);
-            try collectAstNames(data.rhs, tc, slots);
-        },
-        else => {},
-    }
-}
-
-fn addAstName(
-    tc: *TestContext,
-    slots: *std.StringArrayHashMapUnmanaged(void),
-    name: []const u8,
-) !void {
-    if (slots.getIndex(name) != null) return;
-    _ = tc.addVar(name);
-    try slots.put(std.testing.allocator, name, {});
-}
-
-fn expectInt(expected: i64, actual: Value) !void {
-    switch (actual) {
-        .int => |i| try std.testing.expectEqual(expected, i),
-        .float, .bool, .string => return error.TestUnexpectedResult,
-    }
-}
-
-fn expectFloat(expected: f64, actual: Value) !void {
-    switch (actual) {
-        .float => |f| try std.testing.expectApproxEqAbs(expected, f, 1e-9),
-        .int, .bool, .string => return error.TestUnexpectedResult,
-    }
-}
-
-fn expectString(expected: []const u8, actual: Value) !void {
-    switch (actual) {
-        .string => |s| try std.testing.expectEqualStrings(expected, s),
-        .int, .float, .bool => return error.TestUnexpectedResult,
-    }
-}
-
-fn expectBool(expected: bool, actual: Value) !void {
-    switch (actual) {
-        .bool => |b| try std.testing.expectEqual(expected, b),
-        .int, .float, .string => return error.TestUnexpectedResult,
-    }
-}
+const test_helpers = @import("expr/test_helpers.zig");
+const lowerTestExpr = test_helpers.lowerTestExpr;
+const lowerBoundTestExpr = test_helpers.lowerBoundTestExpr;
+const testEval = test_helpers.testEval;
+const TestContext = test_helpers.TestContext;
+const testBoundEval = test_helpers.testBoundEval;
+const expectInt = test_helpers.expectInt;
+const expectFloat = test_helpers.expectFloat;
+const expectString = test_helpers.expectString;
+const expectBool = test_helpers.expectBool;
 
 test "expr arithmetic" {
     const r = NullResolver{};
@@ -372,150 +209,6 @@ test "resolveBuiltin recognizes $ELAPSED_MS" {
     }
 }
 
-// ── List tests ──────────────────────────────────────────────────────────
-
-const ListTestContext = struct {
-    slot_values: [32]SlotValue = undefined,
-    slot_names: [32][]const u8 = undefined,
-    count: usize = 0,
-
-    const SlotValue = union(enum) {
-        scalar: []const u8,
-        list: []const f64,
-    };
-
-    fn addScalar(self: *ListTestContext, name: []const u8, value: []const u8) void {
-        self.slot_names[self.count] = name;
-        self.slot_values[self.count] = .{ .scalar = value };
-        self.count += 1;
-    }
-
-    fn addList(self: *ListTestContext, name: []const u8, items: []const f64) void {
-        self.slot_names[self.count] = name;
-        self.slot_values[self.count] = .{ .list = items };
-        self.count += 1;
-    }
-
-    pub fn resolve(self: *const ListTestContext, binding: VariableBinding) ?ResolvedValue {
-        return switch (binding) {
-            .slot => |slot| {
-                if (slot >= self.count) return null;
-                return switch (self.slot_values[slot]) {
-                    .scalar => |s| {
-                        if (std.fmt.parseInt(i64, s, 10)) |i| return .{ .int = i } else |_| {}
-                        if (std.fmt.parseFloat(f64, s)) |f| return .{ .float = f } else |_| {}
-                        return .{ .string = s };
-                    },
-                    .list => |items| .{ .list = .{
-                        .len = items.len,
-                        .ctx = @ptrCast(items.ptr),
-                        .at_fn = listAtFn,
-                    } },
-                };
-            },
-            .builtin => null,
-        };
-    }
-
-    fn listAtFn(ctx: *const anyopaque, index: usize) ?ResolvedValue {
-        const ptr: [*]const f64 = @ptrCast(@alignCast(ctx));
-        return .{ .float = ptr[index] };
-    }
-
-    fn slots(self: *const ListTestContext) std.StringArrayHashMapUnmanaged(void) {
-        var map: std.StringArrayHashMapUnmanaged(void) = .empty;
-        for (self.slot_names[0..self.count]) |name| {
-            map.put(std.testing.allocator, name, {}) catch unreachable;
-        }
-        return map;
-    }
-};
-
-test "expr len() on list variable" {
-    var tc: ListTestContext = .{};
-    tc.addList("voltages", &.{ 1.0, 2.0, 3.0 });
-
-    var slot_map = tc.slots();
-    defer slot_map.deinit(std.testing.allocator);
-
-    var e = try lowerBoundTestExpr(std.testing.allocator, "len(${voltages})", &slot_map);
-    defer e.deinit(std.testing.allocator);
-    try expectInt(3, (try e.eval(&tc, std.testing.allocator)).value);
-}
-
-test "expr list indexing" {
-    var tc: ListTestContext = .{};
-    tc.addList("arr", &.{ 10.0, 20.0, 30.0 });
-    tc.addScalar("idx", "1");
-
-    var slot_map = tc.slots();
-    defer slot_map.deinit(std.testing.allocator);
-
-    var e = try lowerBoundTestExpr(std.testing.allocator, "${arr}[${idx}]", &slot_map);
-    defer e.deinit(std.testing.allocator);
-    try expectFloat(20.0, (try e.eval(&tc, std.testing.allocator)).value);
-}
-
-test "expr list index with literal" {
-    var tc: ListTestContext = .{};
-    tc.addList("arr", &.{ 10.0, 20.0, 30.0 });
-
-    var slot_map = tc.slots();
-    defer slot_map.deinit(std.testing.allocator);
-
-    var e = try lowerBoundTestExpr(std.testing.allocator, "${arr}[2]", &slot_map);
-    defer e.deinit(std.testing.allocator);
-    try expectFloat(30.0, (try e.eval(&tc, std.testing.allocator)).value);
-}
-
-test "expr list index out of bounds" {
-    var tc: ListTestContext = .{};
-    tc.addList("arr", &.{ 10.0, 20.0 });
-
-    var slot_map = tc.slots();
-    defer slot_map.deinit(std.testing.allocator);
-
-    var e = try lowerBoundTestExpr(std.testing.allocator, "${arr}[5]", &slot_map);
-    defer e.deinit(std.testing.allocator);
-    try std.testing.expectError(error.InvalidExpression, e.eval(&tc, std.testing.allocator));
-}
-
-test "expr list in arithmetic" {
-    var tc: ListTestContext = .{};
-    tc.addList("arr", &.{ 10.0, 20.0, 30.0 });
-
-    var slot_map = tc.slots();
-    defer slot_map.deinit(std.testing.allocator);
-
-    var e = try lowerBoundTestExpr(std.testing.allocator, "${arr}[0] + ${arr}[2]", &slot_map);
-    defer e.deinit(std.testing.allocator);
-    try expectFloat(40.0, (try e.eval(&tc, std.testing.allocator)).value);
-}
-
-test "expr bare list variable is error" {
-    var tc: ListTestContext = .{};
-    tc.addList("arr", &.{1.0});
-
-    var slot_map = tc.slots();
-    defer slot_map.deinit(std.testing.allocator);
-
-    var e = try lowerBoundTestExpr(std.testing.allocator, "${arr} + 1", &slot_map);
-    defer e.deinit(std.testing.allocator);
-    try std.testing.expectError(error.InvalidExpression, e.eval(&tc, std.testing.allocator));
-}
-
-test "expr len() in arithmetic" {
-    var tc: ListTestContext = .{};
-    tc.addList("items", &.{ 5.0, 10.0, 15.0, 20.0 });
-
-    var slot_map = tc.slots();
-    defer slot_map.deinit(std.testing.allocator);
-
-    var e = try lowerBoundTestExpr(std.testing.allocator, "len(${items}) - 1", &slot_map);
-    defer e.deinit(std.testing.allocator);
-    try expectInt(3, (try e.eval(&tc, std.testing.allocator)).value);
-}
-
 test "expr stack overflow records diagnostic" {
     var buf: [1024]u8 = undefined;
     var pos: usize = 0;
@@ -595,60 +288,6 @@ test "expr mixed string-number comparison is error" {
     try std.testing.expectError(error.InvalidExpression, testEval(std.testing.allocator, "1 == \"a\"", r));
 }
 
-test "expr join() on list variable" {
-    var tc: ListTestContext = .{};
-    tc.addList("channels", &.{ 1.0, 2.0, 3.0 });
-
-    var slot_map = tc.slots();
-    defer slot_map.deinit(std.testing.allocator);
-
-    var e = try lowerBoundTestExpr(std.testing.allocator, "join(${channels}, \",\")", &slot_map);
-    defer e.deinit(std.testing.allocator);
-    var result = try e.eval(&tc, std.testing.allocator);
-    defer result.deinit();
-    try expectString("1,2,3", result.value);
-}
-
-test "expr join() with custom delimiter" {
-    var tc: ListTestContext = .{};
-    tc.addList("items", &.{ 10.0, 20.0 });
-
-    var slot_map = tc.slots();
-    defer slot_map.deinit(std.testing.allocator);
-
-    var e = try lowerBoundTestExpr(std.testing.allocator, "join(${items}, \" | \")", &slot_map);
-    defer e.deinit(std.testing.allocator);
-    var result = try e.eval(&tc, std.testing.allocator);
-    defer result.deinit();
-    try expectString("10 | 20", result.value);
-}
-
-test "expr join() on empty list" {
-    var tc: ListTestContext = .{};
-    tc.addList("empty", &.{});
-
-    var slot_map = tc.slots();
-    defer slot_map.deinit(std.testing.allocator);
-
-    var e = try lowerBoundTestExpr(std.testing.allocator, "join(${empty}, \",\")", &slot_map);
-    defer e.deinit(std.testing.allocator);
-    var result = try e.eval(&tc, std.testing.allocator);
-    defer result.deinit();
-    try expectString("", result.value);
-}
-
-test "expr join() on non-list is error" {
-    var tc: ListTestContext = .{};
-    tc.addScalar("x", "42");
-
-    var slot_map = tc.slots();
-    defer slot_map.deinit(std.testing.allocator);
-
-    var e = try lowerBoundTestExpr(std.testing.allocator, "join(${x}, \",\")", &slot_map);
-    defer e.deinit(std.testing.allocator);
-    try std.testing.expectError(error.InvalidExpression, e.eval(&tc, std.testing.allocator));
-}
-
 // ── Pratt precedence and associativity ─────────────────────────────────────
 
 test "expr precedence: * before +" {
@@ -713,22 +352,4 @@ test "expr float notation" {
     try expectFloat(1.0, try testEval(std.testing.allocator, ".5 + .5", r));
     try expectFloat(1000.0, try testEval(std.testing.allocator, "1e3", r));
     try expectFloat(0.01, try testEval(std.testing.allocator, "1e-2", r));
-}
-
-test "expr join() tracks more than four temporary strings" {
-    var tc: ListTestContext = .{};
-    tc.addList("items", &.{ 1.0, 2.0 });
-
-    var slot_map = tc.slots();
-    defer slot_map.deinit(std.testing.allocator);
-
-    const source =
-        \\join(${items}, ",") && join(${items}, ",") && join(${items}, ",") && join(${items}, ",") && join(${items}, ",")
-    ;
-    var e = try lowerBoundTestExpr(std.testing.allocator, source, &slot_map);
-    defer e.deinit(std.testing.allocator);
-
-    var result = try e.eval(&tc, std.testing.allocator);
-    defer result.deinit();
-    try expectBool(true, result.value);
 }

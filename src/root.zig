@@ -116,4 +116,5 @@ test "preview output" {
 
 test {
     std.testing.refAllDecls(@This());
+    _ = @import("expr/list_test.zig");
 }
