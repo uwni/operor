@@ -8,4 +8,5 @@ pub const websocket = @import("websocket.zig");
 
 test {
     std.testing.refAllDecls(@This());
+    _ = @import("gateway_test.zig");
 }
