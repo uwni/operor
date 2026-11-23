@@ -1,5 +1,5 @@
 //! `operor web`: serves the web UI on 127.0.0.1 and opens it in the
-//! browser (docs/daemon.md, section 8.3). Runs until Ctrl-C; runs that
+//! browser (docs/daemon/web-ui.md). Runs until Ctrl-C; runs that
 //! operord executes keep going.
 const std = @import("std");
 const builtin = @import("builtin");

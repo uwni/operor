@@ -1,8 +1,8 @@
 //! The instruments that the runs and interactive sessions of this process
-//! use, by resource (docs/daemon.md, section 7). Each claims its instruments
-//! before it opens them, so that an instrument already in use is reported
-//! with who uses it. Instruments that other programs use are caught by the
-//! instrument's VISA lock instead (see `visa.Instrument.open`).
+//! use, by resource (docs/daemon/instruments.md). Each claims its
+//! instruments before it opens them, so that an instrument already in use is
+//! reported with who uses it. Instruments that other programs use are caught
+//! by the instrument's VISA lock instead (see `visa.Instrument.open`).
 const InstrumentRegistry = @This();
 
 const std = @import("std");

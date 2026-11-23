@@ -1,5 +1,5 @@
 //! An instrument that a client drives command by command, as `operor repl`
-//! does, rather than through a recipe (docs/daemon.md, section 7). Like a
+//! does, rather than through a recipe (docs/daemon/instruments.md). Like a
 //! run, a session claims its instrument in the registry of the process, and
 //! it holds the instrument's VISA lock while it is open.
 const InstrumentSession = @This();

@@ -1,7 +1,7 @@
 //! Registers operord with the platform's service manager, which then starts
-//! it when a client connects (docs/daemon.md, section 6.2): a socket unit
-//! and a service unit of the user's systemd instance on Linux, a launch agent
-//! on macOS. operord never puts itself into the background; the service
+//! it when a client connects (docs/daemon/process.md, section 6.2): a socket
+//! unit and a service unit of the user's systemd instance on Linux, a launch
+//! agent on macOS. operord never puts itself into the background; the service
 //! manager runs it without a terminal, starts it again on demand after it
 //! exited, and stops it with the user's session. Windows has no service
 //! manager for Unix sockets; there `operor` starts operord itself.

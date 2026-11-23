@@ -1,0 +1,109 @@
+# 5. 通信协议
+
+属于 [operord 设计](../daemon.md)。
+
+## 5.1 传输与目录
+
+使用 Unix domain socket，只允许同一个用户连接。
+
+| 平台 | `operord.sock`、`operord.lock` | `operord.log` | 运行记录 |
+|---|---|---|---|
+| macOS | `~/Library/Application Support/operor/` | `~/Library/Logs/operor/` | `~/Library/Application Support/operor/runs/` |
+| Linux | `$XDG_RUNTIME_DIR/operor/`，未设置时用 `/tmp/operor-<uid>/` | `${XDG_STATE_HOME:-~/.local/state}/operor/` | 同日志目录下的 `runs/` |
+| Windows | `%LOCALAPPDATA%\operor\` | 同左 | 同左，`runs\` |
+
+- 目录由 `protocol.paths.runtimeDir` 决定，平台目录用 known-folders 查（macOS、Linux 用它的 `runtime`，Windows 用 `local_configuration`，因为它在 Windows 上的 `runtime` 是 `%LOCALAPPDATA%\Temp`，可能被磁盘清理清空）。operord 和客户端用同一个函数，所以总能找到对方。
+- 目录以 0700 创建；已经存在的目录也会改成 0700。只有属主能改权限，改不了就说明目录属于别人，operord 拒绝启动，这一步同时就是属主检查。Windows 的 `%LOCALAPPDATA%` 默认只有当前用户能访问。因此本机通信不需要 token。
+- 环境变量 `OPEROR_RUNTIME_DIR` 可以覆盖 socket 和锁的目录，`OPEROR_STATE_DIR` 可以覆盖日志和运行记录的目录（日志在它里面，运行记录在它的 `runs/` 里），测试时都指向临时目录。日志和运行记录的平台目录同样用 known-folders 查：它的 `logs` 在 macOS 上是 `~/Library/Logs`，在 Linux 上是 `$XDG_STATE_HOME`；运行记录在 macOS 上放在 `data`（`~/Library/Application Support`），Windows 上两者都用 `local_configuration`（known-folders 在 Windows 上的 `logs` 也是 `Temp`）。这些函数都在 `protocol.paths` 里。
+- 这两个环境变量都必须是绝对路径，相对路径直接报错（和 XDG 对 `XDG_*` 变量的要求一样）：operord 和客户端的工作目录不同，由服务管理器启动时更是如此，相对路径对两边的含义不一样。
+- socket 路径有长度上限（macOS 103 字节，Linux 107 字节）。超出时报错，并提示用 `OPEROR_RUNTIME_DIR` 换一个短路径。
+
+Windows 版继续支持 Windows 10。Windows 10 的常规版本已在 2025 年 10 月停止支持，但 LTSC 版本还在支持期内，在实验室和工控机上很常见。
+
+Windows 从 Windows 10 1803 开始支持 AF_UNIX。Zig 0.17.1 的 std 按目标的最低版本决定是否启用它：最低版本不低于 `win10_rs4`（1803）才启用（`std.Io.net.has_unix_sockets`）。Zig 默认的 Windows 最低版本是 `win10`（1507），实测 `-Dtarget=x86_64-windows` 时 `has_unix_sockets` 为 false。
+
+所以 `build.zig` 在目标是 Windows 且没有显式指定最低版本时，把最低版本提到 `win10_rs4`（已实现）。CI 里的 `-Dtarget`、发布产物的文件名和 `install.ps1` 里的目标名都不用改；`x86_64-windows`、`aarch64-windows` 都能编译。这样做会放弃 1803 之前的 Windows 10，但这些版本微软都已停止支持。仍在支持期内的 LTSC 2019（1809）和 LTSC 2021（21H2）都不受影响。
+
+## 5.2 消息格式
+
+JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，超出就断开连接；operord 自己的结果超过上限时不发出去，改为回复 `internal_error`，这个请求开始的订阅也随之取消。请求的 `id` 必须是整数。调试时可以用 `socat - UNIX-CONNECT:<socket 路径>` 手动发请求。
+
+解码分两步：先读出 `jsonrpc`、`id`、`method` 和 `error`，判断是请求、通知还是响应，再按方法把整条消息解码成对应的类型。这样 `params` 不用先存成动态的 JSON 值。
+
+请求和响应：
+
+```json
+→ {"jsonrpc":"2.0","id":1,"method":"run.start","params":{"adapter_dir":"/abs/adapters","recipe":"/abs/r1.yaml","dry_run":true}}
+← {"jsonrpc":"2.0","id":1,"result":{"run":"20261118-153012-1"}}
+```
+
+订阅后由 operord 主动推送（JSON-RPC notification，没有 `id`）：
+
+```json
+← {"jsonrpc":"2.0","method":"run.event","params":{"run":"20261118-153012-1","seq":4,"event":{"type":"task","data":{"index":1,"name":"sweep"}}}}
+← {"jsonrpc":"2.0","method":"run.frames","params":{"run":"20261118-153012-1","dropped":0,"frames":[{"fields":[{"name":"voltage","value":"1.230"}]}]}}
+← {"jsonrpc":"2.0","method":"run.updated","params":{"run":{"id":"20261118-153012-1","status":"running", …}}}
+← {"jsonrpc":"2.0","method":"run.removed","params":{"run":"20261118-153012-1"}}
+```
+
+- 事件是 `{"type": <种类>, "data": <内容>}`。内容本身是 union 的（`warning`、`setup_error`、`run_error`，以及诊断的 `message`），用 `kind` 字段区分：`{"type":"warning","data":{"kind":"buffer_usage_high","percent":92}}`。
+- 运行 ID 是运行开始时的 UTC 时间加一个递增的序号，如 `20261118-153012-1`。
+- 帧的 JSON 结构沿用 `docs/api.md`。等有基准数据证明 JSON 是瓶颈，再考虑二进制编码。
+
+## 5.3 方法
+
+除 `hello`、`daemon.status` 和 `daemon.shutdown` 外，所有方法都要求连接上先做过成功的 `hello`。后两者不论双方的协议版本是否相同都能用，所以客户端总能看到正在运行的是哪个 operord，并把它关掉（比如升级之后）；它们的参数和返回以后只能增加带默认值的字段。路径参数必须是绝对路径。
+
+| 方法 | 参数 | 返回 | 说明 |
+|---|---|---|---|
+| `hello` | `protocol`、`client` | `protocol`、`version`、`pid` | 协议版本不同时返回 `protocol_mismatch` |
+| `daemon.status` | — | `version`、`protocol`、`pid`、`started_at`、`active_runs`、`clients`、`log_file` | 不要求 `hello` |
+| `daemon.shutdown` | `cancel_runs`（默认 false） | `{}` | 不要求 `hello`。有进行中的运行且 `cancel_runs` 为 false 时返回 `run_active`；响应发出后 operord 开始关闭 |
+| `resources.list` | — | `resources` | VISA 资源地址；加载不了 VISA 时返回 `setup_failed` |
+| `recipe.preview` | `adapter_dir`、`recipe` | `text`、`events` | 对应 `operor run --preview`；`events` 是预编译时的警告 |
+| `run.start` | `adapter_dir`、`recipe`、`dry_run`（默认 false） | `run` | 准备失败时返回 `setup_failed`，原因在 `error.data.events` |
+| `run.list` | — | `runs` | 每项是 `id`、`status`、`adapter_dir`、`recipe`、`dry_run`、`created_at`、`finished_at`、`err` |
+| `run.get` | `run` | `run`、`columns`、`frame_count`、`latest_frame`、`summary` | `summary` 在运行结束后才有 |
+| `run.cancel` | `run` | `{}` | 幂等 |
+| `run.subscribe` | `run`、`from_seq`（默认 1）、`frames`（默认 false） | `seq` | 之后推送 `run.event`；`frames` 为 true 时还推送 `run.frames`。同一连接重复订阅返回 `already_subscribed` |
+| `run.unsubscribe` | `run` | `{}` | 没订阅也不报错；连接断开时自动取消 |
+| `run.remove` | `run` | `{}` | 只能删除已结束的运行，否则返回 `run_active`；同时删除它在磁盘上的记录。运行刚停下、还在记录结果时，等记录完再删，所以客户端看到最终状态后马上删除也不会失败 |
+| `runs.subscribe` | — | `runs` | 和 `run.list` 的返回相同。之后有运行新增或状态改变时推送 `run.updated`，删除时推送 `run.removed`；连接断开时取消。响应总是先于第一条通知，列表之后的变化都会推送；同一个运行连续变化几次时，可能只推送最后的状态。同一连接重复订阅返回 `already_subscribed`。结果太长、发不出去时（见 5.2），订阅随之取消 |
+| `session.open` | `resource` | `session` | 打开交互会话（第 7 节）：先占用仪器，再加 VISA 独占锁。仪器被运行或别的会话占用时返回 `instrument_in_use`，打不开（包括被别的程序锁住）时返回 `instrument_error`，加载不了 VISA 时返回 `setup_failed`。会话属于这个连接，连接断开时自动关闭 |
+| `session.close` | `session` | `{}` | 关闭会话，归还仪器 |
+| `session.set` | `session`、`settings` | `{}` | 只改 `settings` 里给出的：`timeout_ms`、`read_termination`、`write_termination`、`query_delay_ms`、`chunk_size`；终止符最多 4 字节 |
+| `session.write` | `session`、`data` | `{}` | 发送 `data`，后面跟上写终止符 |
+| `session.read` | `session` | `data` | 读一个响应，去掉读终止符 |
+| `session.query` | `session`、`data` | `data` | 写、等 `query_delay_ms`、再读 |
+
+时间都是 Unix 毫秒。会话收发的 `data` 是 `{"text": "*IDN?"}` 或 `{"base64": "IzE0AP+AAQ=="}`：JSON 字符串只能装文本，不是合法 UTF-8 的字节（比如波形的二进制块）用 base64。operord 返回的数据能当文本时总是用 `text`。
+
+错误码沿用 JSON-RPC 的 `-32700`、`-32600`、`-32601`、`-32602`、`-32603`，operord 自己的在 `-32000` 到 `-32099` 之间：
+
+| 代码 | 名字 | 含义 |
+|---|---|---|
+| -32000 | `hello_required` | 第一条请求不是 `hello` |
+| -32001 | `protocol_mismatch` | 协议版本不同 |
+| -32002 | `run_not_found` | 没有这个运行 |
+| -32003 | `run_active` | 运行还没结束，或者还有运行在进行 |
+| -32004 | `setup_failed` | 准备运行或预编译失败，`error.data.events` 是 `operor run` 会打印的那些事件 |
+| -32005 | `already_subscribed` | 这个连接已经订阅了这个运行 |
+| -32006 | `session_not_found` | 这个连接上没有这个会话 |
+| -32007 | `instrument_in_use` | 仪器被运行或别的会话占用，消息里写明是谁 |
+| -32008 | `instrument_error` | VISA 打不开仪器（包括被别的程序锁住），或者读写失败、超时；消息里写明原因 |
+
+## 5.4 事件日志与重连
+
+- 每个运行的事件从 1 开始按顺序编号（`EventLog`）。运行准备好、拿到 ID 和目录之后，事件逐条追加到 `runs/<id>/events.jsonl`，每行就是承载它的 `run.event` 通知的参数，和 `operor attach --json` 打印的完全一样。准备阶段的事件（预编译的警告、`plan`）先留在内存里，拿到目录时一起写入。订阅者从文件读回事件，所以长时间的运行（比如每条命令一个事件的 dry-run）不会占满 operord 的内存。
+- `live` 事件只保留最新一条，不编号（推送时 `seq` 为 null），也不落盘。订阅者只收到它还没看到的最新值；运行结束后不再推送 `live`。
+- 订阅时带上 `from_seq`：operord 先补发 `seq ≥ from_seq` 的事件（每批最多 256 条），再接着推送新事件，不重复、不遗漏。`run.subscribe` 的响应总是先于该订阅的第一条通知到达。
+- 每个订阅有一个推送任务，它用自己的文件句柄、按自己的进度读事件日志，只读到已经完整写入的行为止，所以读得慢的客户端只是落后，不会丢事件，也不影响运行和其他客户端。文件里的行原样拼进通知（`rpc.notificationStart`），不再解析和重新编码。
+- 数据帧只推送实时数据，不回放。完整数据在文件 sink（`file_path`）里。客户端重连后先用 `run.get` 拿最新一帧作为快照。帧推送使用 4.5 的订阅，客户端读得太慢时丢帧，丢了多少在 `dropped` 里。
+- `runs/<id>/run.json` 就是 `run.get` 的返回值：运行开始时写一次，结束时再写一次，每次整份替换（`createFileAtomic`），不会留下写了一半的文件。
+- 运行记录一直保留，直到客户端用 `run.remove`（`operor rm`）删除；operord 退出后也还在。operord 启动时读回 `runs/` 里的全部记录，`ps`、`attach`、`run.get` 都能看到。测量数据（`file_path`）不属于运行记录，operord 从不删除。
+- `run.json` 里的状态还没结束，说明上一个 operord 在运行途中停掉了（崩溃、被 kill、断电，或关闭时 30 秒内没停下）。这样的运行读回时记为 `failed`，错误名 `OperordExited`，结束时间取事件日志最后一次写入的时间；事件日志里写了一半的最后一行被截掉，末尾补上这个终态，所以 attach 照样能正常结束。
+- 运行 ID 的序号每个 operord 从 1 开始，和已有记录重名时跳过（创建目录失败即重名）。
+
+## 5.5 路径
+
+operord 的工作目录和客户端不同，客户端发送前把 recipe 路径和适配器目录转成绝对路径，operord 拒绝相对路径。`file_path` 本来就相对 recipe 所在目录解析（`Run.zig` 的 `resolveConfiguredPath`），recipe 路径是绝对路径时不受影响。因此 `operor submit` 打印的诊断里是 recipe 的绝对路径，而 `operor run` 打印的是命令行上给的路径。

@@ -1,0 +1,90 @@
+# Web UI 的页面
+
+属于 [operord 设计](../daemon.md)。接 [8.3 Web UI](web-ui.md)。
+
+## 8.3.5 流程图
+
+流程图是 recipe 的另一种编辑方式，不是另一种格式：
+
+- **YAML 仍是唯一的来源**。打开 recipe 时把 YAML 解析成流程图，编辑后写回 YAML，operord 照旧执行 YAML。手写的 recipe 能在流程图里打开，流程图做出的 recipe 也能手改。编辑直接改 YAML 的文档树（`yaml` 库的 Document），没动过的部分连注释和顺序都保留。
+- **连线表示执行顺序**。仪器的操作有先后（先设电压再测量），这从数据依赖里看不出来，所以流程图画的是控制流，和 recipe 一样：任务从上到下依次执行，任务里的步骤依次执行。
+- **表达能力和 recipe 相同**。recipe 没有的结构（比如 if/else 分支、任务里的嵌套循环）要先加进 recipe 和执行器，流程图再跟上。
+
+对应关系：
+
+| recipe | 流程图 |
+|---|---|
+| 任务（`tasks` 的一项） | 一个分组框，标题是 `name`，框上可以设 `while`、`if` 和 `iter: false` |
+| `call` 步骤 | 命令节点，如 `psu.set_voltage`。每个参数一个输入，按占位符的类型给出数字框、开关（`bool`）、下拉框（`option`，选项来自 adapter）、文本框或列表；值可以是常量，也可以是变量。命令有 `read` 时节点有一个结果输出，对应 `assign` |
+| `compute` 步骤 | 计算节点：表达式和结果变量 |
+| `sleep_ms` 步骤 | 等待节点 |
+| `parallel` 步骤 | 任务里的并行框，框里的节点之间没有连线，不能嵌套 |
+| 步骤的 `if` | 节点上的条件 |
+| `teardown` | 最后的"收尾"分组框 |
+| `instruments`、`consts`、`vars`、`pipeline`、`stop_when`、`expected_iterations`、`float_precision` | 侧栏里的表单，不画成节点 |
+
+- 左侧的节点库按 recipe 里的仪器列出各自 adapter 的全部命令（`adapters.describe`，8.3.9），拖到图上就生成命令节点；另外有计算、等待、并行和任务。
+- 从一个节点的结果拖到另一个节点的参数上，就是让那个参数引用结果变量（`${变量}`）；结果还没有变量时，自动在 `vars` 里声明一个。变量的引用关系（从 `assign` 到 `${变量}`）画成虚线。
+- 排版按结构自动完成：任务和步骤自上而下，并行框里的节点横向排开，调整顺序靠拖动。不保存节点的位置：recipe 里没有地方放，另存的话，手改 YAML 之后就对不上了。
+- 表达式（`compute`、`if`、`while`、`stop_when`）仍然是文本，输入时提示变量名。
+- 校验：编辑时把当前内容交给 operord 预编译（`recipe.preview` 的 `source`，8.3.9）。诊断带着任务和步骤的序号（`context`），对应的节点标红。
+- 保存之后可以 dry-run 或运行（`run.start`），然后跳到运行详情。运行用的总是磁盘上的文件，这样运行记录里的路径才有意义。
+
+## 8.3.6 仪器面板
+
+面板单独控制一台仪器，相当于它的前面板。选一个 adapter 和资源地址（`resources.list`）打开：
+
+- **会话带 adapter**：`session.open` 带上 adapter（8.3.9），operord 按 adapter 的 `instrument` 设置终止符、超时等。之后用 `session.call` 按命令名收发：参数的格式化和 recipe 里完全一样（`bool_format`、`options`、`precision`、列表的分隔符），响应按 `read` 解析后返回。
+- **控件**：没有 `read` 的命令是控件。按参数类型给出数字框、滑块、开关、下拉框或分段按钮、文本框，改动后发送，或者按"发送"。
+- **读数**：有 `read` 的命令是读数，可以定时读（间隔由每个读数自己设），也可以手动读。数值的样式可选：指针表盘、数字（可以是七段数码管的样子）、条形、趋势（最近一段时间的小曲线）；`bool` 显示成指示灯，字符串显示成文本。可以设单位、量程和报警区间。带参数的读命令（比如指定通道），参数在读数里固定下来；列表结果的每一项可以单独显示。
+- **原始命令**：对应 `operor repl`，用 `session.write`、`read`、`query` 收发 adapter 里没有的命令；不是文本的响应显示成十六进制。
+- **布局**：第一次打开时按 adapter 自动生成，控件在前，数值读数用数字样式。改样式、拖动排列之后保存成面板文件 `<adapter 名>.panel.json`，放在 adapter 旁边，同一型号的仪器共用。adapter 里后来加的命令出现在"未放置"列表里。
+- **独占**：面板开着就占着仪器（第 7 节），这期间用到它的运行无法开始，冲突信息是 `session N (operor web …)`。面板上标明正在占用，可以随时释放（关闭会话）。仪器被运行占用时面板打不开，并提示是哪个运行。
+- **独立连接**：每个面板用自己的 WebSocket，也就是自己到 operord 的连接。VISA 的读写会阻塞同一连接上后面的请求（第 11 节），这样一台慢仪器不会拖住页面的其他部分。一个面板同时只有一个请求在途，定时读按顺序排队。
+
+## 8.3.7 运行
+
+- **运行列表**：由 `runs.subscribe`（8.3.9）维持，命令行提交的运行也会出现。显示 ID、recipe、状态、开始和结束时间、是否 dry-run；可以停止、删除，可以在流程图里打开它的 recipe。
+- **运行详情**：先 `run.get`，再 `run.subscribe`（`frames: true`）。事件按顺序列出，警告和错误用颜色区分；`live` 事件单独显示，只保留最新值。断线重连后用 `from_seq` 接着订阅，不重复也不遗漏（5.4）。
+- **曲线**：画 `run.frames` 推送的帧，列名来自 `run.get` 的 `columns`。横轴默认是帧的序号，也可以选某一列；纵轴可以选几列；值按数字解析，不是数字的地方断开。帧不回放（5.4），所以只能画出打开页面之后收到的帧，加上 `run.get` 的最新一帧；每条曲线只保留最近的一部分点（上限待定）。页面打开时运行已经结束的，不画只有一个点的图，而是说明数据在 `pipeline.file_path` 写的文件里。
+- **状态栏**：和网关的连接状态，operord 的版本和 pid（`daemon.status`）。
+
+事件的文字：措辞只有一份，`operor run` 和页面共用。诊断消息在 `src/diagnostic_messages.zon`，其他事件的每一行在 `src/run_messages.zon`，仪器错误的说明在 `InstrumentSession.error_descriptions`；网关把这三张表放进 `/api/info`，页面把 `{[variable]s}` 这样的占位符换成事件里的字段（旧记录里没有的字段显示成 `?`）。缓冲区占用的百分比和 teardown 的时限也写在事件里，页面不用自己算。页面的渲染代码只挑选用哪一行，对事件的每个类型和 `kind` 做穷尽的 switch，类型来自生成的协议类型（8.3.8），新增事件时少写一种，TypeScript 就编译不过。诊断那一行的拼法（位置、上下文、源码片段的先后）在 `diagnostic.write` 和页面里各写了一份。
+
+## 8.3.8 前端
+
+流程图和表盘都要用组件框架，前端也就有了一定规模，所以用常规的做法：组件框架、TypeScript 和构建工具。
+
+- Svelte 5 加 TypeScript，用 Vite 构建成单页应用，不用 SvelteKit。代码在仓库根目录的 `web/`，是一个 npm 项目，依赖的版本由 `package-lock.json` 固定。
+- 库：
+  - 流程图：Svelte Flow（`@xyflow/svelte`），xyflow 团队维护，MIT 许可。画布角上默认有它的署名链接，保留。
+  - YAML：`yaml`，能在保留注释的情况下修改文档。
+  - 曲线：uPlot。
+  - 指针表盘：ECharts 的 gauge，只打包 gauge 和 canvas 渲染的部分。
+- 构建：`zig build` 调用 `npm ci` 和 `npm run build`，把产物（`index.html`、`assets/index.js`、`assets/index.css`，文件名固定，不拆分代码）用 `@embedFile` 编进 `operor`。`npm ci` 只在 `package-lock.json` 变了时重跑；Vite 的那一步把 `web/src` 下的每个文件和各个配置文件登记为输入，因为构建系统只按路径、不按内容缓存目录参数。`-Dweb=false` 时跳过，`operor web` 会说明这个版本没有页面。`zig build test` 用的是不带页面的版本，不需要 Node；CI 和发布构建要装 Node。
+- 开发：`operor web --port 7070 --no-browser` 加上 `web/` 里的 `npm run dev`。Vite 的开发服务器把 `/api` 和 `/rpc` 转给 `operor web`，并把 WebSocket 的 `Origin` 改成 `operor web` 自己的，所以鉴权照常生效。
+- 协议类型：`zig build` 用 comptime 反射从 `src/protocol/` 生成 TypeScript 类型（JSON 的形状按 serde 的规则，`src/web/protocol_ts.zig`），写进 `web/src/lib/protocol.gen.ts` 并提交，不手写。协议改了而前端没跟上，前端就编译不过；CI 检查提交的文件是最新的。
+- 支持近几年的 Chromium、Firefox 和 Safari，深色模式跟随系统。
+
+## 8.3.9 协议补充
+
+`runs.subscribe` 和协议版本 2 已实现，见 5.3。其余的实现后并入 5.3：
+
+| 方法 | 参数 | 返回 | 说明 |
+|---|---|---|---|
+| `adapters.describe` | `adapter_dir` | `adapters`、`events` | 目录里每个 adapter 的说明、型号和命令：每个命令的参数（名字、类型、是否可选、`option` 的选项、默认值）和 `read` 的形状。解析失败的 adapter 不在 `adapters` 里，诊断放在 `events` |
+| `recipe.preview` | 新增 `source`（可选） | 不变 | 给出 `source` 时编译这段内容，不读文件；`recipe` 仍用来解析相对路径和标注诊断 |
+| `session.open` | 新增 `adapter_dir`、`adapter`（可选） | 不变 | 按 adapter 的 `instrument` 设置会话，之后可以 `session.call` |
+| `session.call` | `session`、`command`、`args` | `value` | 按 adapter 的命令渲染、发送，有 `read` 时读回并解析。`args` 的写法和 recipe 的 `args` 相同，但只能是常量；`value` 是数字、布尔、字符串、列表或对象，没有 `read` 时是 null。会话打开时没带 adapter，或者没有这个命令时，返回 `invalid_params` |
+
+- `session.call` 和运行共用代码：用 `compileCommand` 预编译命令，用 `PrecompiledCommand.render` 渲染。响应的解析现在直接写进运行上下文的变量槽（`step.zig` 的 `parseResponseIntoSlot`），要先拆成"解析出值"和"存进变量"两步，两边共用前一步。
+- 协议版本已经升到 2（随 `runs.subscribe` 一起）。旧的 operord 会把新请求理解错，比如不认识 `source` 时预览的是磁盘上的旧文件，所以不能只靠 `method_not_found`；旧的 operord 还在运行时 `hello` 失败，按第 11 节"版本不一致"的办法提示先 `operor daemon stop`。版本 2 包括第 5 步的全部改动：三次合并之间不发布，后两次就不用再升；中间发布了的话，加上面这些时要再升一次。
+
+## 8.3.10 第一版不做
+
+- 远程访问（第 10 节第 6 步）。
+- 自由摆放流程图的节点（8.3.5）。
+- 表达式的图形化编辑：表达式仍然写成文本。
+- 面板显示运行中的数据：运行占着仪器时面板读不了它。以后可以让表盘显示运行的帧和 `live` 值。
+- 曲线的历史数据（第 11 节）。
+- 托盘图标和系统通知。以后要独立窗口时，可以用系统的 WebView 把页面包起来，页面不用改；Windows 上要用 WebView2，它在 LTSC 上是否预装还要确认。

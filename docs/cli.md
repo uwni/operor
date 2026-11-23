@@ -1,0 +1,106 @@
+# CLI
+
+```text
+operor run -d <adapter_dir> <recipe> [--preview] [--dry-run] [--visa-lib <path>]
+operor repl [-r <resource>] [--visa-lib <path>]
+operor submit -d <adapter_dir> <recipe> [--dry-run] [--attach]
+operor ps [--json]
+operor attach <run> [--json]
+operor stop <run>
+operor rm <run>...
+operor daemon start|stop [--cancel-runs]|status|install|uninstall
+operor web [--port <port>] [--no-browser]
+operord [--visa-lib <path>] [--idle-timeout <seconds>]
+```
+
+Command behavior:
+
+- `run` loads adapters, precompiles the recipe, and executes scheduled tasks.
+- `run --preview` validates the recipe, adapters, commands, variables, and pipeline configuration without instrument I/O.
+- `run --dry-run` renders commands and logs them instead of writing to the instrument.
+- `repl` opens a prompt for sending commands to instruments by hand, through `operord` when it is running (see [REPL](repl.md)). Use `-r` to connect on startup, or discover instruments with `list` and `open` inside the REPL.
+- Press Ctrl-C during `run` to stop it gracefully: no new task or loop iteration starts, buffered frames are still written, and the summary is printed.
+
+## Background runs with operord
+
+`run` executes the recipe in the `operor` process itself, so the run ends with it. To keep a run going after the terminal is closed or the client crashes, hand it to `operord`, a separate program that runs recipes in the background. It is installed with `operor`, and started when a client connects: by systemd on Linux and by launchd on macOS, which the install script sets up with `operor daemon install`, and by `operor` itself on Windows:
+
+```sh
+operor submit -d test-data/adapters test-data/recipes/phase_power.yaml
+operor ps                                  # list runs and their status
+operor attach 20261118-153012-1            # show a run's output, as `run` would
+operor stop 20261118-153012-1              # stop it like Ctrl-C stops `run`
+operor rm 20261118-153012-1                # delete the record of a finished run
+```
+
+- `submit` prints the run's ID; `submit --attach` shows the output right away. Run IDs are the start time in UTC and a number.
+- `attach` shows the run from its first event. Ctrl-C only disconnects; the run keeps going. Its exit status follows the run's result.
+- `ps --json` and `attach --json` print one JSON object per line for scripts.
+- Every run's record, its output and how it ended, is kept until `operor rm` deletes it, also after `operord` exits. The data a recipe writes to its `file_path` is not part of the record and is never deleted.
+- `operor daemon install` registers `operord` with the service manager: a socket and a service unit of your systemd user instance on Linux, a launch agent on macOS. The service manager then listens on `operord`'s socket and starts `operord` when a client connects. `operor daemon uninstall` removes them. Without systemd, run `operord` yourself, for example from your init system.
+- Started that way, `operord` exits after 10 minutes without clients and runs in progress, and is started again when needed. `operor daemon start|stop|status` start it, stop it, or show whether it is running. `daemon stop` refuses while runs are in progress, unless `--cancel-runs` is given.
+- `operord` never puts itself into the background. Run in a terminal, it keeps running until Ctrl-C, SIGTERM, or the terminal closes, all of which cancel the runs in progress.
+- After an upgrade, a running `operord` keeps the previous version until it exits; `operor daemon status` shows both versions. The install script stops an `operord` that has no runs in progress.
+
+`operord` keeps its files in these directories:
+
+| | Socket and lock | Log (`operord.log`) | Run records (`runs/`) |
+|---|---|---|---|
+| macOS | `~/Library/Application Support/operor` | `~/Library/Logs/operor` | `~/Library/Application Support/operor` |
+| Linux | `$XDG_RUNTIME_DIR/operor`, or `/tmp/operor-<uid>` | `$XDG_STATE_HOME/operor` (`~/.local/state/operor`) | same as the log |
+| Windows | `%LOCALAPPDATA%\operor` | same | same |
+
+Set `OPEROR_RUNTIME_DIR` to move the socket and lock, and `OPEROR_STATE_DIR` to move the log and the records; both must be absolute paths. See [the design of operord](daemon.md).
+
+## Web UI
+
+`operor web` shows the runs of `operord` in the browser:
+
+```sh
+operor web
+```
+
+It serves a page on `127.0.0.1`, opens it in your default browser, and keeps running until Ctrl-C; the runs in `operord` keep going without it. The page lists the runs, including those started with `operor submit`, and shows a run's output, its live values and a plot of its data as it is produced. Runs can be stopped and removed there.
+
+- Only this computer can reach the page. `operor web` prints the page's address, which ends with a token made at every start; the page works only with the token, so other users of the computer and other web pages cannot use it. Open the printed address again after restarting `operor web`.
+- `--port` picks the port; by default the system picks a free one. `--no-browser` only prints the address.
+- The plot shows the frames produced while the page is open. All data are in the file the recipe writes (`pipeline.file_path`).
+- Editing recipes as flowcharts and controlling single instruments are planned; see sections 8.3.5 and 8.3.6 of [the design](daemon/web-ui-pages.md).
+
+> [!WARNING]
+> Prevent your device from sleeping during experiments while running a recipe. Unexpected sleep can interrupt a running workflow; for example, on macOS you can use `caffeinate` to keep the system awake.
+
+## Instruments in use
+
+A run opens the instruments of its recipe when it starts and closes them when it ends, after its [teardown](recipes.md#teardown). While they are open, nothing else can use them:
+
+- The runs of `operord` and the REPLs that go through it check with each other. The one that comes second fails and says who has the instrument:
+
+  ```text
+  error: cannot use instrument 'psu' at 'TCPIP0::192.168.1.20::5025::SOCKET': run 20261119-092230-1 is using it
+  ```
+
+- Other programs, such as NI MAX, a pyvisa script, or `operor run` in another terminal, are kept out by the instrument's VISA lock, which is held while the instrument is open:
+
+  ```text
+  error: cannot open instrument 'psu' at 'TCPIP0::192.168.1.20::5025::SOCKET': another program or VISA session is using it
+  ```
+
+Where VISA cannot lock a kind of instrument, it is opened without the lock.
+
+## Preview And Dry-Run
+
+`--preview` stops after recipe precompilation and prints a summary of:
+
+- Instruments and resource addresses
+- Stop conditions
+- Pipeline configuration
+- Task intervals and step kinds
+
+`--dry-run` performs full scheduling and expression evaluation, but instrument calls are logged instead of written:
+
+```text
+[dry-run] psu.yaml -> VOLT 5,(@1,2)
+```
+
+This is useful for validating template rendering and variable flow before touching hardware.

@@ -1,8 +1,8 @@
-//! operord's runtime directory (docs/daemon.md, section 6.1). Only its
-//! owner may use it, and a lock file makes sure that only one operord runs
-//! at a time. The socket file in it belongs either to operord, which listens
-//! on it itself and removes it when it exits, or to the service manager that
-//! started operord (see `activation`).
+//! operord's runtime directory (docs/daemon/process.md, section 6.1). Only
+//! its owner may use it, and a lock file makes sure that only one operord
+//! runs at a time. The socket file in it belongs either to operord, which
+//! listens on it itself and removes it when it exits, or to the service
+//! manager that started operord (see `activation`).
 const RuntimeDir = @This();
 
 const std = @import("std");

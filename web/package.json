@@ -2,7 +2,7 @@
   "name": "operor-web",
   "private": true,
   "version": "0.0.0",
-  "description": "The web UI that `operor web` serves (docs/daemon.md, section 8.3).",
+  "description": "The web UI that `operor web` serves (docs/daemon/web-ui.md).",
   "type": "module",
   "scripts": {
     "dev": "vite",

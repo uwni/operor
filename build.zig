@@ -72,7 +72,7 @@ pub fn build(b: *std.Build) !void {
     build_options.addOption([]const u8, "daemon_exe_name", "operord");
     build_options.addOption([]const u8, "version", pkg.version);
 
-    // The web UI (docs/daemon.md, section 8.3): a Svelte app in web/, built
+    // The web UI (docs/daemon/web-ui.md): a Svelte app in web/, built
     // with npm and embedded in operor, which serves it with `operor web`.
     const web_ui = b.option(bool, "web", "Build the web UI into operor; needs Node.js and npm (default: true)") orelse true;
 

@@ -1,5 +1,5 @@
 //! operord's methods and notifications: their names and the types of their
-//! parameters and results. See docs/daemon.md, section 5.
+//! parameters and results. See docs/daemon/protocol.md.
 const std = @import("std");
 const serde = @import("serde");
 const event = @import("event.zig");

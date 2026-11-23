@@ -1,0 +1,191 @@
+# Recipe Files
+
+Recipe documents are YAML files with these top-level sections:
+
+- `instruments`: named instrument instances with an adapter file and VISA resource string
+- `consts`: optional compile-time constant values used by expressions
+- `vars`: initial variable values used by expressions and `assign` slots
+- `tasks`: ordered list of task definitions
+- `teardown`: optional steps that run after the tasks however they ended, see [Teardown](#teardown)
+- `pipeline`: optional CSV and TCP sink configuration
+- `stop_when`: optional stop condition expression
+
+Example:
+
+```yaml
+instruments:
+  psu:
+    adapter: psu.yaml
+    resource: "USB0::1::INSTR"
+consts:
+  target_voltage: 5
+vars:
+  measured_voltage: 0
+  delta: 0
+pipeline:
+  mode: realtime
+  record: [measured_voltage, delta]
+  file_path: samples.csv
+tasks:
+  - name: Measure Loop
+    while: true
+    steps:
+      - call: psu.set_voltage
+        args:
+          voltage: "${target_voltage}"
+          channels: [1, 2]
+      - call: psu.measure_voltage
+        assign: measured_voltage
+      - compute: "${measured_voltage} - ${target_voltage}"
+        assign: delta
+        if: "$ITER > 0"
+stop_when: "$ELAPSED_MS >= 2000 || $ITER >= 20"
+```
+
+Recipe notes:
+
+- Each task requires a `name` field used for logging.
+- Tasks can be sequential (just `steps`), conditional (`if` guard), or looping (`while` condition).
+- `if` is optional on both `call` and `compute` steps — the step is skipped when the expression is falsy.
+- Use `sleep_ms: 100` as a step to pause between iterations.
+- Step arguments can be scalars or lists.
+- A string argument written exactly as `${name}` is treated as a runtime variable reference.
+- `assign` stores a response or compute result into a declared variable slot.
+- Variables referenced by `${name}` or `assign` must be declared in `vars`.
+- `consts` are resolved at compile time; they cannot be reassigned at runtime.
+- `float_precision` at the recipe top level sets a global default for float rendering that applies to all adapters used by this recipe.
+
+## Teardown
+
+`teardown` lists steps that run after the tasks, whether they finished, failed, or were stopped with Ctrl-C or `operor stop`. Use it to leave the instruments in a safe state:
+
+```yaml
+teardown:
+  - call: psu.set_voltage
+    args:
+      voltage: 0
+      channels: [1, 2]
+```
+
+- The steps are written like a task's steps and can use the recipe's variables.
+- When a step fails, the error is reported and the remaining steps still run. The run then fails, also when it was stopped, unless it had already failed for another reason.
+- All teardown steps together may take 20 seconds; steps that have not started by then are skipped.
+- A run whose instruments could not be opened has not started, so it has no teardown.
+
+## Iterations
+
+An **iteration** is one complete execution of a task's step list. Every time a task finishes running all of its steps from top to bottom, that counts as one iteration. The global iteration counter `$ITER` starts at 0 and increments by 1 after each iteration.
+
+Iterations drive two key behaviors:
+
+1. **Pipeline output** — at the end of each iteration, all `assign` values recorded during that run are collected into a single frame and pushed to the pipeline (CSV file, TCP stream). One iteration = one row in the output.
+2. **Stop conditions** — `stop_when` is evaluated between iterations. `$ITER` reflects the number of completed iterations so far.
+
+For a **sequential** task (no `while` or `if`), the steps run exactly once — that is one iteration. For a **loop** task (`while: true`), each pass through the step list is one iteration. For a **conditional** task (`if: ...`), the steps run at most once, producing zero or one iteration depending on the guard.
+
+### Non-iterating tasks
+
+Set `iter: false` on a task to mark it as setup work that should not count as an iteration:
+
+```yaml
+tasks:
+  - name: Configure
+    iter: false
+    steps:
+      - call: psu.set_range
+        args:
+          range: 10
+  - name: Measure Loop
+    while: "$ITER < 100"
+    steps:
+      - call: psu.measure_voltage
+        assign: measured
+```
+
+A task with `iter: false` does not increment `$ITER` and does not emit a pipeline frame. `$ITER` is still `0` when the first iterating task starts. This is useful for one-time initialization steps (configuring a sensor, enabling outputs, waiting for settling) that precede the main measurement loop.
+
+Set `expected_iterations` at the recipe top level to tell the runtime how many iterations to expect. This enables progress reporting (e.g. progress bars).
+
+```yaml
+expected_iterations: 100
+```
+
+## Expressions
+
+Expressions are used by `compute` and `if`.
+
+Supported syntax:
+
+### Variables
+
+| Item | Meaning | Use | Example |
+| --- | --- | --- | --- |
+| `${name}` | Variable reference. Reads a value from `vars`. | Use recipe variables in `if` and `compute`. | `${target_voltage}` |
+| `$ITER` | Global iteration counter, starting at `0`. | Stop conditions, warm-up logic, periodic logic. | `$ITER >= 20` |
+| `$TASK_IDX` | Zero-based task index in the `tasks` list. | Task-specific branching in shared expressions. | `$TASK_IDX == 1` |
+| `$ELAPSED_MS` | Elapsed runtime in milliseconds since execution start. | Time-based stop/guard conditions. | `$ELAPSED_MS >= 2000` |
+
+### Operators
+
+| Item | Meaning | Use | Example |
+| --- | --- | --- | --- |
+| `+` | Addition. | Numeric sum. | `${a} + ${b}` |
+| `-` | Subtraction. | Numeric difference. | `${measured} - ${target}` |
+| `*` | Multiplication. | Numeric product/scaling. | `${voltage} * 0.1` |
+| `/` | Division. | Numeric ratio/average. | `${sum} / 2` |
+| `>` | Greater-than comparison. | True when left side is greater than right side. | `${temp} > 40` |
+| `<` | Less-than comparison. | True when left side is less than right side. | `${delta} < 0.1` |
+| `>=` | Greater-than-or-equal comparison. | Inclusive upper/lower bound checks. | `$ITER >= 10` |
+| `<=` | Less-than-or-equal comparison. | Inclusive threshold checks. | `$ELAPSED_MS <= 5000` |
+| `==` | Equality comparison. | Exact numeric equality checks. | `$TASK_IDX == 0` |
+| `!=` | Inequality comparison. | Not-equal checks. | `${state} != 0` |
+| `&&` | Logical AND. | True only if both sides are true. | `$ITER > 0 && ${delta} < 0.1` |
+| `\|\|` | Logical OR. | True if either side is true. | `$ELAPSED_MS > 2000 || $ITER > 100` |
+| `!` | Logical NOT. | Invert a condition. | `!(${ok} == 1)` |
+| `( ... )` | Parentheses/grouping. | Control evaluation order. | `(${a} + ${b}) / 2` |
+
+### Functions
+
+| Item | Meaning | Use | Example |
+| --- | --- | --- | --- |
+| `min(x, y)` | Smaller of two values. | Clamp to an upper limit. | `min(${v}, 10)` |
+| `max(x, y)` | Larger of two values. | Clamp to a lower limit. | `max(${v}, 0)` |
+
+All expression math is evaluated as `f64`. A non-zero result is treated as true.
+
+Important distinction:
+
+- Adapter command templates use `{name:type}` placeholders.
+- Recipe expressions use `${name}` variable references.
+
+## Sampling Pipeline
+
+Execution uses a dedicated sampler thread plus an SPSC ring buffer so slow sinks do not block instrument sampling.
+
+- The sampler thread performs instrument I/O and produces task-level result frames.
+- A worker thread drains the ring buffer and performs slower output work.
+- High buffer usage emits warnings.
+- Buffer overflow stops scheduling new work and is reported in the final summary.
+
+Pipeline fields:
+
+```yaml
+pipeline:
+  mode: realtime
+  buffer_size: 8192
+  warn_usage_percent: 90
+  file_path: samples.csv
+  network_host: 127.0.0.1
+  network_port: 9000
+  record: all
+```
+
+Notes:
+
+- `mode` currently selects default behavior such as conservative versus throughput-oriented buffer sizing.
+- `buffer_size` is normalized internally to a power of two.
+- `warn_usage_percent` must be between 1 and 100.
+- `file_path` writes CSV rows using recorded `assign` values.
+- `network_host` and `network_port` stream the same task-level frames as JSON over TCP.
+- `record` can be `all` or an explicit list of `assign` variable names.
+- Relative sink paths are resolved from the recipe file directory.

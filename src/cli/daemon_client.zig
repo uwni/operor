@@ -1,7 +1,8 @@
-//! Talking to operord from the `operor` commands that use it (docs/daemon.md,
-//! section 6.2). On Linux and macOS the service manager starts operord when a
-//! client connects (`operor daemon install`). Windows has no service manager
-//! for Unix sockets, so there `operor` starts operord itself.
+//! Talking to operord from the `operor` commands that use it
+//! (docs/daemon/process.md, section 6.2). On Linux and macOS the service
+//! manager starts operord when a client connects (`operor daemon install`).
+//! Windows has no service manager for Unix sockets, so there `operor` starts
+//! operord itself.
 const std = @import("std");
 const builtin = @import("builtin");
 const operor = @import("operor");

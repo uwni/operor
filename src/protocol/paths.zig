@@ -1,6 +1,6 @@
-//! Where operord keeps its files (docs/daemon.md, section 5.1): the socket
-//! and the lock file in the runtime directory, its log and the runs' records
-//! in directories that persist.
+//! Where operord keeps its files (docs/daemon/protocol.md, section 5.1): the
+//! socket and the lock file in the runtime directory, its log and the runs'
+//! records in directories that persist.
 const std = @import("std");
 const builtin = @import("builtin");
 const known_folders = @import("known_folders");

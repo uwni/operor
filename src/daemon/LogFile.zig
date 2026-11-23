@@ -1,5 +1,5 @@
-//! operord's log file (docs/daemon.md, section 6.5): one line per message,
-//! starting with the time in UTC. When the file would grow beyond
+//! operord's log file (docs/daemon/process.md, section 6.5): one line per
+//! message, starting with the time in UTC. When the file would grow beyond
 //! `max_size`, it is renamed to `operord.log.1`, replacing the previous one,
 //! and a new file is started.
 const LogFile = @This();

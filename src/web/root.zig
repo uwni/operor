@@ -1,5 +1,5 @@
 //! The web UI's server side: the gateway that `operor web` runs between the
-//! browser and operord (docs/daemon.md, section 8.3). The page itself is in
+//! browser and operord (docs/daemon/web-ui.md). The page itself is in
 //! `web/` at the top of the repository.
 const std = @import("std");
 

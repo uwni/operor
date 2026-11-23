@@ -1,6 +1,6 @@
-//! The server of `operor web` (docs/daemon.md, section 8.3): serves the web
-//! UI's files on 127.0.0.1 and connects each WebSocket of the page to
-//! operord, through a connection of its own. JSON-RPC messages pass through
+//! The server of `operor web` (docs/daemon/web-ui.md): serves the web UI's
+//! files on 127.0.0.1 and connects each WebSocket of the page to operord,
+//! through a connection of its own. JSON-RPC messages pass through
 //! unchanged, one WebSocket message per line on operord's socket, so the
 //! page speaks the protocol itself and its sessions end with the WebSocket.
 //!
