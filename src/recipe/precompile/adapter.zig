@@ -9,6 +9,7 @@ const recipe_ir = @import("../compiled.zig");
 const command_mod = @import("../command.zig");
 const instrument_mod = @import("../../instrument.zig");
 const slot_map_mod = @import("slot_map.zig");
+const args_mod = @import("args.zig");
 
 const DiagnosticContext = slot_map_mod.DiagnosticContext;
 
@@ -106,7 +107,7 @@ pub fn compileCommand(
         args[idx] = .{
             .name = entry.name,
             .is_optional = !entry.required,
-            .default = try compileArgDefault(arena, source.args, entry.name),
+            .default = try args_mod.compileArgDefault(arena, source.args, entry.name),
             .format = try compileArgFormat(arena, source.args, entry.name, entry.arg_type, adapter_bool_format, adapter_float_precision, diag, arg_context),
         };
     }
@@ -347,55 +348,6 @@ pub fn mergePlaceholderType(
     if (!std.mem.eql(u8, entry.arg_type, arg_type)) {
         return diag.withContext(context).fail(null, .{ .conflicting_argument_type = {} });
     }
-}
-
-fn compileArgDefault(
-    arena: std.mem.Allocator,
-    source_args: ?std.StringHashMap(adapter_schema.ArgSpec),
-    arg_name: []const u8,
-) !?command_mod.StepArg {
-    const args_map = source_args orelse return null;
-    const spec = args_map.get(arg_name) orelse return null;
-    return if (spec.default) |default_value|
-        try compileAdapterDefaultArg(arena, default_value)
-    else
-        null;
-}
-
-fn compileAdapterDefaultArg(
-    arena: std.mem.Allocator,
-    value: adapter_schema.ArgDefault,
-) !command_mod.StepArg {
-    const expr = @import("../../expr.zig");
-    return switch (value) {
-        .scalar => |scalar| .{ .scalar = try compileAdapterDefaultScalar(arena, scalar) },
-        .list => |items| blk: {
-            const out = try arena.alloc(expr.Expression, items.len);
-            for (items, 0..) |item, idx| {
-                out[idx] = try compileAdapterDefaultScalar(arena, item);
-            }
-            break :blk .{ .list = out };
-        },
-    };
-}
-
-fn compileAdapterDefaultScalar(
-    arena: std.mem.Allocator,
-    value: adapter_schema.ArgDefaultScalar,
-) !@import("../../expr.zig").Expression {
-    return switch (value) {
-        .string => |text| makeLiteralExpr(arena, .{ .push_string = try arena.dupe(u8, text) }),
-        .int => |n| makeLiteralExpr(arena, .{ .push_int = n }),
-        .float => |n| makeLiteralExpr(arena, .{ .push_float = n }),
-        .bool => |b| makeLiteralExpr(arena, .{ .push_bool = b }),
-    };
-}
-
-pub fn makeLiteralExpr(arena: std.mem.Allocator, op: @import("../../expr.zig").Op) !@import("../../expr.zig").Expression {
-    const expr = @import("../../expr.zig");
-    const ops = try arena.alloc(expr.Op, 1);
-    ops[0] = op;
-    return .{ .ops = ops };
 }
 
 pub fn findArgEntryIndex(arg_entries: []const ArgBuildEntry, name: []const u8) ?usize {
