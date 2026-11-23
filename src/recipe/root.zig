@@ -136,4 +136,10 @@ fn writeSteps(log: *std.Io.Writer, steps: []const recipe_ir.Step) !void {
 
 test {
     std.testing.refAllDecls(@This());
+    _ = @import("precompile/adapter_test.zig");
+    _ = @import("precompile/args_test.zig");
+    _ = @import("precompile/expr_compile_test.zig");
+    _ = @import("precompile/pipeline_test.zig");
+    _ = @import("precompile/slot_map_test.zig");
+    _ = @import("precompile/steps_test.zig");
 }
