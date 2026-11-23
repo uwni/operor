@@ -5,6 +5,7 @@ const std = @import("std");
 const protocol = @import("protocol");
 const Connection = @import("../Connection.zig");
 const Runs = @import("../Runs.zig");
+const Record = @import("../Runs/Record.zig");
 const EventLog = @import("../EventLog.zig");
 const pipeline = @import("../../executor/pipeline/root.zig");
 
@@ -20,7 +21,7 @@ pub const RunsFeed = struct {
 };
 
 pub const Subscription = struct {
-    record: *Runs.Record,
+    record: *Record,
     from_seq: u64,
     frames: ?*pipeline.Subscription,
     /// Set once the response to `run.subscribe` is written, so that no
