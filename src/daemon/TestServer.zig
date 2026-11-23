@@ -128,6 +128,28 @@ pub fn writeDryRunRecipe(self: *TestServer) !void {
     );
 }
 
+/// Reads `run.event` notifications until the run's final state and returns
+/// their sequence numbers and types.
+pub fn collectEvents(client: *protocol.Client, arena: std.mem.Allocator) !struct { seqs: []u64, kinds: []std.meta.Tag(protocol.event.Event) } {
+    var seqs: std.ArrayList(u64) = .empty;
+    var kinds: std.ArrayList(std.meta.Tag(protocol.event.Event)) = .empty;
+    while (try client.next(arena)) |notification| {
+        const run_event = switch (notification) {
+            .@"run.event" => |run_event| run_event,
+            else => continue,
+        };
+        const seq = run_event.seq orelse continue;
+        try seqs.append(arena, seq);
+        try kinds.append(arena, run_event.event);
+        if (run_event.event == .state and run_event.event.state.status.isFinal()) break;
+    }
+    return .{ .seqs = seqs.items, .kinds = kinds.items };
+}
+
+/// The kinds of the events that a dry run of the recipe of
+/// `writeDryRunRecipe` reports.
+pub const dry_run_events = [_]std.meta.Tag(protocol.event.Event){ .plan, .state, .task, .dry_run, .dry_run, .dry_run, .summary, .state };
+
 /// The server's Io.
 pub fn serverIo(self: *TestServer) std.Io {
     return self.threaded.io();

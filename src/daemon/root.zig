@@ -11,6 +11,7 @@ test {
     std.testing.refAllDecls(@This());
     _ = @import("Activity.zig");
     _ = @import("Connection.zig");
+    _ = @import("connection_test.zig");
     _ = @import("EventLog.zig");
     _ = @import("Runs.zig");
 }
