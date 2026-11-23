@@ -1,0 +1,214 @@
+//! The REPL's open instruments, each under a name, and the loop that reads
+//! commands and runs them.
+const std = @import("std");
+const tty = @import("../tty.zig");
+const TextRenderer = @import("../executor/TextRenderer.zig");
+const repl_parser = @import("parser.zig");
+const LineEditor = @import("LineEditor.zig");
+const commands = @import("commands.zig");
+const Failure = @import("../repl.zig").Failure;
+
+const repl_whitespace = repl_parser.whitespace;
+const State = repl_parser.State;
+const ParseError = repl_parser.ParseError;
+const parseCommand = repl_parser.parseCommand;
+const executeCommand = commands.executeCommand;
+
+const repl_prompt = tty.styledText("repl> ", .{.aqua});
+
+/// Starts each error the REPL prints.
+pub const err_label = tty.styledText("error:", .{.red});
+
+/// The REPL's open instruments, each under a name, and the selected one.
+pub fn Repl(comptime Backend: type) type {
+    return struct {
+        const Self = @This();
+
+        gpa: std.mem.Allocator,
+        backend: *Backend,
+        connections: std.ArrayList(Connection) = .empty,
+        selected: ?usize = null,
+        /// Number of the next automatic name, `d<n>`.
+        next_id: usize = 1,
+
+        const Connection = struct {
+            name: []u8,
+            resource: []u8,
+            handle: Backend.Handle,
+        };
+
+        pub fn deinit(self: *Self) void {
+            for (self.connections.items) |*connection| self.free(connection);
+            self.connections.deinit(self.gpa);
+            self.* = undefined;
+        }
+
+        pub fn state(self: *const Self) State {
+            if (self.selected != null) return .selected;
+            if (self.connections.items.len > 0) return .connected;
+            return .disconnected;
+        }
+
+        fn selectedName(self: *const Self) ?[]const u8 {
+            const index = self.selected orelse return null;
+            return self.connections.items[index].name;
+        }
+
+        pub fn handle(self: *Self, index: usize) *Backend.Handle {
+            return &self.connections.items[index].handle;
+        }
+
+        /// Opens `resource` under `name`, or else under the next free name
+        /// `d<n>`, and selects it when nothing is selected. Returns the name.
+        pub fn open(self: *Self, arena: std.mem.Allocator, resource: []const u8, name: ?[]const u8) ![]const u8 {
+            try self.connections.ensureUnusedCapacity(self.gpa, 1);
+            const owned_resource = try self.gpa.dupe(u8, resource);
+            errdefer self.gpa.free(owned_resource);
+            var opened = try self.backend.open(arena, resource);
+            errdefer self.backend.close(&opened);
+            const owned_name = if (name) |n| try self.gpa.dupe(u8, n) else try self.automaticName();
+            self.connections.appendAssumeCapacity(.{ .name = owned_name, .resource = owned_resource, .handle = opened });
+            if (self.selected == null) self.selected = self.connections.items.len - 1;
+            return owned_name;
+        }
+
+        /// The next name `d<n>` that no connection has.
+        fn automaticName(self: *Self) ![]u8 {
+            while (true) {
+                const name = try self.gpa.print("d{d}", .{self.next_id});
+                self.next_id += 1;
+                if (self.find(name) == null) return name;
+                self.gpa.free(name);
+            }
+        }
+
+        pub fn close(self: *Self, index: usize) void {
+            if (self.selected) |selected| {
+                if (selected == index) {
+                    self.selected = null;
+                } else if (selected > index) {
+                    self.selected = selected - 1;
+                }
+            }
+            var connection = self.connections.orderedRemove(index);
+            self.free(&connection);
+        }
+
+        fn free(self: *Self, connection: *Connection) void {
+            self.backend.close(&connection.handle);
+            self.gpa.free(connection.name);
+            self.gpa.free(connection.resource);
+        }
+
+        pub fn find(self: *const Self, name: []const u8) ?usize {
+            for (self.connections.items, 0..) |connection, i| {
+                if (std.mem.eql(u8, connection.name, name)) return i;
+            }
+            return null;
+        }
+
+        pub fn findResource(self: *const Self, resource: []const u8) ?usize {
+            for (self.connections.items, 0..) |connection, i| {
+                if (std.mem.eql(u8, connection.resource, resource)) return i;
+            }
+            return null;
+        }
+    };
+}
+
+/// Runs the command prompt loop until EOF or a quit command is received.
+/// When `editor` is non-null, uses interactive line editing via tty;
+/// otherwise falls back to plain line-oriented reading from `reader`.
+pub fn runLoop(
+    gpa: std.mem.Allocator,
+    reader: *std.Io.Reader,
+    out: *std.Io.Writer,
+    repl: anytype,
+    editor: ?*LineEditor,
+) !void {
+    // Holds what one command allocates.
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var running = true;
+    while (running) {
+        _ = arena.reset(.retain_capacity);
+        var prompt_buf: [128]u8 = undefined;
+        const prompt = buildPrompt(repl, &prompt_buf);
+
+        const line: ?[]const u8 = if (editor) |ed|
+            try ed.editLine(prompt)
+        else blk: {
+            try out.writeAll(prompt);
+            try out.flush();
+            break :blk readLine(reader) catch |err| switch (err) {
+                error.ReadFailed => return error.ReadFailed,
+                error.StreamTooLong => {
+                    try out.print(err_label ++ " input line exceeds {d} bytes\n", .{LineEditor.repl_max_line_bytes});
+                    continue;
+                },
+            };
+        };
+
+        const input = line orelse {
+            if (editor == null) try out.writeAll("\n");
+            break;
+        };
+
+        const trimmed = std.mem.trim(u8, input, repl_whitespace);
+        if (trimmed.len == 0) continue;
+
+        const command = parseCommand(trimmed) catch |err| {
+            try printParseError(out, err);
+            continue;
+        };
+
+        running = executeCommand(arena.allocator(), repl, command, reader, out) catch |err| switch (err) {
+            error.Failed => {
+                try printFailure(out, repl.backend.failure);
+                continue;
+            },
+            else => |e| return e,
+        };
+    }
+}
+
+fn buildPrompt(repl: anytype, buf: []u8) []const u8 {
+    if (repl.selectedName()) |name| {
+        return std.mem.print(buf, comptime tty.styledText("repl[{s}]> ", .{.aqua}), .{
+            name,
+        }) catch repl_prompt;
+    }
+    return repl_prompt;
+}
+
+/// Reads one newline-delimited command line from the REPL input stream.
+pub fn readLine(reader: *std.Io.Reader) error{ ReadFailed, StreamTooLong }!?[]const u8 {
+    return reader.takeDelimiter('\n') catch |err| switch (err) {
+        error.ReadFailed => error.ReadFailed,
+        error.StreamTooLong => {
+            _ = reader.discardDelimiterInclusive('\n') catch |discard_err| switch (discard_err) {
+                error.EndOfStream => {},
+                error.ReadFailed => return error.ReadFailed,
+            };
+            return error.StreamTooLong;
+        },
+    };
+}
+
+/// Prints why an operation of the backend failed.
+pub fn printFailure(out: *std.Io.Writer, failure: Failure) !void {
+    switch (failure) {
+        .message => |message| try out.print(err_label ++ " {s}\n", .{message}),
+        .events => |events| for (events) |ev| try TextRenderer.write(out, ev),
+    }
+}
+
+/// Prints a friendly parse error followed by a usage hint.
+fn printParseError(out: *std.Io.Writer, err: ParseError) !void {
+    const message = switch (err) {
+        error.UnknownCommand => "unknown command",
+        error.MissingCommandPayload => "missing command payload",
+        error.UnexpectedCommandPayload => "read does not accept a payload",
+    };
+    try out.print(err_label ++ " {s}; type 'help' for usage\n", .{message});
+}
