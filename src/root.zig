@@ -63,7 +63,7 @@ pub fn preview(
     sink: executor.event.EventSink,
     out: *std.Io.Writer,
 ) !void {
-    var compiled = try Run.precompile(allocator, io, adapter_dir, recipe_path, sink);
+    var compiled = try Run.precompile(allocator, io, adapter_dir, recipe_path, null, sink);
     defer compiled.deinit();
     try recipe.writePreview(&compiled, out);
 }

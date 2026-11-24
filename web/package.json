@@ -11,7 +11,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "uplot": "1.6.32"
+    "@xyflow/svelte": "1.7.1",
+    "uplot": "1.6.32",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.1",

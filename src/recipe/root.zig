@@ -38,17 +38,18 @@ pub fn openAdapterDir(io: std.Io, path: []const u8) !std.Io.Dir {
         std.Io.Dir.cwd().openDir(io, path, .{});
 }
 
-/// Precompiles `recipe_path` against the adapters in `adapter_dir` and hands
-/// diagnostics to `reporter`. Returns `error.Diagnosed` when the recipe has a
-/// fatal diagnostic.
+/// Precompiles `recipe_path`, or `source` when given, against the adapters in
+/// `adapter_dir` and hands diagnostics to `reporter`. Returns
+/// `error.Diagnosed` when the recipe has a fatal diagnostic.
 pub fn precompile(
     allocator: std.mem.Allocator,
     io: std.Io,
     adapter_dir: std.Io.Dir,
     recipe_path: []const u8,
+    source: ?[]const u8,
     reporter: Reporter,
 ) !PrecompiledRecipe {
-    return precompile_mod.precompilePathWithReporter(allocator, io, recipe_path, adapter_dir, reporter) catch |err| switch (err) {
+    return precompile_mod.precompileWithReporter(allocator, io, recipe_path, source, adapter_dir, reporter) catch |err| switch (err) {
         error.AnalysisFail => return error.Diagnosed,
         else => return err,
     };

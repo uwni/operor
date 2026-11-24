@@ -55,7 +55,7 @@
         <tr>
           <td><a href={href({ name: "run", id: run.id })}><code>{run.id}</code></a></td>
           <td title={run.recipe}>
-            {baseName(run.recipe)}
+            <a href={href({ name: "recipe", path: run.recipe, adapters: run.adapter_dir })} title="Open in the flowchart">{baseName(run.recipe)}</a>
             {#if run.dry_run}<span class="tag">dry run</span>{/if}
           </td>
           <td>

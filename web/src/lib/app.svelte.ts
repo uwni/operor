@@ -18,11 +18,18 @@ export const app = $state({
 });
 
 let connection: Rpc | null = null;
+let gatewayToken: string | null = null;
 
 /** The connection to operord; there is one once `start` got the gateway's info. */
 export function rpc(): Rpc {
   if (connection === null) throw new Error("not started");
   return connection;
+}
+
+/** The token, for the gateway's file requests; there is one once `start` got the gateway's info. */
+export function token(): string {
+  if (gatewayToken === null) throw new Error("not started");
+  return gatewayToken;
 }
 
 /** Reads the token, asks the gateway for its info and connects to operord. */
@@ -33,14 +40,14 @@ export async function start(): Promise<void> {
   addEventListener("hashchange", () => {
     if (location.hash.startsWith("#token=")) location.reload();
   });
-  const token = readToken();
-  if (token === null) {
+  const found = readToken();
+  if (found === null) {
     app.problem = "no-token";
     return;
   }
   let info: GatewayInfo | "unauthorized";
   try {
-    info = await fetchInfo(token);
+    info = await fetchInfo(found);
   } catch {
     app.problem = "no-gateway";
     return;
@@ -51,8 +58,9 @@ export async function start(): Promise<void> {
     return;
   }
   app.info = info;
+  gatewayToken = found;
 
-  connection = new Rpc(rpcUrl(token), `operor web ${info.version}`);
+  connection = new Rpc(rpcUrl(found), `operor web ${info.version}`);
   connection.onState = (state) => {
     app.connection = state;
   };

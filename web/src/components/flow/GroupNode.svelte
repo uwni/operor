@@ -1,0 +1,51 @@
+<!-- A task, or the teardown: a frame around its steps, with the task's name,
+     its loop and guard conditions and whether it counts as an iteration. -->
+<script lang="ts">
+  import { Handle, Position, type Node, type NodeProps } from "@xyflow/svelte";
+  import { getEditor, variablesList } from "../../lib/recipe/context";
+  import type { GroupData } from "../../lib/recipe/layout";
+
+  let { data }: NodeProps<Node<GroupData>> = $props();
+  const editor = getEditor();
+  const task = $derived(data.task);
+</script>
+
+<div class="flow-node flow-group" class:flow-task={task !== null} class:flow-has-problem={data.problems.length > 0} title={data.problems.join("\n")}>
+  <Handle type="target" position={Position.Top} id="in" class="flow-order" isConnectable={false} />
+  {#if task}
+    <div class="flow-group-header">
+      <div class="flow-line">
+        <span class="flow-kind">task</span>
+        <input class="nodrag flow-input" value={task.name} onchange={(event) => editor.set([...task.path, "name"], event.currentTarget.value.trim())} />
+        <label class="nodrag flow-kind" title="Counts as an iteration: increments $ITER and writes a frame">
+          <input type="checkbox" checked={task.iter} onchange={(event) => editor.set([...task.path, "iter"], event.currentTarget.checked ? null : false)} />
+          iteration
+        </label>
+      </div>
+      <div class="flow-line">
+        <span class="flow-kind">while</span>
+        <input
+          class="nodrag flow-input"
+          value={task.while ?? ""}
+          list={variablesList}
+          placeholder="once"
+          onchange={(event) => editor.setCondition([...task.path, "while"], event.currentTarget.value)}
+        />
+        <span class="flow-kind">if</span>
+        <input
+          class="nodrag flow-input"
+          value={task.if ?? ""}
+          list={variablesList}
+          placeholder="always"
+          onchange={(event) => editor.setCondition([...task.path, "if"], event.currentTarget.value)}
+        />
+      </div>
+    </div>
+  {:else}
+    <div class="flow-group-header">
+      <div class="flow-line"><span class="flow-kind">teardown</span></div>
+      <div class="flow-line flow-note">runs after the tasks, however they ended</div>
+    </div>
+  {/if}
+  <Handle type="source" position={Position.Bottom} id="out" class="flow-order" isConnectable={false} />
+</div>

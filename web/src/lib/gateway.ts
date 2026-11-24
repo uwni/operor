@@ -67,3 +67,43 @@ export async function fetchInfo(token: string): Promise<GatewayInfo | "unauthori
 export function rpcUrl(token: string): string {
   return `ws://${location.host}/rpc?token=${token}`;
 }
+
+/** A directory as `GET /api/files` lists it: subdirectories first, then recipes and panel files, each by name. */
+export interface Listing {
+  dir: string;
+  /** Null at the root. */
+  parent: string | null;
+  entries: { name: string; directory: boolean }[];
+}
+
+/** Why `operor web` could not list, read or write a file, in its words. */
+export class FileFailure extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "FileFailure";
+  }
+}
+
+async function fileRequest(token: string, path: string, init: { method?: string; body?: string } = {}): Promise<Response> {
+  const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+  if (init.body !== undefined) headers["content-type"] = "text/plain; charset=utf-8";
+  const response = await fetch(path, { ...init, headers, cache: "no-store" });
+  if (!response.ok) throw new FileFailure(response.status, (await response.text()).trim() || `${path} answered ${response.status}`);
+  return response;
+}
+
+export async function listFiles(token: string, dir: string): Promise<Listing> {
+  return (await (await fileRequest(token, `/api/files?dir=${encodeURIComponent(dir)}`)).json()) as Listing;
+}
+
+export async function readFile(token: string, path: string): Promise<string> {
+  return (await fileRequest(token, `/api/file?path=${encodeURIComponent(path)}`)).text();
+}
+
+/** Replaces the file at `path` with `text`, or creates it. */
+export async function writeFile(token: string, path: string, text: string): Promise<void> {
+  await fileRequest(token, `/api/file?path=${encodeURIComponent(path)}`, { method: "PUT", body: text });
+}

@@ -3,6 +3,8 @@
   import ConnectionStatus from "./components/ConnectionStatus.svelte";
   import { app, start } from "./lib/app.svelte";
   import { route } from "./lib/route.svelte";
+  import Editor from "./routes/Editor.svelte";
+  import Recipes from "./routes/Recipes.svelte";
   import RunDetail from "./routes/RunDetail.svelte";
   import RunList from "./routes/RunList.svelte";
 
@@ -15,11 +17,12 @@
   <a class="brand" href="#/">operor</a>
   <nav>
     <a href="#/" class:active={route.current.name === "runs" || route.current.name === "run"}>Runs</a>
+    <a href="#/recipes" class:active={route.current.name === "recipes" || route.current.name === "recipe"}>Recipes</a>
   </nav>
   <ConnectionStatus />
 </header>
 
-<main>
+<main class:full={route.current.name === "recipe"}>
   {#if app.problem === "no-token" || app.problem === "wrong-token"}
     <section class="panel problem">
       <h2>{app.problem === "no-token" ? "This page needs its token" : "The token is not valid any more"}</h2>
@@ -33,9 +36,17 @@
       <h2>operor web is not running</h2>
       <p>Start it with <code>operor web</code> and open the address it prints.</p>
     </section>
+  {:else if app.info === null}
+    <p class="muted">Connecting…</p>
   {:else if route.current.name === "run"}
     {#key route.current.id}
       <RunDetail id={route.current.id} />
+    {/key}
+  {:else if route.current.name === "recipes"}
+    <Recipes dir={route.current.dir} />
+  {:else if route.current.name === "recipe"}
+    {#key route.current.path}
+      <Editor path={route.current.path} adapters={route.current.adapters} />
     {/key}
   {:else}
     <RunList />
@@ -76,6 +87,11 @@
     padding: 20px 24px;
     max-width: 1400px;
     margin: 0 auto;
+  }
+
+  main.full {
+    padding: 0;
+    max-width: none;
   }
 
   .problem {

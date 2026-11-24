@@ -176,3 +176,57 @@ test "a WebSocket needs the token and the page's origin, and its operord connect
         try std.testing.io.sleep(.fromMilliseconds(10), .awake);
     }
 }
+
+test "with the token the page lists directories and reads and writes recipes, and nothing else" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var t: TestServer = undefined;
+    try t.init();
+    defer t.deinit();
+    try t.start(null);
+    defer t.stop() catch |err| std.debug.panic("server failed: {s}", .{@errorName(err)});
+    var g: TestGateway = undefined;
+    try g.start(&t);
+    defer g.stop();
+    const host = g.gateway.hosts[0];
+    const token: []const u8 = &g.gateway.token;
+
+    try t.workspace.writeFile("recipes/a.yaml", "tasks: []\n");
+    try t.workspace.writeFile("recipes/notes.txt", "not a recipe");
+    try t.workspace.writeFile("recipes/.hidden.yaml", "tasks: []\n");
+    try t.workspace.writeFile("recipes/with space/x.yaml", "tasks: []\n");
+    try t.workspace.makePath("recipes/sub");
+    const recipes = try t.path(arena, "recipes");
+    const encoded = try std.mem.replaceOwned(u8, arena, recipes, " ", "%20");
+
+    const listing = try g.roundTrip(arena, "GET /api/files?dir={s} HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ encoded, host, token });
+    try std.testing.expect(std.mem.startsWith(u8, listing, "HTTP/1.1 200"));
+    try std.testing.expect(std.mem.indexOf(u8, listing, "\"entries\":[{\"name\":\"sub\",\"directory\":true},{\"name\":\"with space\",\"directory\":true},{\"name\":\"a.yaml\",\"directory\":false}]") != null);
+    try std.testing.expect(std.mem.indexOf(u8, listing, try std.fmt.allocPrint(arena, "\"parent\":\"{s}\"", .{std.fs.path.dirname(recipes).?})) != null);
+    const inner = try g.roundTrip(arena, "GET /api/files?dir={s}/with%20space HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ encoded, host, token });
+    try std.testing.expect(std.mem.indexOf(u8, inner, "{\"name\":\"x.yaml\",\"directory\":false}") != null);
+
+    const read = try g.roundTrip(arena, "GET /api/file?path={s}/a.yaml HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ encoded, host, token });
+    try std.testing.expect(std.mem.startsWith(u8, read, "HTTP/1.1 200"));
+    try std.testing.expect(std.mem.endsWith(u8, read, "\r\n\r\ntasks: []\n"));
+
+    const recipe = "tasks:\n  - name: new\n    steps: []\n";
+    const written = try g.roundTrip(arena, "PUT /api/file?path={s}/b.yaml HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}", .{ encoded, host, token, recipe.len, recipe });
+    try std.testing.expect(std.mem.startsWith(u8, written, "HTTP/1.1 204"));
+    const on_disk = try t.workspace.readFileAlloc(arena, "recipes/b.yaml", 1024);
+    try std.testing.expectEqualStrings(recipe, on_disk);
+
+    // Other files, relative paths and requests without the token are refused.
+    const other = try g.roundTrip(arena, "PUT /api/file?path={s}/notes.txt HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx", .{ encoded, host, token });
+    try std.testing.expect(std.mem.startsWith(u8, other, "HTTP/1.1 403"));
+    const secret = try g.roundTrip(arena, "GET /api/file?path={s}/notes.txt HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ encoded, host, token });
+    try std.testing.expect(std.mem.startsWith(u8, secret, "HTTP/1.1 403"));
+    const relative = try g.roundTrip(arena, "GET /api/files?dir=recipes HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ host, token });
+    try std.testing.expect(std.mem.startsWith(u8, relative, "HTTP/1.1 400"));
+    const missing = try g.roundTrip(arena, "GET /api/file?path={s}/none.yaml HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ encoded, host, token });
+    try std.testing.expect(std.mem.startsWith(u8, missing, "HTTP/1.1 404"));
+    const anonymous = try g.roundTrip(arena, "PUT /api/file?path={s}/b.yaml HTTP/1.1\r\nHost: {s}\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx", .{ encoded, host });
+    try std.testing.expect(std.mem.startsWith(u8, anonymous, "HTTP/1.1 401"));
+    try std.testing.expectEqualStrings(recipe, try t.workspace.readFileAlloc(arena, "recipes/b.yaml", 1024));
+}

@@ -90,7 +90,8 @@ pub const ArgSpec = struct {
     false_text: ?[]const u8 = null,
     separator: ?[]const u8 = null,
     precision: ?u8 = null,
-    options: ?std.StringHashMap([]const u8) = null,
+    /// In the order the adapter declares them.
+    options: ?std.array_hash_map.String([]const u8) = null,
     default: ?ArgDefault = null,
 
     pub const serde = .{

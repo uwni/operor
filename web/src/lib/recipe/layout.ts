@@ -1,0 +1,266 @@
+// Where the flowchart puts each task and step. The structure decides it
+// (docs/daemon/web-ui-pages.md, 8.3.5): tasks from top to bottom, a task's
+// steps from top to bottom, a parallel group's steps side by side. Nothing
+// is placed by hand, so no positions need saving; moving a node changes the
+// order instead.
+import type { Edge, Node } from "@xyflow/svelte";
+import type { CommandInfo } from "../protocol.gen";
+import { nodeId, stepRefs, type Path, type Recipe, type Step, type Task } from "./model";
+
+export const sizes = {
+  stepWidth: 280,
+  header: 34,
+  row: 30,
+  padding: 10,
+  stepGap: 28,
+  groupPadding: 16,
+  /** Two lines: the name, then the conditions. */
+  groupHeader: 64,
+  taskGap: 56,
+  /** Room in an empty task or group to drop its first step. */
+  empty: 56,
+} as const;
+
+export interface StepData extends Record<string, unknown> {
+  step: Step;
+  /** The adapter's command a `call` step calls, when the adapter has it. */
+  command: CommandInfo | null;
+  /** The arguments shown, in order: the command's, then any the command lacks. */
+  args: string[];
+  problems: string[];
+}
+
+export interface GroupData extends Record<string, unknown> {
+  /** Null for the teardown. */
+  task: Task | null;
+  /** The step list inside, e.g. ["tasks", 0, "steps"]. */
+  list: Path;
+  problems: string[];
+}
+
+/** A step list with its place on the canvas, to find where a dropped step goes. */
+export interface DropList {
+  list: Path;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Side by side, as a parallel group's steps are. */
+  horizontal: boolean;
+  /** Where each step's middle is, along the list's direction. */
+  middles: number[];
+}
+
+export interface Layout {
+  nodes: Node[];
+  edges: Edge[];
+  lists: DropList[];
+}
+
+/** The command `call` names (`instrument.command`), found through the instrument's adapter. */
+export type CommandLookup = (call: string) => CommandInfo | null;
+
+interface Box {
+  width: number;
+  height: number;
+}
+
+export function layoutRecipe(recipe: Recipe, lookup: CommandLookup, problems: Map<string, string[]>): Layout {
+  const nodes: Node[] = [];
+  const edges: Edge[] = [];
+  const lists: DropList[] = [];
+  const problemsOf = (path: Path) => problems.get(nodeId(path)) ?? [];
+
+  // Measures a step and adds its nodes, at `x`, `y` within its parent.
+  const addStep = (step: Step, parent: string, x: number, y: number, absX: number, absY: number): Box => {
+    const id = nodeId(step.path);
+    if (step.kind === "parallel") {
+      const list = [...step.path, "parallel"];
+      const inner = layoutList(step.steps, list, id, true, absX, absY);
+      const box = groupBox(inner, false);
+      nodes.splice(inner.firstNode, 0, {
+        id,
+        type: "parallel",
+        parentId: parent,
+        position: { x, y },
+        width: box.width,
+        height: box.height,
+        data: { step, command: null, args: [], problems: problemsOf(step.path) } satisfies StepData,
+      });
+      return box;
+    }
+    const command = step.kind === "call" ? lookup(step.call) : null;
+    const args = step.kind === "call" ? argNames(step, command) : [];
+    const box = { width: sizes.stepWidth, height: stepHeight(step, command, args) };
+    nodes.push({
+      id,
+      type: step.kind,
+      parentId: parent,
+      position: { x, y },
+      width: box.width,
+      height: box.height,
+      data: { step, command, args, problems: problemsOf(step.path) } satisfies StepData,
+    });
+    return box;
+  };
+
+  // Lays out a step list inside the group `parent`, whose top left corner is
+  // at `absX`, `absY` on the canvas.
+  const layoutList = (steps: Step[], list: Path, parent: string, horizontal: boolean, absX: number, absY: number) => {
+    const firstNode = nodes.length;
+    let along = 0;
+    let across = 0;
+    const middles: number[] = [];
+    steps.forEach((step, index) => {
+      if (index > 0) along += sizes.stepGap;
+      const x = sizes.groupPadding + (horizontal ? along : 0);
+      const y = sizes.groupHeader + (horizontal ? 0 : along);
+      const box = addStep(step, parent, x, y, absX + x, absY + y);
+      middles.push(horizontal ? absX + x + box.width / 2 : absY + y + box.height / 2);
+      along += horizontal ? box.width : box.height;
+      across = Math.max(across, horizontal ? box.height : box.width);
+      if (index > 0 && !horizontal) {
+        const previous = steps[index - 1]!;
+        edges.push({ id: `order:${nodeId(previous.path)}`, source: nodeId(previous.path), sourceHandle: "out", target: nodeId(step.path), targetHandle: "in", class: "order", selectable: false, deletable: false });
+      }
+    });
+    const content = horizontal ? { width: along, height: across } : { width: across, height: along };
+    lists.push({ list, x: absX, y: absY, width: 0, height: 0, horizontal, middles });
+    return { firstNode, content, listIndex: lists.length - 1 };
+  };
+
+  const groupBox = (inner: { content: Box; listIndex: number }, wide: boolean): Box => {
+    const minWidth = sizes.stepWidth + 2 * sizes.groupPadding;
+    const width = Math.max(inner.content.width + 2 * sizes.groupPadding, wide ? minWidth + 40 : minWidth);
+    const height = sizes.groupHeader + (inner.content.height || sizes.empty) + sizes.groupPadding;
+    const drop = lists[inner.listIndex]!;
+    drop.width = width;
+    drop.height = height;
+    return { width, height };
+  };
+
+  let y = 0;
+  const groups: { id: string; list: Path; task: Task | null }[] = recipe.tasks.map((task) => ({ id: nodeId(task.path), list: [...task.path, "steps"], task }));
+  if (recipe.teardown.length > 0) groups.push({ id: "teardown", list: ["teardown"], task: null });
+  groups.forEach((group, index) => {
+    const steps = group.task ? group.task.steps : recipe.teardown;
+    const firstNode = nodes.length;
+    const inner = layoutList(steps, group.list, group.id, false, 0, y);
+    const box = groupBox(inner, true);
+    nodes.splice(firstNode, 0, {
+      id: group.id,
+      type: group.task ? "task" : "teardown",
+      position: { x: 0, y },
+      width: box.width,
+      height: box.height,
+      draggable: group.task !== null,
+      data: { task: group.task, list: group.list, problems: group.task ? problemsOf(group.task.path) : [] } satisfies GroupData,
+    });
+    if (index > 0) {
+      const previous = groups[index - 1]!;
+      edges.push({ id: `order:${previous.id}`, source: previous.id, sourceHandle: "out", target: group.id, targetHandle: "in", class: "order", selectable: false, deletable: false });
+    }
+    y += box.height + sizes.taskGap;
+  });
+
+  edges.push(...variableEdges(recipe, lookup));
+  return { nodes, edges, lists };
+}
+
+/** The arguments a call step shows: the command's, in order, then those the recipe gives that the command lacks. */
+function argNames(step: Extract<Step, { kind: "call" }>, command: CommandInfo | null): string[] {
+  const names = command ? command.args.map((arg) => arg.name) : [];
+  for (const name of Object.keys(step.args)) if (!names.includes(name)) names.push(name);
+  return names;
+}
+
+/**
+ * The fields of a call's result that get rows of their own: none when the
+ * command reads nothing (and the step assigns nothing), "" for a whole
+ * result, and a row for the variable plus one per field for an object.
+ */
+export function resultRows(step: Extract<Step, { kind: "call" }>, command: CommandInfo | null): string[] {
+  const read = command?.read ?? null;
+  if (read !== null && "object" in read) return ["", ...read.object.map((field) => field.name)];
+  return read !== null || step.assign !== null ? [""] : [];
+}
+
+function stepHeight(step: Step, command: CommandInfo | null, args: string[]): number {
+  let rows = 1;
+  if (step.kind === "call") rows = Math.max(1, args.length + resultRows(step, command).length);
+  if (step.kind === "compute") rows = 2;
+  if (step.kind !== "invalid" && step.kind !== "parallel" && step.if !== null) rows += 1;
+  return sizes.header + rows * sizes.row + sizes.padding;
+}
+
+/**
+ * Dashed edges from each step that assigns a variable to the steps that read
+ * it: to the argument's handle, or to the step's handle for expressions. A
+ * field of an object result, `${label.field}`, comes from the field's handle
+ * of the step that assigns `label`.
+ */
+function variableEdges(recipe: Recipe, lookup: CommandLookup): Edge[] {
+  const assigners = new Map<string, Step[]>();
+  const steps: Step[] = [];
+  const collect = (list: Step[]) => {
+    for (const step of list) {
+      steps.push(step);
+      if ((step.kind === "call" || step.kind === "compute") && step.assign) {
+        assigners.set(step.assign, [...(assigners.get(step.assign) ?? []), step]);
+      }
+      if (step.kind === "parallel") collect(step.steps);
+    }
+  };
+  for (const task of recipe.tasks) collect(task.steps);
+  collect(recipe.teardown);
+
+  const edges: Edge[] = [];
+  const seen = new Set<string>();
+  const sources = (name: string): { step: Step; handle: string }[] => {
+    const whole = (assigners.get(name) ?? []).map((step) => ({ step, handle: "result" }));
+    const dot = name.indexOf(".");
+    if (dot < 0) return whole;
+    const field = name.slice(dot + 1);
+    const fields = (assigners.get(name.slice(0, dot)) ?? []).filter((step) => {
+      const read = step.kind === "call" ? (lookup(step.call)?.read ?? null) : null;
+      return read !== null && "object" in read && read.object.some((item) => item.name === field);
+    });
+    return [...whole, ...fields.map((step) => ({ step, handle: `result:${field}` }))];
+  };
+  for (const step of steps) {
+    for (const ref of stepRefs(step)) {
+      for (const source of sources(ref.name)) {
+        if (source.step === step) continue;
+        const targetHandle = ref.arg === null ? "refs" : `arg:${ref.arg}`;
+        const id = `var:${nodeId(source.step.path)}>${nodeId(step.path)}:${targetHandle}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        edges.push({ id, source: nodeId(source.step.path), sourceHandle: source.handle, target: nodeId(step.path), targetHandle, class: "variable", label: ref.name, selectable: false, deletable: false });
+      }
+    }
+  }
+  return edges;
+}
+
+/**
+ * Where a step dropped at `point` (canvas coordinates) goes: the innermost
+ * step list under it and the index within it, or null when it is under no
+ * list. `exclude` leaves out a list, such as the one inside the parallel
+ * group being moved.
+ */
+export function dropTarget(layout: Layout, point: { x: number; y: number }, exclude?: Path): { list: Path; index: number } | null {
+  let best: DropList | null = null;
+  for (const list of layout.lists) {
+    if (exclude && startsWith(list.list, exclude)) continue;
+    const inside = point.x >= list.x && point.x <= list.x + list.width && point.y >= list.y && point.y <= list.y + list.height;
+    // A list inside another is smaller than it.
+    if (inside && (best === null || list.width * list.height < best.width * best.height)) best = list;
+  }
+  if (best === null) return null;
+  const along = best.horizontal ? point.x : point.y;
+  return { list: best.list, index: best.middles.filter((middle) => middle < along).length };
+}
+
+function startsWith(path: Path, prefix: Path): boolean {
+  return prefix.length <= path.length && prefix.every((key, i) => key === path[i]);
+}

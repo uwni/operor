@@ -10,7 +10,8 @@ arena: std.heap.ArenaAllocator,
 path: []const u8,
 meta: schema.AdapterMeta,
 instrument: schema.InstrumentSpec,
-commands: std.StringHashMap(Command),
+/// In the order the adapter declares them.
+commands: std.array_hash_map.String(Command),
 /// Suffix appended to every write command (e.g. "\n", "\r\n").
 /// Empty string means no write termination. Owned by the adapter arena.
 write_termination: []const u8,

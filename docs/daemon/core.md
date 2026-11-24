@@ -57,7 +57,7 @@ pub fn unsubscribeFrames(run: *Run, subscription: *Subscription) void;
 
 ## 4.4 诊断
 
-- `recipe.precompile` 接收一个 `Reporter`。`Run.precompile` 打开适配器目录并预编译，打不开目录时发 `setup_error` 事件，recipe 的问题经 `DiagnosticEvents` 发成 `diagnostic` 事件。`Run.init`、`operor run --preview` 和 operord 的 `recipe.preview` 都走这条路；原来接收 writer 的 `precompilePathFromAdapterDir` 已删除。
+- `recipe.precompile` 接收 recipe 的路径、可选的内容（`source`，编辑器检查还没保存的内容时给出）和一个 `Reporter`。`Run.precompile` 打开适配器目录并预编译，打不开目录时发 `setup_error` 事件，recipe 的问题经 `DiagnosticEvents` 发成 `diagnostic` 事件。`Run.init`、`operor run --preview` 和 operord 的 `recipe.preview` 都走这条路；原来接收 writer 的 `precompilePathFromAdapterDir` 已删除。
 - 事件引用的是预编译期间的内存，需要保留的 sink 用 `Event.clone` 复制。
 - 诊断的文本格式抽成了 `diagnostic.write`，原来的 `Diagnostics` 和渲染器共用。
 - 诊断的数据类型（`Diagnostic`、`Message` 等）在第 2 步移到了 `src/protocol/diagnostic.zig`，`src/diagnostic.zig` 重新导出它们并保留 `Reporter` 和渲染。JSON 里是完整的结构：严重级别、任务和步骤序号、仪器/适配器/命令/参数/变量名、出错的源码片段、片段内的字节范围（`span`）、消息种类（`message.kind`）及其参数。客户端用和 `operor run` 相同的代码渲染。

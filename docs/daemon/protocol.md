@@ -60,7 +60,8 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 | `daemon.status` | — | `version`、`protocol`、`pid`、`started_at`、`active_runs`、`clients`、`log_file` | 不要求 `hello` |
 | `daemon.shutdown` | `cancel_runs`（默认 false） | `{}` | 不要求 `hello`。有进行中的运行且 `cancel_runs` 为 false 时返回 `run_active`；响应发出后 operord 开始关闭 |
 | `resources.list` | — | `resources` | VISA 资源地址；加载不了 VISA 时返回 `setup_failed` |
-| `recipe.preview` | `adapter_dir`、`recipe` | `text`、`events` | 对应 `operor run --preview`；`events` 是预编译时的警告 |
+| `adapters.describe` | `adapter_dir` | `adapters`、`events` | 目录里每个 adapter（`.yaml`、`.toml`，按文件名）的说明、版本、厂商、型号和命令。命令按 adapter 里的顺序，参数按在模板里出现的顺序，带类型、能否省略、默认值和 `option` 的选项，还有 `read` 的形状。解析不了的 adapter、预编译会拒绝的命令不列出，诊断放在 `events`；目录打不开时返回 `setup_failed` |
+| `recipe.preview` | `adapter_dir`、`recipe`、`source`（可选） | `text`、`events` | 对应 `operor run --preview`；给出 `source` 时编译这段内容而不读文件，`recipe` 仍用来解析相对路径和标注诊断，编辑器用它检查还没保存的内容；`events` 是预编译时的警告 |
 | `run.start` | `adapter_dir`、`recipe`、`dry_run`（默认 false） | `run` | 准备失败时返回 `setup_failed`，原因在 `error.data.events` |
 | `run.list` | — | `runs` | 每项是 `id`、`status`、`adapter_dir`、`recipe`、`dry_run`、`created_at`、`finished_at`、`err` |
 | `run.get` | `run` | `run`、`columns`、`frame_count`、`latest_frame`、`summary` | `summary` 在运行结束后才有 |

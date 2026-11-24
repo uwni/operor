@@ -56,7 +56,7 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
 
     const resource_manager: ?*visa.ResourceManager = if (spec.dry_run) null else try loadVisa(env, sink);
 
-    run.compiled = try precompile(allocator, env.io, spec.adapter_dir, spec.recipe_path, sink);
+    run.compiled = try precompile(allocator, env.io, spec.adapter_dir, spec.recipe_path, null, sink);
     errdefer run.compiled.deinit();
 
     run.instruments = try allocator.alloc(session.InstrumentRuntime, run.compiled.instruments.count());
@@ -245,12 +245,14 @@ pub fn loadVisa(env: *Env, sink: event.EventSink) !*visa.ResourceManager {
 
 /// Precompiles a recipe the way `init` does: an adapter directory that cannot
 /// be opened is reported as a `setup_error` event and recipe problems as
-/// `diagnostic` events, followed by `error.Diagnosed`.
+/// `diagnostic` events, followed by `error.Diagnosed`. `source`, when given,
+/// is the recipe's content, compiled instead of the file at `recipe_path`.
 pub fn precompile(
     allocator: std.mem.Allocator,
     io: std.Io,
     adapter_dir_path: []const u8,
     recipe_path: []const u8,
+    source: ?[]const u8,
     sink: event.EventSink,
 ) !recipe_mod.PrecompiledRecipe {
     const adapter_dir = recipe_mod.openAdapterDir(io, adapter_dir_path) catch |err| {
@@ -260,7 +262,7 @@ pub fn precompile(
     defer adapter_dir.close(io);
 
     var diagnostics: event.DiagnosticEvents = .{ .sink = sink, .file_path = recipe_path };
-    return recipe_mod.precompile(allocator, io, adapter_dir, recipe_path, diagnostics.reporter());
+    return recipe_mod.precompile(allocator, io, adapter_dir, recipe_path, source, diagnostics.reporter());
 }
 
 /// Claims the recipe's instruments in the process's registry, as `owner`.

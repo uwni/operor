@@ -65,7 +65,7 @@ It serves a page on `127.0.0.1`, opens it in your default browser, and keeps run
 - Only this computer can reach the page. `operor web` prints the page's address, which ends with a token made at every start; the page works only with the token, so other users of the computer and other web pages cannot use it. Open the printed address again after restarting `operor web`.
 - `--port` picks the port; by default the system picks a free one. `--no-browser` only prints the address.
 - The plot shows the frames produced while the page is open. All data are in the file the recipe writes (`pipeline.file_path`).
-- Editing recipes as flowcharts and controlling single instruments are planned; see sections 8.3.5 and 8.3.6 of [the design](daemon/web-ui-pages.md).
+- Recipes can be edited as flowcharts: open Recipes in the page, choose or create one, and save, dry-run or run it from there ([the design](daemon/web-ui-pages.md), section 8.3.5). Controlling single instruments is planned (section 8.3.6).
 
 > [!WARNING]
 > Prevent your device from sleeping during experiments while running a recipe. Unexpected sleep can interrupt a running workflow; for example, on macOS you can use `caffeinate` to keep the system awake.

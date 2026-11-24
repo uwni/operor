@@ -1,0 +1,228 @@
+import { describe, expect, test } from "vitest";
+import example from "../../../../test-data/recipes/phase_power.yaml?raw";
+import type { CommandInfo } from "../protocol.gen";
+import { connectResult, conditionValue, insertStep, insertTask, moveStep, parseInput, remove, setValue } from "./edit";
+import { dropTarget, layoutRecipe, sizes } from "./layout";
+import { allSteps, parseRecipe, printRecipe, readRecipe, variableOf, variableRefs } from "./model";
+
+const commented = `# Sweeps the supply.
+instruments:
+  psu:
+    adapter: psu.yaml # the bench supply
+    resource: "USB0::1::INSTR"
+pipeline:
+  record: all
+vars:
+  v: 0
+tasks:
+  # Configure first.
+  - name: Setup
+    iter: false
+    steps:
+      - call: psu.set_voltage
+        args:
+          voltage: 1.5
+          channels: [1, 2]
+  - name: Loop
+    while: true
+    steps:
+      - call: psu.measure
+        assign: v
+      - parallel:
+          - sleep_ms: 10
+          - compute: "\${v} * 2"
+            assign: v
+`;
+
+const setVoltage: CommandInfo = {
+  name: "set_voltage",
+  description: null,
+  args: [
+    { name: "voltage", type: "float", optional: false, default: null, options: [] },
+    { name: "channels", type: "list", optional: false, default: null, options: [] },
+  ],
+  read: null,
+};
+const measure: CommandInfo = { name: "measure", description: null, args: [], read: { scalar: "float" } };
+const lookup = (call: string) => (call === "psu.set_voltage" ? setVoltage : call === "psu.measure" ? measure : null);
+
+describe("the document", () => {
+  test("the example recipe comes back unchanged", () => {
+    const doc = parseRecipe(example);
+    expect(doc.errors).toEqual([]);
+    expect(printRecipe(doc)).toBe(example);
+  });
+
+  test("edits change only what they are about, comments stay", () => {
+    const doc = parseRecipe(commented);
+    setValue(doc, ["tasks", 0, "steps", 0, "args", "voltage"], 2.5);
+    insertStep(doc, ["tasks", 0, "steps"], 1, { kind: "sleep" });
+    const out = printRecipe(doc);
+    expect(out).toContain("# Sweeps the supply.\n");
+    expect(out).toContain("adapter: psu.yaml # the bench supply\n");
+    expect(out).toContain("  # Configure first.\n");
+    expect(out).toContain("          voltage: 2.5\n          channels: [1, 2]\n      - sleep_ms: 100\n");
+    // Everything after the edits is as it was.
+    expect(out.slice(out.indexOf("  - name: Loop"))).toBe(commented.slice(commented.indexOf("  - name: Loop")));
+  });
+
+  test("removing the last argument removes `args`, and lists are written as flow lists", () => {
+    const doc = parseRecipe(commented);
+    setValue(doc, ["tasks", 0, "steps", 0, "args", "voltage"], null);
+    setValue(doc, ["tasks", 0, "steps", 0, "args", "channels"], [3]);
+    expect(printRecipe(doc)).toContain("args:\n          channels: [3]\n");
+    setValue(doc, ["tasks", 0, "steps", 0, "args", "channels"], "");
+    expect(printRecipe(doc)).toContain("      - call: psu.set_voltage\n  - name: Loop");
+  });
+
+  test("steps move within a list and between lists, tasks are inserted and removed", () => {
+    const doc = parseRecipe(commented);
+    moveStep(doc, ["tasks", 1, "steps", 0], ["tasks", 1, "steps"], 2);
+    expect(readRecipe(doc).tasks[1]!.steps.map((step) => step.kind)).toEqual(["parallel", "call"]);
+    moveStep(doc, ["tasks", 1, "steps", 1], ["tasks", 0, "steps"], 0);
+    expect(readRecipe(doc).tasks[0]!.steps.map((step) => step.kind === "call" && step.call)).toEqual(["psu.measure", "psu.set_voltage"]);
+    insertTask(doc, 2, "Cool down");
+    remove(doc, ["tasks", 0]);
+    expect(readRecipe(doc).tasks.map((task) => task.name)).toEqual(["Loop", "Cool down"]);
+    expect(printRecipe(doc)).toContain("  - name: Cool down\n    steps: []\n");
+  });
+
+  test("connecting a result declares a variable for it and refers to it", () => {
+    const doc = parseRecipe(commented);
+    insertStep(doc, ["tasks", 1, "steps"], 2, { kind: "call", call: "psu.measure" });
+    const recipe = readRecipe(doc);
+    const source = recipe.tasks[1]!.steps[2]!;
+    const name = connectResult(doc, recipe, source, measure.read, null, ["tasks", 0, "steps", 0], "voltage");
+    expect(name).toBe("measure");
+    const after = readRecipe(doc);
+    expect(after.vars).toContainEqual({ name: "measure", value: 0 });
+    expect(after.tasks[0]!.steps[0]).toMatchObject({ args: { voltage: "${measure}" } });
+    expect(after.tasks[1]!.steps[2]).toMatchObject({ assign: "measure" });
+    // References are quoted, as hand-written recipes quote them.
+    expect(printRecipe(doc)).toContain('          voltage: "${measure}"\n');
+  });
+});
+
+describe("the model", () => {
+  test("reads tasks, steps and the sections the side panel edits", () => {
+    const recipe = readRecipe(parseRecipe(commented));
+    expect(recipe.instruments).toEqual([{ name: "psu", adapter: "psu.yaml", resource: "USB0::1::INSTR" }]);
+    expect(recipe.tasks.map((task) => [task.name, task.iter, task.while])).toEqual([
+      ["Setup", false, null],
+      ["Loop", true, "true"],
+    ]);
+    const parallel = recipe.tasks[1]!.steps[1]!;
+    expect(parallel.kind).toBe("parallel");
+    expect(allSteps(recipe).map((step) => step.path.join("."))).toEqual([
+      "tasks.0.steps.0",
+      "tasks.1.steps.0",
+      "tasks.1.steps.1",
+      "tasks.1.steps.1.parallel.0",
+      "tasks.1.steps.1.parallel.1",
+    ]);
+  });
+
+  test("variable references and what the user types", () => {
+    expect(variableRefs("${a} + ${b} - ${a}")).toEqual(["a", "b"]);
+    expect(variableOf("${v}")).toBe("v");
+    expect(variableOf("x${v}")).toBeNull();
+    expect(parseInput("1, 2, ${n}", "list")).toEqual([1, 2, "${n}"]);
+    expect(parseInput("1.5", "float")).toBe(1.5);
+    expect(parseInput("ON", "string")).toBe("ON");
+    expect(parseInput(" ", "int")).toBeNull();
+    expect(conditionValue(" true ")).toBe(true);
+    expect(conditionValue("$ITER < 3")).toBe("$ITER < 3");
+  });
+});
+
+describe("the layout", () => {
+  test("steps go top to bottom, parallel steps side by side, and nothing overlaps", () => {
+    const recipe = readRecipe(parseRecipe(commented));
+    const layout = layoutRecipe(recipe, lookup, new Map([["tasks.1.steps.0", ["problem"]]]));
+    const node = (id: string) => layout.nodes.find((n) => n.id === id)!;
+
+    const first = node("tasks.1.steps.0");
+    const parallel = node("tasks.1.steps.1");
+    expect(parallel.position.y).toBeGreaterThanOrEqual(first.position.y + first.height! + sizes.stepGap);
+    const left = node("tasks.1.steps.1.parallel.0");
+    const right = node("tasks.1.steps.1.parallel.1");
+    expect(left.parentId).toBe("tasks.1.steps.1");
+    expect(right.position.y).toBe(left.position.y);
+    expect(right.position.x).toBeGreaterThanOrEqual(left.position.x + left.width! + sizes.stepGap);
+    expect(node("tasks.1").position.y).toBeGreaterThanOrEqual(node("tasks.0").height! + sizes.taskGap);
+    expect(first.data.problems).toEqual(["problem"]);
+    // Parents come before their children, as Svelte Flow needs.
+    for (const [index, n] of layout.nodes.entries()) {
+      if (n.parentId) expect(layout.nodes.findIndex((p) => p.id === n.parentId)).toBeLessThan(index);
+    }
+
+    // The call shows a row for each of its command's arguments.
+    expect(node("tasks.0.steps.0").height).toBe(sizes.header + 2 * sizes.row + sizes.padding);
+    expect(layout.edges.map((edge) => edge.id)).toContain("order:tasks.0");
+    expect(layout.edges.find((edge) => edge.class === "variable")).toMatchObject({
+      source: "tasks.1.steps.0",
+      target: "tasks.1.steps.1.parallel.1",
+      targetHandle: "refs",
+      label: "v",
+    });
+  });
+
+  test("a dropped step goes into the innermost list under it, before the steps below it", () => {
+    const recipe = readRecipe(parseRecipe(commented));
+    const layout = layoutRecipe(recipe, lookup, new Map());
+    const loop = layout.nodes.find((n) => n.id === "tasks.1")!;
+    const parallel = layout.nodes.find((n) => n.id === "tasks.1.steps.1")!;
+    // Into the loop, above its first step.
+    expect(dropTarget(layout, { x: loop.position.x + 30, y: loop.position.y + sizes.groupHeader + 2 })).toEqual({ list: ["tasks", 1, "steps"], index: 0 });
+    // Into the parallel group, after both of its steps.
+    const groupX = loop.position.x + parallel.position.x;
+    const groupY = loop.position.y + parallel.position.y;
+    expect(dropTarget(layout, { x: groupX + parallel.width! - 5, y: groupY + 50 })).toEqual({ list: ["tasks", 1, "steps", 1, "parallel"], index: 2 });
+    // The group itself cannot be dropped into itself.
+    expect(dropTarget(layout, { x: groupX + 20, y: groupY + 50 }, ["tasks", 1, "steps", 1])).toEqual({ list: ["tasks", 1, "steps"], index: 1 });
+    expect(dropTarget(layout, { x: -500, y: -500 })).toBeNull();
+  });
+});
+
+describe("a new recipe", () => {
+  test("empty sections become blocks when they get their first item", () => {
+    const doc = parseRecipe("instruments: {}\npipeline:\n  record: all\ntasks: []\n");
+    setValue(doc, ["instruments", "psu"], { adapter: "psu.yaml", resource: "" });
+    insertTask(doc, 0, "Task 1");
+    insertStep(doc, ["tasks", 0, "steps"], 0, { kind: "call", call: "psu.set_voltage" });
+    setValue(doc, ["tasks", 0, "steps", 0, "args", "channels"], [1, 2]);
+    expect(printRecipe(doc)).toBe(
+      'instruments:\n  psu:\n    adapter: psu.yaml\n    resource: ""\npipeline:\n  record: all\ntasks:\n  - name: Task 1\n    steps:\n      - call: psu.set_voltage\n        args:\n          channels: [1, 2]\n',
+    );
+    expect(parseInput("true", "bool")).toBe(true);
+  });
+});
+
+describe("object results", () => {
+  const getError: CommandInfo = {
+    name: "get_error",
+    description: null,
+    args: [],
+    read: { object: [{ name: "code", type: "int" }, { name: "message", type: "string" }] },
+  };
+
+  test("connecting a field declares a variable for each field, not for the result", () => {
+    const doc = parseRecipe(commented);
+    insertStep(doc, ["tasks", 1, "steps"], 2, { kind: "call", call: "psu.get_error" });
+    const recipe = readRecipe(doc);
+    connectResult(doc, recipe, recipe.tasks[1]!.steps[2]!, getError.read, "code", ["tasks", 0, "steps", 0], "voltage");
+    const after = readRecipe(doc);
+    expect(after.vars.map((v) => [v.name, v.value])).toEqual([
+      ["v", 0],
+      ["get_error.code", 0],
+      ["get_error.message", ""],
+    ]);
+    expect(after.tasks[0]!.steps[0]).toMatchObject({ args: { voltage: "${get_error.code}" } });
+    expect(variableRefs("${get_error.code} + 1")).toEqual(["get_error.code"]);
+
+    // The field's edge leaves from the field's handle, and the node has a row for each field.
+    const layout = layoutRecipe(after, (call) => (call === "psu.get_error" ? getError : lookup(call)), new Map());
+    expect(layout.edges.find((edge) => edge.label === "get_error.code")).toMatchObject({ source: "tasks.1.steps.2", sourceHandle: "result:code", targetHandle: "arg:voltage" });
+    expect(layout.nodes.find((node) => node.id === "tasks.1.steps.2")!.height).toBe(sizes.header + 3 * sizes.row + sizes.padding);
+  });
+});

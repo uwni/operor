@@ -11,6 +11,7 @@ export interface Methods {
   "daemon.status": { params: Empty; result: DaemonStatusResult };
   "daemon.shutdown": { params: DaemonShutdownParams; result: Empty };
   "resources.list": { params: Empty; result: ResourcesListResult };
+  "adapters.describe": { params: AdaptersDescribeParams; result: AdaptersDescribeResult };
   "recipe.preview": { params: RecipePreviewParams; result: RecipePreviewResult };
   "run.start": { params: RunStartParams; result: RunStartResult };
   "run.list": { params: Empty; result: RunListResult };
@@ -255,9 +256,58 @@ export interface ResourcesListResult {
   resources: string[];
 }
 
+export interface AdaptersDescribeParams {
+  adapter_dir: string;
+}
+
+export interface AdaptersDescribeResult {
+  adapters: AdapterInfo[];
+  events: Event[];
+}
+
+export interface AdapterInfo {
+  name: string;
+  description: string | null;
+  version: string | null;
+  manufacturer: string | null;
+  models: string[];
+  commands: CommandInfo[];
+}
+
+export interface CommandInfo {
+  name: string;
+  description: string | null;
+  args: ArgInfo[];
+  read: ReadShape | null;
+}
+
+export interface ArgInfo {
+  name: string;
+  type: ArgType;
+  optional: boolean;
+  default: string | null;
+  options: string[];
+}
+
+export type ArgType = "string" | "int" | "float" | "bool" | "list" | "option";
+
+export type ReadShape =
+  | { "scalar": ValueType }
+  | { "list": ValueType[] }
+  | { "spread": ValueType }
+  | { "object": ReadField[] };
+
+export type ValueType = "raw" | "float" | "int" | "string" | "bool";
+
+export interface ReadField {
+  name: string;
+  type: ValueType;
+}
+
 export interface RecipePreviewParams {
   adapter_dir: string;
   recipe: string;
+  source?: string | null;
 }
 
 export interface RecipePreviewResult {

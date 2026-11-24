@@ -6,6 +6,7 @@ const expr = @import("../expr.zig");
 const recipe_ir = @import("compiled.zig");
 
 const ResponseSpec = @import("../instrument.zig").ResponseSpec;
+const ArgType = @import("../adapter/template.zig").ArgType;
 const Value = recipe_ir.Value;
 
 /// Borrowed-or-owned bytes produced by rendering a precompiled command.
@@ -90,6 +91,7 @@ pub const ArgFormat = struct {
 /// Metadata for one unique placeholder in a precompiled command.
 pub const CommandArg = struct {
     name: []const u8,
+    type: ArgType,
     is_optional: bool,
     default: ?StepArg = null,
     format: ArgFormat = .{},

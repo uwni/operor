@@ -30,15 +30,18 @@ pub fn precompilePath(
     log: ?*std.Io.Writer,
 ) !recipe_ir.PrecompiledRecipe {
     var diagnostics: diagnostic.Diagnostics = .init(log, recipe_path);
-    return precompilePathWithReporter(gpa, io, recipe_path, adapter_dir, diagnostics.reporter());
+    return precompileWithReporter(gpa, io, recipe_path, null, adapter_dir, diagnostics.reporter());
 }
 
-/// Precompiles the recipe at `recipe_path` and hands diagnostics to `reporter`.
-/// Returns `error.AnalysisFail` when a fatal diagnostic was reported.
-pub fn precompilePathWithReporter(
+/// Precompiles the recipe at `recipe_path`, or `source` when given, which is
+/// then the recipe's content and `recipe_path` only gives its format, and
+/// hands diagnostics to `reporter`. Returns `error.AnalysisFail` when a fatal
+/// diagnostic was reported.
+pub fn precompileWithReporter(
     gpa: std.mem.Allocator,
     io: std.Io,
     recipe_path: []const u8,
+    source: ?[]const u8,
     adapter_dir: std.Io.Dir,
     reporter: diagnostic.Reporter,
 ) !recipe_ir.PrecompiledRecipe {
@@ -48,7 +51,7 @@ pub fn precompilePathWithReporter(
 
     var recipe_parse_arena: std.heap.ArenaAllocator = .init(precompile_allocator);
 
-    const recipe_cfg = doc_parse.parseFilePath(config.RecipeConfig, recipe_parse_arena.allocator(), io, recipe_path, max_recipe_size) catch |err| {
+    const recipe_cfg = parseRecipe(recipe_parse_arena.allocator(), io, recipe_path, source) catch |err| {
         try addDocumentError(reporter, err, .{});
         return error.AnalysisFail;
     };
@@ -64,6 +67,13 @@ pub fn precompilePathWithReporter(
     const compiled = try precompileInternal(gpa, precompile_allocator, &recipe_cfg, &loaded_adapters, reporter);
 
     return compiled;
+}
+
+fn parseRecipe(arena: std.mem.Allocator, io: std.Io, recipe_path: []const u8, source: ?[]const u8) !config.RecipeConfig {
+    const text = source orelse return doc_parse.parseFilePath(config.RecipeConfig, arena, io, recipe_path, max_recipe_size);
+    if (text.len > max_recipe_size) return error.StreamTooLong;
+    const format = doc_parse.detectFormat(recipe_path) orelse return error.UnsupportedFormat;
+    return doc_parse.parseByFormat(config.RecipeConfig, format, arena, text);
 }
 
 /// Converts a parsed recipe document into the arena-owned runtime form used by preview and execution.

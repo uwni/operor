@@ -7,6 +7,7 @@
   import { FrameSeries } from "../lib/frames";
   import { Code, finalStatuses, type Live, type RunInfo } from "../lib/protocol.gen";
   import { errorText, RpcFailure } from "../lib/rpc";
+  import { href } from "../lib/route.svelte";
 
   let { id }: { id: string } = $props();
 
@@ -122,7 +123,7 @@
   {#if run}
     <dl>
       <dt>Recipe</dt>
-      <dd><code>{run.recipe}</code></dd>
+      <dd><code>{run.recipe}</code> <a href={href({ name: "recipe", path: run.recipe, adapters: run.adapter_dir })}>Open in the flowchart</a></dd>
       <dt>Adapters</dt>
       <dd><code>{run.adapter_dir}</code></dd>
       <dt>Started</dt>

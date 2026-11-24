@@ -11,6 +11,7 @@ const EventLog = @import("EventLog.zig");
 const Run = @import("../executor/Run.zig");
 const InstrumentSession = @import("../executor/InstrumentSession.zig");
 const recipe = @import("../recipe/root.zig");
+const adapter_info = @import("adapter_info.zig");
 const sessions_mod = @import("Connection/sessions.zig");
 const subscriptions_mod = @import("Connection/subscriptions.zig");
 
@@ -124,6 +125,7 @@ fn call(conn: *Connection, comptime method: api.Method, arena: std.mem.Allocator
         .@"daemon.status" => .{ .result = conn.server.status() },
         .@"daemon.shutdown" => conn.shutdown(arena, params),
         .@"resources.list" => conn.listResources(arena),
+        .@"adapters.describe" => conn.describeAdapters(arena, params),
         .@"recipe.preview" => conn.previewRecipe(arena, params),
         .@"run.start" => conn.startRun(arena, params),
         .@"run.list" => .{ .result = .{ .runs = try conn.server.runs.list(arena) } },
@@ -195,11 +197,21 @@ fn listResources(conn: *Connection, arena: std.mem.Allocator) !api.Reply(.@"reso
     return .{ .result = .{ .resources = resources.items } };
 }
 
+fn describeAdapters(conn: *Connection, arena: std.mem.Allocator, params: api.adapters_describe.Params) !api.Reply(.@"adapters.describe") {
+    if (try relativePath(arena, &.{params.adapter_dir})) |failure| return .{ .failure = failure };
+    var log: EventLog = .init(arena, conn.server.io);
+    const adapters = adapter_info.describe(arena, conn.server.io, params.adapter_dir, log.sink()) catch |err| switch (err) {
+        error.Diagnosed => return .{ .failure = setupFailure("the adapter directory could not be opened", log.pending.items) },
+        else => |e| return e,
+    };
+    return .{ .result = .{ .adapters = adapters, .events = log.pending.items } };
+}
+
 fn previewRecipe(conn: *Connection, arena: std.mem.Allocator, params: api.recipe_preview.Params) !api.Reply(.@"recipe.preview") {
     if (try relativePath(arena, &.{ params.adapter_dir, params.recipe })) |failure| return .{ .failure = failure };
     // Collects the warnings, or the problems that stop the preview.
     var log: EventLog = .init(arena, conn.server.io);
-    var compiled = Run.precompile(conn.server.gpa, conn.server.io, params.adapter_dir, params.recipe, log.sink()) catch |err| switch (err) {
+    var compiled = Run.precompile(conn.server.gpa, conn.server.io, params.adapter_dir, params.recipe, params.source, log.sink()) catch |err| switch (err) {
         error.Diagnosed => return .{ .failure = setupFailure("the recipe could not be precompiled", log.pending.items) },
         else => |e| return e,
     };

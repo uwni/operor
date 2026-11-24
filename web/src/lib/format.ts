@@ -18,3 +18,17 @@ export function duration(start: number, end: number): string {
 export function baseName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
+
+/** The directory a path is in, on any platform; the root is its own directory. */
+export function dirName(path: string): string {
+  const end = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  if (end < 0) return path;
+  // Keep the separator of a root, "/" or "C:\".
+  return path.slice(0, end === 0 || path[end - 1] === ":" ? end + 1 : end);
+}
+
+/** `name` inside directory `dir`, with the directory's separator. */
+export function joinPath(dir: string, name: string): string {
+  const separator = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
+  return dir.endsWith(separator) ? `${dir}${name}` : `${dir}${separator}${name}`;
+}

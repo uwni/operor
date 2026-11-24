@@ -219,3 +219,64 @@ test "sessions need VISA, and only their own connection can use them" {
     try std.testing.expectEqual(not_found, (try client.call(arena, .@"session.set", .{ .session = 1, .settings = .{ .timeout_ms = 100 } })).failure.code);
     try std.testing.expectEqual(not_found, (try client.call(arena, .@"session.close", .{ .session = 1 })).failure.code);
 }
+
+test "a client describes the adapters and checks a recipe it has not saved" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var t: TestServer = undefined;
+    try t.init();
+    defer t.deinit();
+    try t.writeDryRunRecipe();
+    try t.start(null);
+    defer t.stop() catch |err| std.debug.panic("server failed: {s}", .{@errorName(err)});
+
+    var client = try t.connect();
+    defer client.deinit();
+    const adapters = try t.path(arena, "adapters");
+    const recipe = try t.path(arena, "recipes/r.yaml");
+
+    const described = (try client.call(arena, .@"adapters.describe", .{ .adapter_dir = adapters })).result;
+    try std.testing.expectEqual(@as(usize, 1), described.adapters.len);
+    const command = described.adapters[0].commands[0];
+    try std.testing.expectEqualStrings("set_voltage", command.name);
+    try std.testing.expectEqual(api.ArgType.float, command.args[0].type);
+    try std.testing.expectEqual(protocol.rpc.Code.invalid_params, (try client.call(arena, .@"adapters.describe", .{ .adapter_dir = "adapters" })).failure.code);
+    const missing = (try client.call(arena, .@"adapters.describe", .{ .adapter_dir = "/nonexistent/adapters" })).failure;
+    try std.testing.expectEqual(protocol.rpc.Code.setup_failed, missing.code);
+    try std.testing.expect(missing.data.?.events[0] == .setup_error);
+
+    // The source is compiled instead of the file, which still names the
+    // diagnostics, and they say which task and step they are about.
+    const edited =
+        \\instruments: {}
+        \\pipeline:
+        \\  record: all
+        \\tasks:
+        \\  - name: only
+        \\    steps:
+        \\      - sleep_ms: 1
+    ;
+    const preview = (try client.call(arena, .@"recipe.preview", .{ .adapter_dir = adapters, .recipe = recipe, .source = edited })).result;
+    try std.testing.expect(std.mem.indexOf(u8, preview.text, "Instruments: 0") != null);
+    const broken =
+        \\instruments: {}
+        \\pipeline:
+        \\  record: all
+        \\vars:
+        \\  v: 0
+        \\tasks:
+        \\  - name: only
+        \\    steps:
+        \\      - sleep_ms: 1
+        \\      - compute: "${missing} + 1"
+        \\        assign: v
+    ;
+    const failure = (try client.call(arena, .@"recipe.preview", .{ .adapter_dir = adapters, .recipe = recipe, .source = broken })).failure;
+    try std.testing.expectEqual(protocol.rpc.Code.setup_failed, failure.code);
+    const diagnostic = failure.data.?.events[0].diagnostic;
+    try std.testing.expectEqualStrings(recipe, diagnostic.file_path);
+    try std.testing.expectEqual(@as(?usize, 0), diagnostic.item.context.task_idx);
+    try std.testing.expectEqual(@as(?usize, 1), diagnostic.item.context.step_idx);
+}

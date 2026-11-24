@@ -5,7 +5,26 @@ const diagnostic = @import("../diagnostic.zig");
 
 pub const Placeholder = struct {
     name: []const u8,
+    /// The annotation as written; adapters are parsed without checking it,
+    /// precompile checks it with `ArgType.parse` when a recipe uses the
+    /// command.
     arg_type: []const u8,
+};
+
+/// The types a placeholder's annotation can name, e.g. `float` in
+/// `{voltage:float}`.
+pub const ArgType = enum {
+    string,
+    int,
+    float,
+    bool,
+    list,
+    option,
+
+    /// The type `name` names, or null when it names none.
+    pub fn parse(name: []const u8) ?ArgType {
+        return std.meta.stringToEnum(ArgType, name);
+    }
 };
 
 /// A command template segment: literal, placeholder, or optional group.

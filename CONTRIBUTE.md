@@ -47,4 +47,4 @@ The page's protocol types, `web/src/lib/protocol.gen.ts`, are generated from `sr
 - [ ] Allow `repl` to mount adapters, so that users can call `psu.set_voltage(1.0)` 
 - [ ] Add monite/probe mechanism. for monite a time variation of user-specified value (in repl? or recipe?)
 - [ ] Support Cartesian product (like matrix in github CI)
-- [ ] Add the `operord` daemon so the CLI and a web UI can submit, watch and stop runs ([design](docs/daemon.md)); steps 1 to 4 are done; of the web UI (`operor web`), the runs pages are done, the recipe flowchart and the instrument panels are next
+- [ ] Add the `operord` daemon so the CLI and a web UI can submit, watch and stop runs ([design](docs/daemon.md)); steps 1 to 4 are done; of the web UI (`operor web`), the runs pages and the recipe flowchart are done, the instrument panels are next

@@ -12,7 +12,7 @@ const max_adapter_file_size: usize = 512 * 1024;
 const AdapterDoc = struct {
     metadata: schema.AdapterMeta = .{},
     instrument: schema.InstrumentSpec = .{},
-    commands: std.StringHashMap(CommandDoc),
+    commands: std.array_hash_map.String(CommandDoc),
 };
 
 /// Raw serialized shape of a single command entry.
@@ -72,7 +72,7 @@ fn buildAdapter(
 ) !Adapter {
     const alloc = adapter_arena.allocator();
 
-    var commands: std.StringHashMap(schema.Command) = .init(alloc);
+    var commands: std.array_hash_map.String(schema.Command) = .empty;
     var it = parsed.commands.iterator();
     while (it.next()) |entry| {
         const cmd_doc = entry.value_ptr.*;
@@ -80,7 +80,7 @@ fn buildAdapter(
         command_context.command_name = entry.key_ptr.*;
         var cmd: schema.Command = try .parse(alloc, cmd_doc.write, cmd_doc.read, cmd_doc.description, reporter.withContext(command_context));
         cmd.args = cmd_doc.args;
-        try commands.put(entry.key_ptr.*, cmd);
+        try commands.put(alloc, entry.key_ptr.*, cmd);
     }
 
     const inst = parsed.instrument;

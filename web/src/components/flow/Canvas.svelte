@@ -1,0 +1,114 @@
+<!-- The flowchart. Its nodes and edges come from the layout of the recipe;
+     what the user does on it changes the recipe instead of the nodes: a
+     dropped or moved step is inserted or moved in the document, a result
+     connected to an argument becomes a variable reference, deleted nodes
+     are removed from it. The layout then places everything anew. -->
+<script lang="ts">
+  import { Background, Controls, MiniMap, SvelteFlow, useSvelteFlow, type Connection, type Edge, type Node } from "@xyflow/svelte";
+  import "@xyflow/svelte/dist/style.css";
+  import { getEditor, stepDragType } from "../../lib/recipe/context";
+  import type { NewStep } from "../../lib/recipe/edit";
+  import CallNode from "./CallNode.svelte";
+  import ComputeNode from "./ComputeNode.svelte";
+  import GroupNode from "./GroupNode.svelte";
+  import InvalidNode from "./InvalidNode.svelte";
+  import ParallelNode from "./ParallelNode.svelte";
+  import SleepNode from "./SleepNode.svelte";
+  import "./flow.css";
+
+  const editor = getEditor();
+  const flow = useSvelteFlow();
+  const nodeTypes = {
+    call: CallNode,
+    compute: ComputeNode,
+    sleep: SleepNode,
+    parallel: ParallelNode,
+    invalid: InvalidNode,
+    task: GroupNode,
+    teardown: GroupNode,
+  };
+
+  let nodes = $state.raw<Node[]>([]);
+  let edges = $state.raw<Edge[]>([]);
+  let fitted = false;
+
+  // Depends on the layout only: Svelte Flow writes `nodes` back while the
+  // user drags, which must not put them back mid-drag.
+  $effect(() => {
+    const layout = editor.layout;
+    nodes = layout?.nodes ?? [];
+    edges = layout?.edges ?? [];
+    if (!fitted && layout !== null && layout.nodes.length > 0) {
+      fitted = true;
+      requestAnimationFrame(() => void flow.fitView({ maxZoom: 1 }));
+    }
+  });
+
+  function putBack(): void {
+    nodes = editor.layout?.nodes.slice() ?? [];
+  }
+
+  function onnodedragstop({ targetNode }: { targetNode: Node | null }): void {
+    if (!targetNode) return;
+    const at = flow.getInternalNode(targetNode.id)?.internals.positionAbsolute ?? targetNode.position;
+    const middle = { x: at.x + (targetNode.width ?? 0) / 2, y: at.y + (targetNode.height ?? 0) / 2 };
+    if (!editor.moveNode(targetNode.id, middle)) putBack();
+  }
+
+  /** From a result, or a field of one ("result:<field>"), to an argument of another step. */
+  function isValidConnection(connection: Edge | Connection): boolean {
+    const source = connection.sourceHandle ?? "";
+    return (source === "result" || source.startsWith("result:")) && (connection.targetHandle ?? "").startsWith("arg:") && connection.source !== connection.target;
+  }
+
+  function onbeforeconnect(connection: Connection): false {
+    if (!isValidConnection(connection)) return false;
+    const field = connection.sourceHandle!.startsWith("result:") ? connection.sourceHandle!.slice("result:".length) : null;
+    editor.connect(connection.source, connection.target, connection.targetHandle!.slice("arg:".length), field);
+    return false;
+  }
+
+  async function onbeforedelete({ nodes: deleted }: { nodes: Node[]; edges: Edge[] }): Promise<boolean> {
+    editor.removeNodes(deleted.map((node) => node.id));
+    return false;
+  }
+
+  function ondragover(event: DragEvent): void {
+    if (!event.dataTransfer?.types.includes(stepDragType)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }
+
+  function ondrop(event: DragEvent): void {
+    const data = event.dataTransfer?.getData(stepDragType);
+    if (!data) return;
+    event.preventDefault();
+    editor.dropStep(JSON.parse(data) as NewStep, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+  }
+</script>
+
+<div class="canvas" role="application" aria-label="Flowchart of the recipe" {ondragover} {ondrop}>
+  <SvelteFlow
+    bind:nodes
+    bind:edges
+    {nodeTypes}
+    colorMode="system"
+    minZoom={0.2}
+    deleteKey={["Delete", "Backspace"]}
+    {isValidConnection}
+    {onbeforeconnect}
+    {onbeforedelete}
+    {onnodedragstop}
+  >
+    <Background />
+    <Controls showLock={false} />
+    <MiniMap pannable zoomable />
+  </SvelteFlow>
+</div>
+
+<style>
+  .canvas {
+    height: 100%;
+    min-width: 0;
+  }
+</style>

@@ -15,7 +15,7 @@ const DiagnosticContext = slot_map_mod.DiagnosticContext;
 
 pub const ArgBuildEntry = struct {
     name: []const u8,
-    arg_type: []const u8,
+    arg_type: template.ArgType,
     required: bool,
 };
 
@@ -96,6 +96,35 @@ pub fn compileCommand(
     diag: diagnostic.Reporter,
     base_context: DiagnosticContext,
 ) !command_mod.PrecompiledCommand {
+    const compiled = try compileTemplate(scratch_alloc, arena, source, adapter_bool_format, adapter_float_precision, diag, base_context);
+    return .{
+        .instrument = instrument,
+        .response = compiled.response,
+        .segments = compiled.segments,
+        .args = compiled.args,
+    };
+}
+
+/// A command's template, arguments and response, checked as precompile
+/// checks the commands a recipe calls, before the command belongs to an
+/// instrument.
+pub const CompiledTemplate = struct {
+    response: ?recipe_ir.ResponseSpec,
+    segments: []command_mod.CompiledSegment,
+    args: []command_mod.CommandArg,
+};
+
+/// Compiles `source`'s template and arguments. `scratch_alloc` owns
+/// temporary builder backing such as `arg_entries`; `arena` owns the result.
+pub fn compileTemplate(
+    scratch_alloc: std.mem.Allocator,
+    arena: std.mem.Allocator,
+    source: Adapter.Command,
+    adapter_bool_format: ?adapter_schema.BoolFormat,
+    adapter_float_precision: ?u8,
+    diag: diagnostic.Reporter,
+    base_context: DiagnosticContext,
+) !CompiledTemplate {
     var arg_entries: std.ArrayList(ArgBuildEntry) = .empty;
     defer arg_entries.deinit(scratch_alloc);
     const segments = try compileSegments(scratch_alloc, arena, source.template, &arg_entries, false, diag, base_context);
@@ -106,6 +135,7 @@ pub fn compileCommand(
         arg_context.argument_name = entry.name;
         args[idx] = .{
             .name = entry.name,
+            .type = entry.arg_type,
             .is_optional = !entry.required,
             .default = try args_mod.compileArgDefault(arena, source.args, entry.name),
             .format = try compileArgFormat(arena, source.args, entry.name, entry.arg_type, adapter_bool_format, adapter_float_precision, diag, arg_context),
@@ -113,7 +143,6 @@ pub fn compileCommand(
     }
 
     return .{
-        .instrument = instrument,
         .response = try cloneResponseSpec(arena, source.response),
         .segments = segments,
         .args = args,
@@ -124,7 +153,7 @@ pub fn compileArgFormat(
     arena: std.mem.Allocator,
     source_args: ?std.StringHashMap(adapter_schema.ArgSpec),
     arg_name: []const u8,
-    arg_type: []const u8,
+    arg_type: template.ArgType,
     adapter_bool_format: ?adapter_schema.BoolFormat,
     adapter_float_precision: ?u8,
     diag: diagnostic.Reporter,
@@ -137,7 +166,7 @@ pub fn compileArgFormat(
 
     if (obj_spec) |obj| {
         const has_bool_map = obj.true_text != null or obj.false_text != null;
-        if (isArgType(arg_type, "bool") or has_bool_map) {
+        if (arg_type == .bool or has_bool_map) {
             if ((obj.true_text == null) != (obj.false_text == null)) {
                 return diag.withContext(context).fail(null, .{ .partial_bool_map = {} });
             }
@@ -151,7 +180,7 @@ pub fn compileArgFormat(
         if (obj.separator) |sep| {
             format.list_separator = try arena.dupe(u8, sep);
         }
-        if (isArgType(arg_type, "option") or obj.options != null) {
+        if (arg_type == .option or obj.options != null) {
             const options = obj.options orelse return diag.withContext(context).fail(null, .{ .missing_option_values = {} });
             if (options.count() == 0) return diag.withContext(context).fail(null, .{ .missing_option_values = {} });
             if (obj.default) |default_value| {
@@ -159,12 +188,12 @@ pub fn compileArgFormat(
             }
             format.option_entries = try compileOptionEntries(arena, options);
         }
-        if (isArgType(arg_type, "list") and format.list_separator == null) {
+        if (arg_type == .list and format.list_separator == null) {
             return diag.withContext(context).fail(null, .{ .missing_list_separator = {} });
         }
-    } else if (isArgType(arg_type, "option")) {
+    } else if (arg_type == .option) {
         return diag.withContext(context).fail(null, .{ .missing_option_values = {} });
-    } else if (isArgType(arg_type, "list")) {
+    } else if (arg_type == .list) {
         return diag.withContext(context).fail(null, .{ .missing_list_separator = {} });
     }
 
@@ -225,21 +254,9 @@ pub fn cloneOptionalBytes(arena: std.mem.Allocator, bytes: []const u8) ![]const 
     return arena.dupe(u8, bytes);
 }
 
-pub fn isArgType(arg_type: []const u8, expected: []const u8) bool {
-    return std.mem.eql(u8, arg_type, expected);
-}
-
-pub fn isKnownArgType(arg_type: []const u8) bool {
-    const known_types = [_][]const u8{ "string", "int", "float", "bool", "list", "option" };
-    for (known_types) |known| {
-        if (std.mem.eql(u8, arg_type, known)) return true;
-    }
-    return false;
-}
-
 pub fn compileOptionEntries(
     arena: std.mem.Allocator,
-    options: std.StringHashMap([]const u8),
+    options: std.array_hash_map.String([]const u8),
 ) ![]command_mod.OptionEntry {
     const entries = try arena.alloc(command_mod.OptionEntry, options.count());
     var it = options.iterator();
@@ -255,7 +272,7 @@ pub fn compileOptionEntries(
 
 pub fn validateAdapterDefaultOption(
     value: adapter_schema.ArgDefault,
-    options: std.StringHashMap([]const u8),
+    options: std.array_hash_map.String([]const u8),
     diag: diagnostic.Reporter,
     context: DiagnosticContext,
 ) diagnostic.Error!void {
@@ -269,7 +286,7 @@ pub fn validateAdapterDefaultOption(
 
 pub fn validateAdapterDefaultOptionScalar(
     value: adapter_schema.ArgDefaultScalar,
-    options: std.StringHashMap([]const u8),
+    options: std.array_hash_map.String([]const u8),
     diag: diagnostic.Reporter,
     context: DiagnosticContext,
 ) diagnostic.Error!void {
@@ -323,14 +340,11 @@ pub fn validatePlaceholderType(
     placeholder: template.Placeholder,
     diag: diagnostic.Reporter,
     base_context: DiagnosticContext,
-) ![]const u8 {
-    const arg_type = placeholder.arg_type;
+) !template.ArgType {
     var context = base_context;
     context.argument_name = placeholder.name;
-    if (!isKnownArgType(arg_type)) {
-        return diag.withContext(context).fail(null, .{ .invalid_argument_type = .{ .arg_type = arg_type } });
-    }
-    return arg_type;
+    return template.ArgType.parse(placeholder.arg_type) orelse
+        diag.withContext(context).fail(null, .{ .invalid_argument_type = .{ .arg_type = placeholder.arg_type } });
 }
 
 pub fn mergePlaceholderType(
@@ -339,13 +353,10 @@ pub fn mergePlaceholderType(
     diag: diagnostic.Reporter,
     base_context: DiagnosticContext,
 ) !void {
-    const arg_type = placeholder.arg_type;
-    var context = base_context;
-    context.argument_name = placeholder.name;
-    if (!isKnownArgType(arg_type)) {
-        return diag.withContext(context).fail(null, .{ .invalid_argument_type = .{ .arg_type = arg_type } });
-    }
-    if (!std.mem.eql(u8, entry.arg_type, arg_type)) {
+    const arg_type = try validatePlaceholderType(placeholder, diag, base_context);
+    if (entry.arg_type != arg_type) {
+        var context = base_context;
+        context.argument_name = placeholder.name;
         return diag.withContext(context).fail(null, .{ .conflicting_argument_type = {} });
     }
 }

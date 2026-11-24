@@ -30,6 +30,15 @@
 - 校验：编辑时把当前内容交给 operord 预编译（`recipe.preview` 的 `source`，8.3.9）。诊断带着任务和步骤的序号（`context`），对应的节点标红。
 - 保存之后可以 dry-run 或运行（`run.start`），然后跳到运行详情。运行用的总是磁盘上的文件，这样运行记录里的路径才有意义。
 
+实现（2026-11-24）：
+
+- 页面：`#/recipes?dir=` 选 recipe，也可以在那里新建（先写一个最小的 recipe 再打开）；`#/recipe?path=&adapters=` 编辑。运行列表和运行详情里可以在流程图中打开运行的 recipe，带着它用的 adapter 目录。
+- 代码：`web/src/lib/recipe/` 里，`model.ts` 从 YAML 文档读出任务和步骤，`edit.ts` 改文档，`layout.ts` 排版并算出拖放的位置，`editor.svelte.ts` 是编辑器的状态；节点在 `web/src/components/flow/`，节点库和侧栏在 `web/src/components/editor/`。
+- adapter 目录：依次试地址里给的、上次给这个 recipe 用的（`localStorage`）、它最近一次运行用的、recipe 旁边的 `adapters`、上一级的 `adapters`、`operor web` 工作目录下的 `adapters`，用第一个 `adapters.describe` 成功的；侧栏里可以改。
+- 结果是对象的命令（`read: "{code:int},{message:string}"`）每个字段一个输出。连到参数时声明 `<assign>.<字段>` 这些变量（预编译要求这样，不能声明 `<assign>` 本身），参数引用连的那个字段。
+- 输入框在离开时写回；新写的列表写成 `[1, 2]`，变量引用写成 `"${v}"`，空的 `{}`、`[]` 有了第一项后改成块的写法，和手写的一样。改动后 400 ms 交给 operord 检查。
+- 节点库里的项拖进任务，或者双击加到最后一个任务的末尾；拖到任务外面就新建一个任务。选中节点按 Delete 或 Backspace 删除。
+
 ## 8.3.6 仪器面板
 
 面板单独控制一台仪器，相当于它的前面板。选一个 adapter 和资源地址（`resources.list`）打开：
@@ -68,16 +77,14 @@
 
 ## 8.3.9 协议补充
 
-`runs.subscribe` 和协议版本 2 已实现，见 5.3。其余的实现后并入 5.3：
+`runs.subscribe`、协议版本 2、`adapters.describe` 和 `recipe.preview` 的 `source` 已实现，见 5.3。其余的实现后并入 5.3：
 
 | 方法 | 参数 | 返回 | 说明 |
 |---|---|---|---|
-| `adapters.describe` | `adapter_dir` | `adapters`、`events` | 目录里每个 adapter 的说明、型号和命令：每个命令的参数（名字、类型、是否可选、`option` 的选项、默认值）和 `read` 的形状。解析失败的 adapter 不在 `adapters` 里，诊断放在 `events` |
-| `recipe.preview` | 新增 `source`（可选） | 不变 | 给出 `source` 时编译这段内容，不读文件；`recipe` 仍用来解析相对路径和标注诊断 |
 | `session.open` | 新增 `adapter_dir`、`adapter`（可选） | 不变 | 按 adapter 的 `instrument` 设置会话，之后可以 `session.call` |
 | `session.call` | `session`、`command`、`args` | `value` | 按 adapter 的命令渲染、发送，有 `read` 时读回并解析。`args` 的写法和 recipe 的 `args` 相同，但只能是常量；`value` 是数字、布尔、字符串、列表或对象，没有 `read` 时是 null。会话打开时没带 adapter，或者没有这个命令时，返回 `invalid_params` |
 
-- `session.call` 和运行共用代码：用 `compileCommand` 预编译命令，用 `PrecompiledCommand.render` 渲染。响应的解析现在直接写进运行上下文的变量槽（`step.zig` 的 `parseResponseIntoSlot`），要先拆成"解析出值"和"存进变量"两步，两边共用前一步。
+- `session.call` 和运行共用代码：用 `compileTemplate`（`compileCommand` 里不属于仪器的那一半，`adapters.describe` 也用它）预编译命令，用 `PrecompiledCommand.render` 渲染。响应的解析现在直接写进运行上下文的变量槽（`step.zig` 的 `parseResponseIntoSlot`），要先拆成"解析出值"和"存进变量"两步，两边共用前一步。
 - 协议版本已经升到 2（随 `runs.subscribe` 一起）。旧的 operord 会把新请求理解错，比如不认识 `source` 时预览的是磁盘上的旧文件，所以不能只靠 `method_not_found`；旧的 operord 还在运行时 `hello` 失败，按第 11 节"版本不一致"的办法提示先 `operor daemon stop`。版本 2 包括第 5 步的全部改动：三次合并之间不发布，后两次就不用再升；中间发布了的话，加上面这些时要再升一次。
 
 ## 8.3.10 第一版不做

@@ -20,6 +20,7 @@ const diagnostic_messages = @import("../diagnostic_messages.zon");
 const TextRenderer = @import("../executor/TextRenderer.zig");
 const InstrumentSession = @import("../executor/InstrumentSession.zig");
 const bridge = @import("Gateway/bridge.zig");
+const files = @import("Gateway/files.zig");
 
 /// A file of the web UI.
 pub const Asset = struct {
@@ -162,24 +163,11 @@ fn handle(gateway: *Gateway, request: *std.http.Server.Request) !bool {
 
     const target = request.head.target;
     const path = target[0 .. std.mem.indexOfScalar(u8, target, '?') orelse target.len];
-    if (std.mem.eql(u8, path, "/rpc")) return gateway.openRpc(request, host, target[path.len..]);
+    const query = target[path.len..];
+    if (std.mem.eql(u8, path, "/rpc")) return gateway.openRpc(request, host, query);
+    if (std.mem.startsWith(u8, path, "/api/")) return gateway.handleApi(request, path, query);
 
-    if (request.head.method != .GET and request.head.method != .HEAD) {
-        try request.respond("only GET\n", .{
-            .status = .method_not_allowed,
-            .keep_alive = request.head.keep_alive,
-            .extra_headers = &.{ .{ .name = "allow", .value = "GET, HEAD" }, text_type },
-        });
-        return request.head.keep_alive;
-    }
-    if (std.mem.eql(u8, path, "/api/info")) {
-        if (!gateway.hasBearerToken(request)) return respondText(request, .unauthorized, "the token is missing or wrong");
-        try request.respond(gateway.info, .{
-            .keep_alive = request.head.keep_alive,
-            .extra_headers = &.{ json_type, no_store, no_sniff },
-        });
-        return request.head.keep_alive;
-    }
+    if (!isRead(request.head.method)) return respondMethodNotAllowed(request, "GET, HEAD");
     const asset_path = if (std.mem.eql(u8, path, "/")) "index.html" else path[1..];
     const asset = gateway.findAsset(asset_path) orelse return respondText(request, .not_found, "not found");
     if (std.mem.eql(u8, asset.path, "index.html")) {
@@ -201,6 +189,81 @@ fn handle(gateway: *Gateway, request: *std.http.Server.Request) !bool {
         });
     }
     return request.head.keep_alive;
+}
+
+/// Answers a request to the API, which needs the token.
+fn handleApi(gateway: *Gateway, request: *std.http.Server.Request, path: []const u8, query: []const u8) !bool {
+    if (!gateway.hasBearerToken(request)) return respondText(request, .unauthorized, "the token is missing or wrong");
+    var arena_state: std.heap.ArenaAllocator = .init(gateway.gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const method = request.head.method;
+
+    if (std.mem.eql(u8, path, "/api/info")) {
+        if (!isRead(method)) return respondMethodNotAllowed(request, "GET, HEAD");
+        return respondJson(request, gateway.info);
+    }
+    if (std.mem.eql(u8, path, "/api/files")) {
+        if (!isRead(method)) return respondMethodNotAllowed(request, "GET, HEAD");
+        const dir = try absolutePathParam(arena, query, "dir") orelse return respondText(request, .bad_request, "dir must be an absolute path");
+        const listing = files.listJson(arena, gateway.io, dir) catch |err| return respondFileError(request, err);
+        return respondJson(request, listing);
+    }
+    if (std.mem.eql(u8, path, "/api/file")) {
+        if (!isRead(method) and method != .PUT) return respondMethodNotAllowed(request, "GET, HEAD, PUT");
+        // A copy: reading the body invalidates the request's strings.
+        const file_path = try absolutePathParam(arena, query, "path") orelse return respondText(request, .bad_request, "path must be an absolute path");
+        if (method == .PUT) {
+            var body_buffer: [8192]u8 = undefined;
+            const body_reader = try request.readerExpectContinue(&body_buffer);
+            const data = body_reader.allocRemaining(arena, .limited(files.max_file_len + 1)) catch |err| switch (err) {
+                error.StreamTooLong => return respondText(request, .payload_too_large, too_large_text),
+                else => |e| return e,
+            };
+            files.write(gateway.io, file_path, data) catch |err| return respondFileError(request, err);
+            try request.respond("", .{
+                .status = .no_content,
+                .keep_alive = request.head.keep_alive,
+                .extra_headers = &.{no_store},
+            });
+            return request.head.keep_alive;
+        }
+        const data = files.read(arena, gateway.io, file_path) catch |err| return respondFileError(request, err);
+        try request.respond(data, .{
+            .keep_alive = request.head.keep_alive,
+            .extra_headers = &.{ text_type, no_store, no_sniff },
+        });
+        return request.head.keep_alive;
+    }
+    return respondText(request, .not_found, "not found");
+}
+
+const too_large_text = std.fmt.comptimePrint("the file is larger than {Bi}", .{files.max_file_len});
+
+fn respondFileError(request: *std.http.Server.Request, err: anyerror) !bool {
+    const status: std.http.Status, const text: []const u8 = switch (err) {
+        error.NotEditable => .{ .forbidden, "only .yaml and .panel.json files can be read and written" },
+        error.FileNotFound => .{ .not_found, "no such file or directory" },
+        error.AccessDenied, error.PermissionDenied => .{ .forbidden, "permission denied" },
+        error.NotDir => .{ .bad_request, "not a directory" },
+        error.IsDir => .{ .bad_request, "a directory, not a file" },
+        error.StreamTooLong, error.FileTooBig => .{ .payload_too_large, too_large_text },
+        error.OutOfMemory => return err,
+        else => .{ .internal_server_error, @errorName(err) },
+    };
+    return respondText(request, status, text);
+}
+
+/// The percent-decoded value of query parameter `name` when it is an
+/// absolute path, allocated in `arena`.
+fn absolutePathParam(arena: std.mem.Allocator, query: []const u8, name: []const u8) !?[]const u8 {
+    const value = queryParam(query, name) orelse return null;
+    const decoded = std.Uri.percentDecodeInPlace(try arena.dupe(u8, value));
+    return if (std.fs.path.isAbsolute(decoded)) decoded else null;
+}
+
+fn isRead(method: std.http.Method) bool {
+    return method == .GET or method == .HEAD;
 }
 
 /// Upgrades `/rpc` to a WebSocket and connects it to operord. Ends the
@@ -266,8 +329,7 @@ fn header(request: *const std.http.Server.Request, name: []const u8) ?[]const u8
 }
 
 /// The value of parameter `name` in `query`, which starts with '?' or is
-/// empty. Values are taken as they are, without percent-decoding: the only
-/// parameter is the token, which is hex.
+/// empty, as it is written: still percent-encoded.
 fn queryParam(query: []const u8, name: []const u8) ?[]const u8 {
     if (query.len == 0) return null;
     var it = std.mem.splitScalar(u8, query[1..], '&');
@@ -276,6 +338,23 @@ fn queryParam(query: []const u8, name: []const u8) ?[]const u8 {
         if (std.mem.eql(u8, pair[0..eq], name)) return pair[eq + 1 ..];
     }
     return null;
+}
+
+fn respondJson(request: *std.http.Server.Request, json: []const u8) !bool {
+    try request.respond(json, .{
+        .keep_alive = request.head.keep_alive,
+        .extra_headers = &.{ json_type, no_store, no_sniff },
+    });
+    return request.head.keep_alive;
+}
+
+fn respondMethodNotAllowed(request: *std.http.Server.Request, allow: []const u8) !bool {
+    try request.respond("method not allowed\n", .{
+        .status = .method_not_allowed,
+        .keep_alive = request.head.keep_alive,
+        .extra_headers = &.{ .{ .name = "allow", .value = allow }, text_type },
+    });
+    return request.head.keep_alive;
 }
 
 fn respondText(request: *std.http.Server.Request, status: std.http.Status, text: []const u8) !bool {

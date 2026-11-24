@@ -16,6 +16,7 @@ pub const Method = enum {
     @"daemon.status",
     @"daemon.shutdown",
     @"resources.list",
+    @"adapters.describe",
     @"recipe.preview",
     @"run.start",
     @"run.list",
@@ -59,6 +60,7 @@ pub const Method = enum {
             .@"daemon.status" => daemon_status,
             .@"daemon.shutdown" => daemon_shutdown,
             .@"resources.list" => resources_list,
+            .@"adapters.describe" => adapters_describe,
             .@"recipe.preview" => recipe_preview,
             .@"run.start" => run_start,
             .@"run.list" => run_list,
@@ -142,6 +144,79 @@ pub const resources_list = struct {
     };
 };
 
+/// The adapters in a directory and their commands, for clients that build
+/// recipes, such as the web UI's flowchart.
+pub const adapters_describe = struct {
+    pub const Params = struct {
+        /// Absolute path.
+        adapter_dir: []const u8,
+    };
+    pub const Result = struct {
+        /// By file name.
+        adapters: []const AdapterInfo,
+        /// Problems found in the adapters, as `diagnostic` events. An adapter
+        /// that cannot be parsed is left out of `adapters`, and a command
+        /// that a recipe could not call is left out of its adapter.
+        events: []const event.Event,
+    };
+};
+
+pub const AdapterInfo = struct {
+    /// File name, which recipes give as an instrument's `adapter`.
+    name: []const u8,
+    description: ?[]const u8,
+    version: ?[]const u8,
+    manufacturer: ?[]const u8,
+    models: []const []const u8,
+    /// In the order the adapter declares them.
+    commands: []const CommandInfo,
+};
+
+pub const CommandInfo = struct {
+    name: []const u8,
+    description: ?[]const u8,
+    /// In the order they first appear in the command's template.
+    args: []const ArgInfo,
+    /// What the command reads back, which a step can `assign`; null when
+    /// the command only writes.
+    read: ?ReadShape,
+};
+
+pub const ArgInfo = struct {
+    name: []const u8,
+    type: ArgType,
+    /// A recipe may leave it out: it has a default, or it is in an optional
+    /// part of the template, which is then left out too.
+    optional: bool,
+    /// The default, as the adapter writes it.
+    default: ?[]const u8,
+    /// The names a recipe may give an `option` argument, in the adapter's
+    /// order.
+    options: []const []const u8,
+};
+
+/// The type of a placeholder in a command's template.
+pub const ArgType = enum { string, int, float, bool, list, option };
+
+/// The type a response, or a part of it, is parsed as.
+pub const ValueType = enum { raw, float, int, string, bool };
+
+pub const ReadShape = union(enum) {
+    /// One value.
+    scalar: ValueType,
+    /// A fixed number of values, split at a separator.
+    list: []const ValueType,
+    /// Any number of values of one type, split at a separator.
+    spread: ValueType,
+    /// Named fields, matched in the response.
+    object: []const ReadField,
+};
+
+pub const ReadField = struct {
+    name: []const u8,
+    type: ValueType,
+};
+
 /// Same as `operor run --preview`.
 pub const recipe_preview = struct {
     pub const Params = struct {
@@ -149,6 +224,10 @@ pub const recipe_preview = struct {
         adapter_dir: []const u8,
         /// Absolute path.
         recipe: []const u8,
+        /// The recipe's content, compiled instead of the file at `recipe`,
+        /// which still resolves relative paths and labels the diagnostics.
+        /// Lets a client check a recipe it edits before saving it.
+        source: ?[]const u8 = null,
     };
     pub const Result = struct {
         text: []const u8,

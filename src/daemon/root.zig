@@ -10,6 +10,7 @@ pub const activation = @import("activation.zig");
 test {
     std.testing.refAllDecls(@This());
     _ = @import("Activity.zig");
+    _ = @import("adapter_info.zig");
     _ = @import("Connection.zig");
     _ = @import("connection_test.zig");
     _ = @import("EventLog.zig");
