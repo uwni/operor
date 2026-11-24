@@ -27,6 +27,12 @@ export function rpc(): Rpc {
 
 /** Reads the token, asks the gateway for its info and connects to operord. */
 export async function start(): Promise<void> {
+  // Opening a newer address of `operor web` in this tab, e.g. after it
+  // restarted with a new token, changes only the fragment, which does not
+  // load the page again; reloading it takes the new token.
+  addEventListener("hashchange", () => {
+    if (location.hash.startsWith("#token=")) location.reload();
+  });
   const token = readToken();
   if (token === null) {
     app.problem = "no-token";
