@@ -175,8 +175,7 @@ pipeline:
   buffer_size: 8192
   warn_usage_percent: 90
   file_path: samples.csv
-  network_host: 127.0.0.1
-  network_port: 9000
+  api_port: 9000
   record: all
 ```
 
@@ -186,6 +185,6 @@ Notes:
 - `buffer_size` is normalized internally to a power of two.
 - `warn_usage_percent` must be between 1 and 100.
 - `file_path` writes CSV rows using recorded `assign` values.
-- `network_host` and `network_port` stream the same task-level frames as JSON over TCP.
+- `api_port` serves the same task-level frames over HTTP and WebSocket on that port; see [the frame server](api.md).
 - `record` can be `all` or an explicit list of `assign` variable names.
 - Relative sink paths are resolved from the recipe file directory.
