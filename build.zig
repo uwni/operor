@@ -221,12 +221,17 @@ fn addTreeInputs(b: *std.Build, run: *std.Build.Step.Run, sub_path: []const u8) 
     const io = b.graph.io;
     var dir = try b.root.root_dir.handle.openDir(io, b.pathJoin(&.{ b.root.sub_path, sub_path }), .{ .iterate = true });
     defer dir.close(io);
+    // The files are listed while configuring, and Zig caches the
+    // configuration: each directory is a dependency of it, so that adding,
+    // removing or renaming a file lists them again.
+    b.dependOnDirectoryContents(b.path(sub_path));
     var walker = try dir.walk(b.allocator);
     defer walker.deinit();
-    while (try walker.next(io)) |entry| {
-        if (entry.kind != .file) continue;
-        run.addFileInput(b.path(b.pathJoin(&.{ sub_path, entry.path })));
-    }
+    while (try walker.next(io)) |entry| switch (entry.kind) {
+        .file => run.addFileInput(b.path(b.pathJoin(&.{ sub_path, entry.path }))),
+        .directory => b.dependOnDirectoryContents(b.path(b.pathJoin(&.{ sub_path, entry.path }))),
+        else => {},
+    };
 }
 
 /// The `web_assets` module: the page from `dist`, or, without one, a page
