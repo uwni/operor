@@ -1,6 +1,6 @@
 <!-- A task, or the teardown: a frame around its steps, with the task's name,
-     its loop and guard conditions and whether it counts as an iteration.
-     Folded, it shows only that. -->
+     its loop, its cross join or guard conditions and whether it counts as an
+     iteration. Folded, it shows only that. -->
 <script lang="ts">
   import { Handle, Position, type Node, type NodeProps } from "@xyflow/svelte";
   import { getEditor, variablesList } from "../../lib/recipe/context";
@@ -12,6 +12,16 @@
   const task = $derived(data.task);
   /** The middle of the header's first line. */
   const headerMiddle = 17;
+  /** E.g. "voltage (3) × channel (2): 6 runs", and each variable's values for its title. */
+  const crossJoin = $derived.by(() => {
+    const axes = task?.crossJoin;
+    if (!axes) return null;
+    const runs = axes.reduce((count, axis) => count * axis.values.length, 1);
+    return {
+      summary: `${axes.map((axis) => `${axis.name} (${axis.values.length})`).join(" × ")}: ${runs} run${runs === 1 ? "" : "s"}`,
+      values: axes.map((axis) => `${axis.name}: ${axis.values.join(", ")}`).join("\n"),
+    };
+  });
 </script>
 
 {#snippet fold()}
@@ -40,14 +50,20 @@
         </label>
       </div>
       <div class="flow-line">
-        <span class="flow-kind">while</span>
-        <input
-          class="nodrag flow-input"
-          value={task.while ?? ""}
-          list={variablesList}
-          placeholder="once"
-          onchange={(event) => editor.setCondition([...task.path, "while"], event.currentTarget.value)}
-        />
+        {#if crossJoin}
+          <!-- Edited in the YAML for now; a task with one has no while. -->
+          <span class="flow-kind" title="Runs the steps once for every combination of these values">cross join</span>
+          <span class="flow-title flow-cross-join" title={crossJoin.values}>{crossJoin.summary}</span>
+        {:else}
+          <span class="flow-kind">while</span>
+          <input
+            class="nodrag flow-input"
+            value={task.while ?? ""}
+            list={variablesList}
+            placeholder="once"
+            onchange={(event) => editor.setCondition([...task.path, "while"], event.currentTarget.value)}
+          />
+        {/if}
         <span class="flow-kind">if</span>
         <input
           class="nodrag flow-input"

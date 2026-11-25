@@ -11,13 +11,13 @@ const pipeline_mod = @import("pipeline/root.zig");
 const Status = Run.Status;
 
 /// Keeps a copy of every event it receives.
-const RecordingSink = struct {
+pub const RecordingSink = struct {
     allocator: std.mem.Allocator,
     events: std.ArrayList(event.Event) = .empty,
 
     const Kind = @typeInfo(event.Event).@"union".tag_type.?;
 
-    fn sink(self: *RecordingSink) event.EventSink {
+    pub fn sink(self: *RecordingSink) event.EventSink {
         return .{
             .ptr = self,
             .vtable = &.{ .emit = emit },
@@ -30,7 +30,7 @@ const RecordingSink = struct {
         self.events.append(self.allocator, copy) catch @panic("out of memory");
     }
 
-    fn deinit(self: *RecordingSink) void {
+    pub fn deinit(self: *RecordingSink) void {
         for (self.events.items) |*ev| ev.deinit(self.allocator);
         self.events.deinit(self.allocator);
     }

@@ -44,6 +44,10 @@ pub fn runTasks(
                     if (task.iter) ctx.iteration += 1;
                 }
             },
+            .cross_join => |cross_join| {
+                emitTask(pipeline_runtime, task_idx, task.name);
+                try runCrossJoin(allocator, compiled_recipe, task_idx, &cross_join, instruments, ctx, pipeline_runtime, dry_run, stop_requested, &scratch);
+            },
             .loop => |loop_task| {
                 emitTask(pipeline_runtime, task_idx, task.name);
                 while (true) {
@@ -57,6 +61,49 @@ pub fn runTasks(
                 }
             },
         }
+    }
+}
+
+/// Runs the steps for every combination of the cross join's values, as
+/// nested loops in the recipe's order would, until it is done or the run is
+/// to stop. A combination whose guard is falsy is skipped.
+fn runCrossJoin(
+    allocator: std.mem.Allocator,
+    compiled_recipe: *const recipe_mod.PrecompiledRecipe,
+    task_idx: usize,
+    cross_join: *const recipe_mod.CrossJoinTask,
+    instruments: []session.InstrumentRuntime,
+    ctx: *session.Context,
+    pipeline_runtime: *pipeline_mod.Runtime,
+    dry_run: bool,
+    stop_requested: *std.atomic.Value(bool),
+    scratch: *step_mod.StepScratch,
+) !void {
+    const task = &compiled_recipe.tasks[task_idx];
+    // The index of each variable's value in the combination; the last
+    // changes fastest.
+    const indices = try allocator.alloc(usize, cross_join.axes.len);
+    defer allocator.free(indices);
+    @memset(indices, 0);
+    combinations: while (true) {
+        if (stop_requested.load(.acquire)) break;
+        if (try shouldStop(compiled_recipe, ctx, allocator)) break;
+
+        for (cross_join.axes, indices) |axis, index| try ctx.setSlot(axis.slot, axis.values[index]);
+        const guarded = if (cross_join.@"if") |*guard| try guard.isTruthy(ctx.resolver(), allocator) else true;
+        if (guarded) {
+            try runTask(allocator, compiled_recipe, task_idx, instruments, ctx, pipeline_runtime, dry_run, stop_requested, task.iter, scratch);
+            if (task.iter) ctx.iteration += 1;
+        }
+
+        var axis = indices.len;
+        while (axis > 0) {
+            axis -= 1;
+            indices[axis] += 1;
+            if (indices[axis] < cross_join.axes[axis].values.len) continue :combinations;
+            indices[axis] = 0;
+        }
+        break;
     }
 }
 

@@ -8,6 +8,7 @@ const slot_map_mod = @import("slot_map.zig");
 const adapter_mod = @import("adapter.zig");
 const args_mod = @import("args.zig");
 const expr_compile = @import("expr_compile.zig");
+const cross_join_mod = @import("cross_join.zig");
 
 const SlotMap = slot_map_mod.SlotMap;
 const DiagnosticContext = slot_map_mod.DiagnosticContext;
@@ -36,6 +37,32 @@ pub fn precompileTasks(
 
         const task_name = try arena.dupe(u8, task_cfg.name);
         const task_iter = task_cfg.iter orelse true;
+
+        if (task_cfg.cross_join) |cross_join| {
+            const task_context: DiagnosticContext = .{ .task_idx = task_idx };
+            if (task_cfg.@"while" != null) {
+                try diag.withContext(task_context).add(.fatal, null, .{ .cross_join_with_while = {} });
+                has_error = true;
+                continue;
+            }
+            const axes = cross_join_mod.precompileCrossJoin(arena, cross_join, slot_map, diag, task_context) catch |err| switch (err) {
+                error.AnalysisFail => {
+                    has_error = true;
+                    continue;
+                },
+                else => |e| return e,
+            };
+            // Checked before each combination.
+            const guard = if (task_cfg.@"if") |guard_src| expr_compile.compileExpr(slot_map, arena, diag, task_context, guard_src.source(), .expression) catch |err| switch (err) {
+                error.AnalysisFail => {
+                    has_error = true;
+                    continue;
+                },
+                else => |e| return e,
+            } else null;
+            try tasks.append(arena, .{ .name = task_name, .iter = task_iter, .kind = .{ .cross_join = .{ .axes = axes, .@"if" = guard, .steps = steps } } });
+            continue;
+        }
 
         if (task_cfg.@"while") |while_src| {
             const task_context: DiagnosticContext = .{ .task_idx = task_idx };

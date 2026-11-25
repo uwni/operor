@@ -22,4 +22,5 @@ pub fn execute(allocator: std.mem.Allocator, opts: ExecOptions) !void {
 test {
     std.testing.refAllDecls(@This());
     _ = @import("run_test.zig");
+    _ = @import("cross_join_test.zig");
 }

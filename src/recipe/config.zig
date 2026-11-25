@@ -123,6 +123,10 @@ pub const TaskConfig = struct {
     @"while": ?BooleanExpr = null,
     /// Guard expression; task steps execute only when truthy.
     @"if": ?BooleanExpr = null,
+    /// Values of variables declared in `vars`: the steps run once for every
+    /// combination of them, the last variable changing fastest. Not with
+    /// `while`.
+    cross_join: ?std.array_hash_map.String([]const ArgScalarDoc) = null,
 };
 
 /// Parsed pipeline configuration before execution-time normalization.

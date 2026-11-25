@@ -45,7 +45,7 @@ stop_when: "$ELAPSED_MS >= 2000 || $ITER >= 20"
 Recipe notes:
 
 - Each task requires a `name` field used for logging.
-- Tasks can be sequential (just `steps`), conditional (`if` guard), or looping (`while` condition).
+- Tasks can be sequential (just `steps`), conditional (`if` guard), looping (`while` condition), or run once for every combination of variables' values (`cross_join`, see [Cartesian products](#cartesian-products)).
 - `if` is optional on both `call` and `compute` steps — the step is skipped when the expression is falsy.
 - Use `sleep_ms: 100` as a step to pause between iterations.
 - Step arguments can be scalars or lists.
@@ -81,7 +81,7 @@ Iterations drive two key behaviors:
 1. **Pipeline output** — at the end of each iteration, all `assign` values recorded during that run are collected into a single frame and pushed to the pipeline (CSV file, TCP stream). One iteration = one row in the output.
 2. **Stop conditions** — `stop_when` is evaluated between iterations. `$ITER` reflects the number of completed iterations so far.
 
-For a **sequential** task (no `while` or `if`), the steps run exactly once — that is one iteration. For a **loop** task (`while: true`), each pass through the step list is one iteration. For a **conditional** task (`if: ...`), the steps run at most once, producing zero or one iteration depending on the guard.
+For a **sequential** task (no `while` or `if`), the steps run exactly once — that is one iteration. For a **loop** task (`while: true`), each pass through the step list is one iteration. For a **conditional** task (`if: ...`), the steps run at most once, producing zero or one iteration depending on the guard. For a **cross join** (`cross_join`), each combination that its guard does not skip is one iteration.
 
 ### Non-iterating tasks
 
@@ -109,6 +109,38 @@ Set `expected_iterations` at the recipe top level to tell the runtime how many i
 ```yaml
 expected_iterations: 100
 ```
+
+## Cartesian products
+
+A task with `cross_join` runs its steps once for every combination of values of some variables, as nested loops would:
+
+```yaml
+vars:
+  voltage: 0.0
+  channel: 1
+tasks:
+  - name: Sweep
+    cross_join:
+      voltage: [1.0, 1.5, 2.0]
+      channel: [1, 2]
+    steps:
+      - call: psu.set_voltage
+        args:
+          voltage: "${voltage}"
+          channels: ["${channel}"]
+      - call: dmm.measure
+        assign: reading
+```
+
+The steps run six times: with voltage 1.0 and channel 1, voltage 1.0 and channel 2, voltage 1.5 and channel 1, and so on. The first variable is the outermost loop, and the last one changes fastest.
+
+- The variables must be declared in `vars`, and their values must be constants of the type of their value there; an integer is taken as a float for a float variable. A variable that holds a list cannot be part of a cross join.
+- Each combination is one iteration: it counts in `$ITER` and writes a frame, unless the task has `iter: false`. `record: all` records the variables, so each row of the output has its combination.
+- `if` is checked before each combination; a combination for which it is false is skipped.
+- `stop_when` is checked between combinations.
+- A task with `cross_join` cannot also have `while`.
+- After the task, the variables keep the values of the last combination.
+- `operor run --preview` shows how many combinations a task has. `test-data/recipes/cross_join_sweep.yaml` is an example that runs on the fake instrument (CONTRIBUTE.md).
 
 ## Expressions
 

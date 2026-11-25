@@ -174,6 +174,10 @@ export type DiagnosticMessage =
   | { kind: "builtin_variable_conflict"; variable: string }
   | { kind: "duplicate_variable"; variable: string }
   | { kind: "duplicate_record_column"; column: string }
+  | { kind: "cross_join_with_while" }
+  | { kind: "empty_cross_join"; variable: string }
+  | { kind: "cross_join_value_type"; variable: string }
+  | { kind: "cross_join_expression"; variable: string }
   | { kind: "invalid_expression" }
   | { kind: "division_by_zero" }
   | { kind: "expected_expression" }

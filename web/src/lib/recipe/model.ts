@@ -26,6 +26,8 @@ export interface Task {
   if: string | null;
   /** False for setup tasks, which do not count as iterations. */
   iter: boolean;
+  /** The variables of its `cross_join` and their values, in order; null without one. */
+  crossJoin: { name: string; values: Scalar[] }[] | null;
   steps: Step[];
 }
 
@@ -94,8 +96,14 @@ function readTask(value: unknown, path: Path): Task {
     while: condition(fields.while),
     if: condition(fields.if),
     iter: fields.iter !== false,
+    crossJoin: crossJoin(fields.cross_join),
     steps: readSteps(fields.steps, [...path, "steps"]),
   };
+}
+
+function crossJoin(value: unknown): Task["crossJoin"] {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  return Object.entries(value).map(([name, values]) => ({ name, values: asList(values).filter(isScalar) }));
 }
 
 function readSteps(value: unknown, path: Path): Step[] {

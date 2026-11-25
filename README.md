@@ -82,4 +82,5 @@ Useful starting points:
 
 - `test-data/recipes/phase_power.yaml`, which uses `test-data/adapters/pm100d.yaml` (Thorlabs PM100D power meter) and `test-data/adapters/pmx.yaml` (Kikusui PMX power supply)
 - `test-data/adapters/keysight8163b.yaml`, `keysight_n77xx.yaml` and `santec_tsl210.yaml`
+- `test-data/recipes/cross_join_sweep.yaml`, which measures `fake_psu.yaml` at every combination of voltage and current limit (a `cross_join`)
 - `test-data/adapters/fake_psu.yaml`, a power supply that the fake VISA library pretends to be, to try the web UI's instrument panels without instruments (see [CONTRIBUTE.md](CONTRIBUTE.md))

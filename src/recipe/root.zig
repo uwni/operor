@@ -16,6 +16,7 @@ pub const StepArg = command_mod.StepArg;
 pub const BoolTextMap = command_mod.BoolTextMap;
 /// Task variant describing when and how steps are executed.
 pub const Task = recipe_ir.Task;
+pub const CrossJoinTask = recipe_ir.CrossJoinTask;
 /// Runtime mode presets for the sampling pipeline.
 pub const PipelineMode = recipe_ir.PipelineMode;
 /// Optional pipeline configuration attached to a recipe.
@@ -90,9 +91,16 @@ pub fn writePreview(compiled: *const PrecompiledRecipe, log: *std.Io.Writer) !vo
             .loop => "loop",
             .sequential => "sequential",
             .conditional => "conditional",
+            .cross_join => "cross join",
         };
         const task_steps = task.steps();
         try log.print("  Task {d} '{s}': {s}, {d} steps\n", .{ task_idx, task.name, task_kind, task_steps.len });
+        if (task.kind == .cross_join) {
+            const cross_join = task.kind.cross_join;
+            try log.print("    cross join of", .{});
+            for (cross_join.axes, 0..) |axis, i| try log.print("{s} {s} ({d})", .{ if (i > 0) "," else "", axis.name, axis.values.len });
+            try log.print(": {d} combinations\n", .{cross_join.combinations()});
+        }
         try writeSteps(log, task_steps);
     }
     if (compiled.teardown.len > 0) {
@@ -140,6 +148,7 @@ test {
     std.testing.refAllDecls(@This());
     _ = @import("precompile/adapter_test.zig");
     _ = @import("precompile/args_test.zig");
+    _ = @import("precompile/cross_join_test.zig");
     _ = @import("precompile/expr_compile_test.zig");
     _ = @import("precompile/pipeline_test.zig");
     _ = @import("precompile/slot_map_test.zig");

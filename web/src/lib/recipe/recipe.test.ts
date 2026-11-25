@@ -122,6 +122,15 @@ describe("the model", () => {
     ]);
   });
 
+  test("reads a task's cross join in its order", () => {
+    const recipe = readRecipe(parseRecipe("tasks:\n  - name: Sweep\n    cross_join:\n      voltage: [1.0, 2.5]\n      channel: [1, 2, 3]\n    steps: []\n"));
+    expect(recipe.tasks[0]!.crossJoin).toEqual([
+      { name: "voltage", values: [1, 2.5] },
+      { name: "channel", values: [1, 2, 3] },
+    ]);
+    expect(readRecipe(parseRecipe(commented)).tasks[0]!.crossJoin).toBeNull();
+  });
+
   test("variable references and what the user types", () => {
     expect(variableRefs("${a} + ${b} - ${a}")).toEqual(["a", "b"]);
     expect(variableOf("${v}")).toBe("v");

@@ -182,6 +182,11 @@
   color: var(--fg);
 }
 
+.flow-cross-join {
+  font: 12px var(--mono);
+  font-weight: 400;
+}
+
 .flow-folded {
   display: block;
   width: calc(100% - 16px);

@@ -1,0 +1,44 @@
+# Measures the fake power supply at every combination of voltage and current
+# limit. With the fake VISA library (CONTRIBUTE.md) it runs without
+# instruments; each combination writes a row of cross_join_sweep.csv.
+instruments:
+  psu:
+    adapter: fake_psu.yaml
+    resource: "TCPIP0::FAKE-PSU::INSTR"
+vars:
+  voltage: 0.0
+  current: 0.0
+  measured_voltage: 0.0
+  measured_current: 0.0
+pipeline:
+  record: [voltage, current, measured_voltage, measured_current]
+  file_path: cross_join_sweep.csv
+expected_iterations: 6
+tasks:
+  - name: Setup
+    iter: false
+    steps:
+      - call: psu.reset
+      - call: psu.set_output
+        args:
+          state: true
+  - name: Sweep
+    cross_join:
+      voltage: [1.0, 2.0, 3.0]
+      current: [0.1, 0.5]
+    steps:
+      - call: psu.set_voltage
+        args:
+          voltage: "${voltage}"
+      - call: psu.set_current
+        args:
+          current: "${current}"
+      - sleep_ms: 50
+      - call: psu.measure_voltage
+        assign: measured_voltage
+      - call: psu.measure_current
+        assign: measured_current
+teardown:
+  - call: psu.set_output
+    args:
+      state: false

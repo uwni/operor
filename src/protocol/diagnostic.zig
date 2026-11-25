@@ -73,6 +73,10 @@ pub const Message = union(enum) {
     builtin_variable_conflict: struct { variable: []const u8 },
     duplicate_variable: struct { variable: []const u8 },
     duplicate_record_column: struct { column: []const u8 },
+    cross_join_with_while,
+    empty_cross_join: struct { variable: []const u8 },
+    cross_join_value_type: struct { variable: []const u8 },
+    cross_join_expression: struct { variable: []const u8 },
     invalid_expression,
     division_by_zero,
 

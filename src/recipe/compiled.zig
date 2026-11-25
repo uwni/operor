@@ -233,6 +233,8 @@ pub const Task = struct {
         sequential: SequentialTask,
         /// Runs steps once if the condition is truthy.
         conditional: ConditionalTask,
+        /// Runs steps once for every combination of the values of variables.
+        cross_join: CrossJoinTask,
     };
 
     pub fn steps(self: *const Task) []Step {
@@ -257,6 +259,31 @@ pub const SequentialTask = struct {
 pub const ConditionalTask = struct {
     @"if": expr.Expression,
     steps: []Step,
+};
+
+/// Cross join task: runs steps once for every combination of the values of
+/// its variables, the last variable changing fastest, as nested loops in the
+/// recipe's order would.
+pub const CrossJoinTask = struct {
+    axes: []const Axis,
+    /// Checked before each combination, which is skipped when falsy.
+    @"if": ?expr.Expression,
+    steps: []Step,
+
+    /// A variable and the values it takes.
+    pub const Axis = struct {
+        name: []const u8,
+        /// The variable's runtime slot.
+        slot: usize,
+        values: []const Value,
+    };
+
+    /// How many combinations there are.
+    pub fn combinations(task: CrossJoinTask) u64 {
+        var count: u64 = 1;
+        for (task.axes) |axis| count *|= axis.values.len;
+        return count;
+    }
 };
 
 /// Runtime mode presets for the sampling pipeline.
