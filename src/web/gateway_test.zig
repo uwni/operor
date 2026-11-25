@@ -3,6 +3,8 @@
 const std = @import("std");
 const Gateway = @import("Gateway.zig");
 const TestServer = @import("../daemon/TestServer.zig");
+const fake = @import("../visa/fake.zig");
+const tty = @import("../tty.zig");
 const ws_client = @import("websocket");
 
 const Asset = Gateway.Asset;
@@ -63,14 +65,19 @@ const TestGateway = struct {
         return reader.interface.allocRemaining(gpa, .limited(1 << 20));
     }
 
-    /// A WebSocket client that has done the handshake with `headers`.
-    fn openRpc(self: *TestGateway, token: []const u8, headers: []const u8) !ws_client.Client {
+    /// A WebSocket client that has done the handshake for `path` with `headers`.
+    fn openWebSocket(self: *TestGateway, path: []const u8, token: []const u8, headers: []const u8) !ws_client.Client {
         var client: ws_client.Client = try .init(std.testing.io, std.testing.allocator, .{ .port = self.gateway.port(), .host = "127.0.0.1" });
         errdefer client.deinit();
         var path_buffer: [128]u8 = undefined;
-        try client.handshake(try std.fmt.bufPrint(&path_buffer, "/rpc?token={s}", .{token}), .{ .timeout_ms = 5000, .headers = headers });
+        try client.handshake(try std.fmt.bufPrint(&path_buffer, "{s}?token={s}", .{ path, token }), .{ .timeout_ms = 5000, .headers = headers });
         try client.readTimeout(5000);
         return client;
+    }
+
+    /// The headers of a handshake from the gateway's own page.
+    fn ownHeaders(self: *TestGateway, buffer: []u8) ![]const u8 {
+        return std.fmt.bufPrint(buffer, "Host: {s}\r\nOrigin: http://{s}", .{ self.gateway.hosts[0], self.gateway.hosts[0] });
     }
 };
 
@@ -140,7 +147,7 @@ test "a WebSocket needs the token and the page's origin, and its operord connect
     defer g.stop();
 
     var origin_buffer: [128]u8 = undefined;
-    const own_headers = try std.fmt.bufPrint(&origin_buffer, "Host: {s}\r\nOrigin: http://{s}", .{ g.gateway.hosts[0], g.gateway.hosts[0] });
+    const own_headers = try g.ownHeaders(&origin_buffer);
     var other_buffer: [128]u8 = undefined;
     const foreign_headers = try std.fmt.bufPrint(&other_buffer, "Host: {s}\r\nOrigin: https://evil.example", .{g.gateway.hosts[0]});
     const wrong_token: Token = @splat('0');
@@ -148,15 +155,17 @@ test "a WebSocket needs the token and the page's origin, and its operord connect
         .{ &wrong_token, own_headers },
         .{ &g.gateway.token, foreign_headers },
     };
-    for (refused) |case| {
-        if (g.openRpc(case[0], case[1])) |opened| {
-            var client = opened;
-            client.deinit();
-            return error.TestUnexpectedResult;
-        } else |_| {}
+    for ([_][]const u8{ "/rpc", "/repl" }) |path| {
+        for (refused) |case| {
+            if (g.openWebSocket(path, case[0], case[1])) |opened| {
+                var client = opened;
+                client.deinit();
+                return error.TestUnexpectedResult;
+            } else |_| {}
+        }
     }
 
-    var client = try g.openRpc(&g.gateway.token, own_headers);
+    var client = try g.openWebSocket("/rpc", &g.gateway.token, own_headers);
     const hello = try exchange(&client, gpa, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"hello\",\"params\":{\"protocol\":2,\"client\":\"test page\"}}");
     defer gpa.free(hello);
     try std.testing.expect(std.mem.startsWith(u8, hello, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocol\":2,"));
@@ -230,3 +239,104 @@ test "with the token the page lists directories and reads and writes recipes, an
     try std.testing.expect(std.mem.startsWith(u8, anonymous, "HTTP/1.1 401"));
     try std.testing.expectEqualStrings(recipe, try t.workspace.readFileAlloc(arena, "recipes/b.yaml", 1024));
 }
+
+/// Types `line` and Enter on the page's terminal, which sends the keys in
+/// a text message.
+fn typeLine(client: *ws_client.Client, line: []const u8) !void {
+    var buffer: [256]u8 = undefined;
+    const message = buffer[0 .. line.len + 1];
+    // The client masks the message in place.
+    @memcpy(message[0..line.len], line);
+    message[line.len] = '\r';
+    try client.write(message);
+}
+
+/// Reads what the REPL draws until it ends with `prompt`, which is when it
+/// waits for the next line.
+fn printedUntil(client: *ws_client.Client, arena: std.mem.Allocator, prompt: []const u8) ![]const u8 {
+    var printed: std.ArrayList(u8) = .empty;
+    while (!std.mem.endsWith(u8, printed.items, prompt)) {
+        const message = (try client.read()) orelse return error.Timeout;
+        defer client.done(message);
+        try std.testing.expectEqual(.binary, message.type);
+        try printed.appendSlice(arena, message.data);
+    }
+    return printed.items;
+}
+
+fn expectContains(haystack: []const u8, needle: []const u8) !void {
+    if (std.mem.indexOf(u8, haystack, needle) == null) {
+        std.debug.print("expected to find '{f}' in '{f}'\n", .{ std.zig.fmtString(needle), std.zig.fmtString(haystack) });
+        return error.TestExpectedContains;
+    }
+}
+
+/// Waits until operord has `count` clients.
+fn waitForClients(checker: *@import("protocol").Client, arena: std.mem.Allocator, count: usize) !void {
+    var waited_ms: u32 = 0;
+    while ((try checker.call(arena, .@"daemon.status", .{})).result.clients != count) : (waited_ms += 10) {
+        if (waited_ms > 5000) return error.Timeout;
+        try std.testing.io.sleep(.fromMilliseconds(10), .awake);
+    }
+}
+
+test "the REPL edits lines from the page's keys, and the instruments it opens close with its WebSocket" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    fake.reset();
+    defer fake.reset();
+    var t: TestServer = undefined;
+    try t.init();
+    defer t.deinit();
+    t.visa = .{ .functions = &fake.vtable };
+    try t.start(null);
+    defer t.stop() catch |err| std.debug.panic("server failed: {s}", .{@errorName(err)});
+    var g: TestGateway = undefined;
+    try g.start(&t);
+    defer g.stop();
+    var checker = try t.connect();
+    defer checker.deinit();
+    var headers_buffer: [128]u8 = undefined;
+    const headers = try g.ownHeaders(&headers_buffer);
+    const prompt = tty.styledText("repl> ", .{.aqua});
+    const psu_prompt = tty.styledText("repl[psu]> ", .{.aqua});
+
+    var client = try g.openWebSocket("/repl", &g.gateway.token, headers);
+    try expectContains(try printedUntil(&client, arena, prompt), "open [<addr>]");
+    try typeLine(&client, "open TCPIP0::FAKE-PSU::INSTR as psu");
+    try expectContains(try printedUntil(&client, arena, psu_prompt), "Connected to TCPIP0::FAKE-PSU::INSTR (psu)");
+    try typeLine(&client, "write VOLT 3.3");
+    try expectContains(try printedUntil(&client, arena, psu_prompt), "ok\n");
+    try typeLine(&client, "query VOLT?");
+    try expectContains(try printedUntil(&client, arena, psu_prompt), "3.3\n");
+    // The next line answers the REPL's question.
+    try typeLine(&client, "open");
+    try expectContains(try printedUntil(&client, arena, "Enter index: "), "  1) USB0::0x1234::0x5678::FAKE01::INSTR\n");
+    try typeLine(&client, "1");
+    try expectContains(try printedUntil(&client, arena, psu_prompt), "Connected to USB0::0x1234::0x5678::FAKE01::INSTR (d1)");
+
+    // operord opened the instruments on the gateway's connection, so no one
+    // else can, until the page closes the WebSocket.
+    try std.testing.expectEqual(protocol_code.instrument_in_use, (try checker.call(arena, .@"session.open", .{ .resource = "TCPIP0::FAKE-PSU::INSTR" })).failure.code);
+    client.close(.{}) catch {};
+    client.deinit();
+    try waitForClients(&checker, arena, 1);
+    const reopened = (try checker.call(arena, .@"session.open", .{ .resource = "TCPIP0::FAKE-PSU::INSTR" })).result.session;
+    _ = try checker.call(arena, .@"session.close", .{ .session = reopened });
+
+    // `quit` ends the REPL, and the gateway closes the WebSocket.
+    var quitting = try g.openWebSocket("/repl", &g.gateway.token, headers);
+    defer quitting.deinit();
+    _ = try printedUntil(&quitting, arena, prompt);
+    try typeLine(&quitting, "quit");
+    // The line typed is drawn, and then the WebSocket closes.
+    try std.testing.expectEqualStrings("quit\r\n", try printedUntil(&quitting, arena, "\r\n"));
+    const closing = (try quitting.read()) orelse return error.Timeout;
+    defer quitting.done(closing);
+    try std.testing.expectEqual(.close, closing.type);
+    try std.testing.expectEqualStrings("\x03\xe8the REPL ended", closing.data);
+    try waitForClients(&checker, arena, 1);
+}
+
+const protocol_code = @import("protocol").rpc.Code;

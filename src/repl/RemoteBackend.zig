@@ -18,8 +18,8 @@ failure: Failure = undefined,
 /// The session's number.
 pub const Handle = u64;
 /// `error.Disconnected`: the connection to operord broke, and with it the
-/// sessions.
-pub const Error = error{ Failed, OutOfMemory, Disconnected };
+/// sessions. `error.Canceled`: the task running the REPL was canceled.
+pub const Error = error{ Failed, OutOfMemory, Disconnected, Canceled };
 
 pub fn list(backend: *RemoteBackend, arena: std.mem.Allocator) Error![]const []const u8 {
     return (try backend.call(arena, .@"resources.list", .{})).resources;
@@ -57,7 +57,7 @@ pub fn set(backend: *RemoteBackend, arena: std.mem.Allocator, handle: *Handle, s
 
 fn call(backend: *RemoteBackend, arena: std.mem.Allocator, comptime method: api.Method, params: method.Params()) Error!method.Result() {
     const reply = backend.client.call(arena, method, params) catch |err| switch (err) {
-        error.OutOfMemory => |e| return e,
+        error.OutOfMemory, error.Canceled => |e| return e,
         else => return error.Disconnected,
     };
     switch (reply) {

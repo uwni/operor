@@ -37,17 +37,28 @@ pub const ReceiveError = error{
     Canceled,
 };
 
+/// What a message the gateway sends holds.
+pub const Kind = enum {
+    /// UTF-8 text.
+    text,
+    /// Bytes, which the page decodes itself.
+    binary,
+};
+
 pub const Socket = struct {
     ws: WebSocket,
     io: std.Io,
     /// Serializes writes to `ws.output`.
     write_mutex: std.Io.Mutex = .init,
 
-    /// Sends a text message.
-    pub fn send(socket: *Socket, text: []const u8) (error{Canceled} || std.Io.Writer.Error)!void {
+    /// Sends a message.
+    pub fn send(socket: *Socket, message: []const u8, kind: Kind) (error{Canceled} || std.Io.Writer.Error)!void {
         try socket.write_mutex.lock(socket.io);
         defer socket.write_mutex.unlock(socket.io);
-        try socket.ws.writeMessage(text, .text);
+        try socket.ws.writeMessage(message, switch (kind) {
+            .text => .text,
+            .binary => .binary,
+        });
     }
 
     /// Sends a close frame. `reason` is cut to the 123 bytes a close frame
@@ -109,6 +120,23 @@ pub const Socket = struct {
         }
         if (opcode.? != .text) return error.UnsupportedData;
         if (!std.unicode.utf8ValidateSlice(message.items)) return error.InvalidData;
+    }
+
+    /// Closes the connection with the status code that says why `receive`
+    /// failed with `err`, under the limit `max_len`, when the peer broke the
+    /// rules or memory ran out. Does nothing when the connection is closed
+    /// or gone, or the task was canceled.
+    pub fn closeFor(socket: *Socket, err: ReceiveError, max_len: usize) void {
+        var reason_buffer: [64]u8 = undefined;
+        const code: CloseCode, const reason: []const u8 = switch (err) {
+            error.ProtocolError => .{ .protocol_error, "the frames broke the WebSocket protocol" },
+            error.UnsupportedData => .{ .unsupported_data, "only text messages are accepted" },
+            error.InvalidData => .{ .invalid_data, "a text message must be UTF-8" },
+            error.MessageTooBig => .{ .too_big, std.fmt.bufPrint(&reason_buffer, "a message may have at most {Bi}", .{max_len}) catch unreachable },
+            error.OutOfMemory => .{ .internal_error, "out of memory" },
+            error.Closed, error.ReadFailed, error.EndOfStream, error.WriteFailed, error.Canceled => return,
+        };
+        socket.close(code, reason) catch {};
     }
 
     fn writeControl(socket: *Socket, payload: []const u8, opcode: Opcode) (error{Canceled} || std.Io.Writer.Error)!void {

@@ -1,8 +1,10 @@
 //! The server of `operor web` (docs/daemon/web-ui.md): serves the web UI's
 //! files on 127.0.0.1 and connects each WebSocket of the page to operord,
-//! through a connection of its own. JSON-RPC messages pass through
-//! unchanged, one WebSocket message per line on operord's socket, so the
-//! page speaks the protocol itself and its sessions end with the WebSocket.
+//! through a connection of its own, so that the sessions opened on it end
+//! with the WebSocket. On `/rpc`, JSON-RPC messages pass through unchanged,
+//! one WebSocket message per line on operord's socket, so the page speaks
+//! the protocol itself. On `/repl`, the gateway runs the REPL of `operor
+//! repl` on the lines the page sends.
 //!
 //! Anyone on the machine can connect to a TCP port, and any web page the
 //! browser shows can try to, so only requests that carry the token `operor
@@ -21,6 +23,7 @@ const TextRenderer = @import("../executor/TextRenderer.zig");
 const InstrumentSession = @import("../executor/InstrumentSession.zig");
 const bridge = @import("Gateway/bridge.zig");
 const files = @import("Gateway/files.zig");
+const repl = @import("Gateway/repl.zig");
 
 /// A file of the web UI.
 pub const Asset = struct {
@@ -164,7 +167,8 @@ fn handle(gateway: *Gateway, request: *std.http.Server.Request) !bool {
     const target = request.head.target;
     const path = target[0 .. std.mem.indexOfScalar(u8, target, '?') orelse target.len];
     const query = target[path.len..];
-    if (std.mem.eql(u8, path, "/rpc")) return gateway.openRpc(request, host, query);
+    if (std.mem.eql(u8, path, "/rpc")) return gateway.openWebSocket(request, host, query, .rpc);
+    if (std.mem.eql(u8, path, "/repl")) return gateway.openWebSocket(request, host, query, .repl);
     if (std.mem.startsWith(u8, path, "/api/")) return gateway.handleApi(request, path, query);
 
     if (!isRead(request.head.method)) return respondMethodNotAllowed(request, "GET, HEAD");
@@ -266,12 +270,22 @@ fn isRead(method: std.http.Method) bool {
     return method == .GET or method == .HEAD;
 }
 
-/// Upgrades `/rpc` to a WebSocket and connects it to operord. Ends the
-/// HTTP connection.
-fn openRpc(gateway: *Gateway, request: *std.http.Server.Request, host: []const u8, query: []const u8) !bool {
+/// What a WebSocket of the page is for, by its path.
+const Endpoint = enum {
+    /// The page's JSON-RPC messages to and from operord (Gateway/bridge.zig).
+    rpc,
+    /// The REPL of `operor repl` (Gateway/repl.zig).
+    repl,
+};
+
+/// Upgrades the request to a WebSocket for `endpoint` and connects it to
+/// operord. Ends the HTTP connection.
+fn openWebSocket(gateway: *Gateway, request: *std.http.Server.Request, host: []const u8, query: []const u8, endpoint: Endpoint) !bool {
     const key = switch (request.upgradeRequested()) {
         .websocket => |key| key orelse return respondText(request, .bad_request, "the WebSocket handshake has no key"),
-        else => return respondText(request, .bad_request, "/rpc only takes WebSocket connections"),
+        else => return respondText(request, .bad_request, switch (endpoint) {
+            inline else => |e| "/" ++ @tagName(e) ++ " only takes WebSocket connections",
+        }),
     };
     // Browsers send the page's origin with every WebSocket handshake. Only
     // the page this server serves may connect.
@@ -289,8 +303,10 @@ fn openRpc(gateway: *Gateway, request: *std.http.Server.Request, host: []const u
         socket.close(.internal_error, reason) catch {};
         return false;
     };
-    defer stream.close(gateway.io);
-    bridge.run(gateway, &socket, stream);
+    switch (endpoint) {
+        .rpc => bridge.run(gateway, &socket, stream),
+        .repl => repl.run(gateway, &socket, stream),
+    }
     return false;
 }
 

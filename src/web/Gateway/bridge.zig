@@ -7,9 +7,11 @@ const websocket = @import("../websocket.zig");
 
 const rpc = protocol.rpc;
 
-/// Passes messages both ways until either side closes.
+/// Passes messages both ways until either side closes. Owns `stream`,
+/// the connection to operord.
 pub fn run(gateway: *Gateway, socket: *websocket.Socket, stream: std.Io.net.Stream) void {
     const io = gateway.io;
+    defer stream.close(io);
     const Side = union(enum) { browser: void, operord: void };
     var results: [2]Side = undefined;
     var select: std.Io.Select(Side) = .init(io, &results);
@@ -29,15 +31,7 @@ fn fromBrowser(gateway: *Gateway, socket: *websocket.Socket, stream: std.Io.net.
     var writer = stream.writer(io, &buffer);
     while (true) {
         socket.receive(gateway.gpa, &message, rpc.max_message_len) catch |err| {
-            const code: websocket.CloseCode, const reason: []const u8 = switch (err) {
-                error.ProtocolError => .{ .protocol_error, "the frames broke the WebSocket protocol" },
-                error.UnsupportedData => .{ .unsupported_data, "only text messages are accepted" },
-                error.InvalidData => .{ .invalid_data, "a text message must be UTF-8" },
-                error.MessageTooBig => .{ .too_big, std.fmt.comptimePrint("a message may have at most {Bi}", .{rpc.max_message_len}) },
-                // Closed, or the connection is gone.
-                else => return,
-            };
-            socket.close(code, reason) catch {};
+            socket.closeFor(err, rpc.max_message_len);
             return;
         };
         // operord reads one message per line.
@@ -76,6 +70,6 @@ fn toBrowser(gateway: *Gateway, socket: *websocket.Socket, stream: std.Io.net.St
             socket.close(.going_away, "operord closed the connection") catch {};
             return;
         };
-        socket.send(line) catch return;
+        socket.send(line, .text) catch return;
     }
 }
