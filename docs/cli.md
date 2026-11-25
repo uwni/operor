@@ -67,8 +67,8 @@ It serves a page on `127.0.0.1`, opens it in your default browser, and keeps run
 - `--port` picks the port; by default the system picks a free one. `--no-browser` only prints the address.
 - The plot shows the frames produced while the page is open. All data are in the run's data file (`pipeline.file_path`), which the run's page names under Files, next to the recipe and adapters as the run used them, to view or download.
 - Recipes can be edited as flowcharts: open Recipes in the page, choose or create one, and save, dry-run or run it from there ([the design](daemon/web-ui-pages.md), section 8.3.5). Single instruments can be controlled from panels: open Instruments, choose an adapter and an address, and open the panel, which has a control for each command that only writes and a reading for each command that reads, shown as digits, a seven-segment display, a gauge, a bar, a trend or a light. While a panel is open it holds its instrument, so runs cannot use it; Release lets it go. Edited layouts are kept next to the adapter in `<adapter>.panel.json`, for all instruments of that model (section 8.3.6).
-
 - The REPL page runs [`operor repl`](repl.md) in a terminal, with `operord` opening the instruments: the same commands, line editing and history. It keeps running, and keeps its instruments, while other pages show; `quit`, reloading or closing the page gives them back.
+
 > [!WARNING]
 > Prevent your device from sleeping during experiments while running a recipe. Unexpected sleep can interrupt a running workflow; for example, on macOS you can use `caffeinate` to keep the system awake.
 
