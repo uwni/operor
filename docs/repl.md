@@ -31,6 +31,8 @@ Keysight Technologies,E36312A,MY12345678,1.10
 
 When `operord` is running, or the service manager starts it on demand, the REPL has `operord` open the instruments, and says so when it starts. Then a run and the REPL never use an instrument at the same time (see [Instruments in use](cli.md#instruments-in-use)), and the instruments are given back when the REPL ends, also when it is killed. `--visa-lib` is ignored then, since `operord` loads VISA itself. Without `operord`, the REPL opens the instruments itself.
 
+The web UI has the same REPL on its REPL page, in a terminal: `operor web` runs it, and `operord` opens the instruments (see [Web UI](cli.md#web-ui)).
+
 Examples:
 
 ```sh

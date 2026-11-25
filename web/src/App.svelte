@@ -8,6 +8,7 @@
   import Panel from "./routes/Panel.svelte";
   import Recipes from "./routes/Recipes.svelte";
   import RunDetail from "./routes/RunDetail.svelte";
+  import Repl from "./routes/Repl.svelte";
   import RunList from "./routes/RunList.svelte";
 
   onMount(() => {
@@ -21,6 +22,7 @@
     <a href="#/" class:active={route.current.name === "runs" || route.current.name === "run"}>Runs</a>
     <a href="#/recipes" class:active={route.current.name === "recipes" || route.current.name === "recipe"}>Recipes</a>
     <a href="#/instruments" class:active={route.current.name === "instruments" || route.current.name === "panel"}>Instruments</a>
+    <a href="#/repl" class:active={route.current.name === "repl"}>REPL</a>
   </nav>
   <ConnectionStatus />
 </header>
@@ -57,6 +59,8 @@
     {#key `${route.current.adapters}\n${route.current.adapter}\n${route.current.resource}`}
       <Panel adapters={route.current.adapters} adapter={route.current.adapter} resource={route.current.resource} />
     {/key}
+  {:else if route.current.name === "repl"}
+    <Repl />
   {:else}
     <RunList />
   {/if}

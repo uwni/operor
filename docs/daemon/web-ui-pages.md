@@ -44,7 +44,7 @@
 - 画布在用户移动视图之前，大小变化时重新适配流程图。（2026-11-25）
 - 任务、teardown 和 parallel 组可以折叠，只剩标题和“几个步骤、几个问题”。折叠状态跟着 YAML 里的节点走，移动或在前面插入步骤后不变；不存进文件，重新打开时都展开。折叠的组里的变量连线不画，拖进去的步骤加在末尾。（2026-11-25）
 
-## 8.3.6 仪器面板
+## 8.3.6 仪器面板和 REPL
 
 面板单独控制一台仪器，相当于它的前面板。选一个 adapter 和资源地址（`resources.list`）打开：
 
@@ -66,6 +66,13 @@
 - 编辑布局时可以拖动部件，或者用左右按钮移动；移除的命令进"未放置"列表，可以再加回来。
 - 试用：`zig build fake-visa` 编出假的 VISA 库，给 `operord --visa-lib`，名字带 FAKE 的资源是一台记得自己设定值的 SCPI 仪器（`src/visa/fake.zig`），用 `test-data/adapters/fake_psu.yaml` 打开 `TCPIP0::FAKE-PSU::INSTR`。
 
+REPL 页面（`#/repl`）是 `operor repl`，放在页面上的终端里：命令、行编辑（左右键、Home/End、Ctrl+A/E/U/K/L）和上下键的历史都和终端里一样。
+
+- **网关运行 REPL**：页面的终端（xterm.js）把按键原样发进 WebSocket `/repl`，网关用 `operor repl` 的代码运行 REPL：`LineEditor` 从这些按键编辑每一行（和终端一样，只是不用切换终端的模式），`RemoteBackend` 让 operord 打开仪器。会话属于网关为这个 WebSocket 连的那条连接，所以 `quit`、刷新或关掉页面时随之关闭。不在页面上另写一个行编辑器：提前输入、粘贴多行和 Ctrl 快捷键因此和终端里完全一样。
+- **输出**：REPL 每次 flush（等下一行之前，处理完一批按键之后），网关把这之间打印的内容用一条二进制消息发回，由 xterm.js 解码和显示：仪器的回答可能不是 UTF-8，文本消息装不下。REPL 的行只以 `\n` 结尾，终端按 `convertEol` 换行。
+- 页面只有一个 REPL：切到别的页面时它还在，打开的仪器也一直占着，和面板一样，冲突信息是 `session N (operor web REPL …)`。REPL 结束（`quit`、空行上的 Ctrl+D，或者连接断了）后页面说明原因，可以再开一个。历史和 `operor repl` 一样只在这个 REPL 里，不存。
+- 代码：`src/web/Gateway/repl.zig` 是网关这边；页面在 `web/src/lib/repl/`，`session.svelte.ts` 在终端和 WebSocket 之间传递，`terminal.ts` 是终端和它的配色。（2026-11-25）
+
 ## 8.3.7 运行
 
 - **运行列表**：由 `runs.subscribe`（8.3.9）维持，命令行提交的运行也会出现。显示 ID、recipe、状态、开始和结束时间、是否 dry-run；可以停止、删除，可以在流程图里打开它的 recipe。
@@ -84,9 +91,11 @@
   - 流程图：Svelte Flow（`@xyflow/svelte`），xyflow 团队维护，MIT 许可。画布角上默认有它的署名链接，保留。
   - YAML：`yaml`，能在保留注释的情况下修改文档。
   - 曲线：uPlot。
-  - 指针表盘：ECharts 的 gauge，只打包 gauge 和 canvas 渲染的部分。页面的脚本因此约 830 KB（gzip 后 280 KB），Vite 的分块大小警告调到 1200 KB。
+  - 指针表盘：ECharts 的 gauge，只打包 gauge 和 canvas 渲染的部分。
+  - 终端：xterm.js（`@xterm/xterm`，加上按容器调整大小的 `@xterm/addon-fit`），MIT 许可，VS Code 的终端也用它。
+  - 页面的脚本因此约 1.2 MB（gzip 后 370 KB），大部分是表盘和终端，Vite 的分块大小警告调到 1400 KB。
 - 构建：`zig build` 调用 `npm ci` 和 `npm run build`，把产物（`index.html`、`assets/index.js`、`assets/index.css`，文件名固定，不拆分代码）用 `@embedFile` 编进 `operor`。`npm ci` 只在 `package-lock.json` 变了时重跑；Vite 的那一步把 `web/src` 下的每个文件和各个配置文件登记为输入，因为构建系统只按路径、不按内容缓存目录参数。`-Dweb=false` 时跳过，`operor web` 会说明这个版本没有页面。`zig build test` 用的是不带页面的版本，不需要 Node；CI 和发布构建要装 Node。
-- 开发：`operor web --port 7070 --no-browser` 加上 `web/` 里的 `npm run dev`。Vite 的开发服务器把 `/api` 和 `/rpc` 转给 `operor web`，并把 WebSocket 的 `Origin` 改成 `operor web` 自己的，所以鉴权照常生效。
+- 开发：`operor web --port 7070 --no-browser` 加上 `web/` 里的 `npm run dev`。Vite 的开发服务器把 `/api`、`/rpc` 和 `/repl` 转给 `operor web`，并把 WebSocket 的 `Origin` 改成 `operor web` 自己的，所以鉴权照常生效。
 - 协议类型：`zig build` 用 comptime 反射从 `src/protocol/` 生成 TypeScript 类型（JSON 的形状按 serde 的规则，`src/web/protocol_ts.zig`），写进 `web/src/lib/protocol.gen.ts` 并提交，不手写。协议改了而前端没跟上，前端就编译不过；CI 检查提交的文件是最新的。
 - 支持近几年的 Chromium、Firefox 和 Safari，深色模式跟随系统。
 

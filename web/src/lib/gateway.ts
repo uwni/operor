@@ -68,6 +68,11 @@ export function rpcUrl(token: string): string {
   return `ws://${location.host}/rpc?token=${token}`;
 }
 
+/** Where the WebSocket to the REPL that `operor web` runs for the page goes. */
+export function replUrl(token: string): string {
+  return `ws://${location.host}/repl?token=${token}`;
+}
+
 /** A directory as `GET /api/files` lists it: subdirectories first, then recipes and panel files, each by name. */
 export interface Listing {
   dir: string;

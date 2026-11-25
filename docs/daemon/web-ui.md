@@ -2,7 +2,7 @@
 
 属于 [operord 设计](../daemon.md)。页面的设计接着在 [Web UI 的页面](web-ui-pages.md) 里。
 
-状态：设计（2026-11-20）。第一部分已实现（2026-11-23）：`operor web`、鉴权、WebSocket 转发、前端的构建和协议类型的生成、协议版本 2 和 `runs.subscribe`、运行列表和运行详情。第二部分已实现（2026-11-24）：流程图（8.3.5）、文件读写（8.3.4）、`adapters.describe` 和 `recipe.preview` 的 `source`（5.3）。第三部分已实现（2026-11-24）：仪器面板（8.3.6）、`session.open` 带 adapter 和 `session.call`（5.3）。
+状态：设计（2026-11-20）。第一部分已实现（2026-11-23）：`operor web`、鉴权、WebSocket 转发、前端的构建和协议类型的生成、协议版本 2 和 `runs.subscribe`、运行列表和运行详情。第二部分已实现（2026-11-24）：流程图（8.3.5）、文件读写（8.3.4）、`adapters.describe` 和 `recipe.preview` 的 `source`（5.3）。第三部分已实现（2026-11-24）：仪器面板（8.3.6）、`session.open` 带 adapter 和 `session.call`（5.3）。第四部分已实现（2026-11-25）：REPL 页面和网关的 `/repl`（8.3.6）。
 
 图形界面做成浏览器里的页面，不用原生 GUI（dvui 或 Native SDK）。原因：
 
@@ -13,10 +13,11 @@
 
 代价是本机也要鉴权（8.3.2），浏览器拿不到文件路径、也不能读写文件（8.3.4），前端是一个要用 Node 构建的 Svelte 项目（8.3.8）。
 
-页面有三部分：
+页面有四部分：
 
 - **流程图**（8.3.5）：用节点和连线编辑 recipe，可以代替手写 YAML。命令节点由 adapter 声明的命令生成。
 - **仪器面板**（8.3.6）：单独控制一台仪器。控件和读数由 adapter 的命令生成，读数可以选指针、数字等样式。
+- **REPL**（8.3.6）：`operor repl`，在页面上的终端里。
 - **运行**（8.3.7）：运行列表和运行详情（事件、实时值、曲线），流程图提交的运行也在这里看。
 
 ## 8.3.1 结构
@@ -28,7 +29,8 @@
 - 网关是 `operor` 的子命令 `operor web`，在前台运行，和 `operor attach` 一样只是 operord 的客户端。HTTP 不放进 operord：operord 的入口仍然只有 0700 目录里的 Unix socket（5.1），网关崩溃或被关掉也不影响运行。
 - 不另做可执行文件：网关要用的东西 CLI 都有，包括连接 operord（Windows 上顺便启动它）、`protocol` 模块和 Ctrl-C 处理。代价是要开着一个终端，关掉终端页面就断开（运行不受影响），每次启动的端口和 token 都不同。以后要让页面一直可用（比如远程访问），可以让服务管理器像启动 operord 一样启动 `operor web`，那时再改成固定端口，并把 token 存在磁盘上。
 - 每个 WebSocket 连接对应网关到 operord 的一条连接。一条 WebSocket 文本消息就是一条 JSON-RPC 消息（socket 上的一行），网关两个方向原样转发，不解析；`hello`、订阅和会话都由页面自己做，`hello` 用的协议版本由网关告诉页面（`/api/info`）。所以第 4 步的规则原样适用：关掉标签页，它打开的会话就被关闭。
-- 除了转发，网关只做浏览器做不了的文件操作：列目录，读写 recipe 和面板文件（8.3.4）。编译 recipe、解析 adapter、和仪器收发都在 operord 里，经协议完成（8.3.9）。
+- `/repl` 的 WebSocket 不转发：网关在这条连接上运行 `operor repl` 的 REPL，页面只是它的终端（8.3.6）。
+- 除了转发和 REPL，网关只做浏览器做不了的文件操作：列目录，读写 recipe 和面板文件（8.3.4）。编译 recipe、解析 adapter、和仪器收发都在 operord 里，经协议完成（8.3.9）。
 - 只监听 `127.0.0.1`，远程访问以后再做。
 - HTTP 和 WebSocket 用 std 的 `std.http.Server`（`src/api/server.zig` 也在用），任务模型和 operord 一样，是 `std.Io` 的 concurrent 和 Group。std 的 `readSmallMessage` 不接受分片的消息，而 RFC 6455 允许分片，所以网关自己读帧：拼接分片、回应 ping、处理关闭。单条消息最长 `rpc.max_message_len`，超出时以 1009 关闭。
 - 浏览器读得慢时，网关写 WebSocket 会阻塞，也就不再读 operord 的 socket。operord 那边和对待别的慢客户端一样：事件落后但不丢，帧会丢并计入 `dropped`（5.4）。
@@ -64,5 +66,6 @@
 | `GET /api/file?path=<绝对路径>` | 是 | 读一个 recipe 或面板文件，最大 1 MiB |
 | `PUT /api/file?path=<绝对路径>` | 是 | 写一个文件：先写临时文件再替换，不会留下写了一半的文件；替换的文件保留原来的权限 |
 | `GET /rpc?token=<token>` | 是 | WebSocket，转发给 operord |
+| `GET /repl?token=<token>` | 是 | WebSocket，网关运行的 REPL（8.3.6）：页面发终端的按键，网关发回 REPL 画的内容 |
 
 浏览器的文件选择框只给文件内容、不给路径，也不能写回文件，而 `run.start` 要的是绝对路径（5.5），所以文件由网关读写。能读写的只有 `.yaml`（operor 读的 recipe，`.yml` 它不认）和 `.panel.json`，token 泄露时也读不到用户的其他文件；路径要做百分号编码（`src/web/Gateway/files.zig`）。第一版只在本机用，能读写的文件和用户自己的权限一样；开放远程访问时再限制在某个根目录下。

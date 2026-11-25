@@ -1,8 +1,9 @@
 // The page's routes live in the address's fragment: `#/` for the list of
 // runs, `#/runs/<id>` for one run, `#/recipes?dir=<dir>` for choosing a
 // recipe, `#/recipe?path=<path>&adapters=<dir>` for editing one,
-// `#/instruments?adapters=<dir>` for choosing an instrument and
-// `#/panel?adapters=<dir>&adapter=<file>&resource=<address>` for its panel.
+// `#/instruments?adapters=<dir>` for choosing an instrument,
+// `#/panel?adapters=<dir>&adapter=<file>&resource=<address>` for its panel
+// and `#/repl` for the REPL.
 
 export type Route =
   | { name: "runs" }
@@ -10,7 +11,8 @@ export type Route =
   | { name: "recipes"; dir: string | null }
   | { name: "recipe"; path: string; adapters: string | null }
   | { name: "instruments"; adapters: string | null }
-  | { name: "panel"; adapters: string; adapter: string; resource: string };
+  | { name: "panel"; adapters: string; adapter: string; resource: string }
+  | { name: "repl" };
 
 function parse(hash: string): Route {
   const run = /^#\/runs\/([^/]+)$/.exec(hash);
@@ -22,6 +24,7 @@ function parse(hash: string): Route {
   const path = params.get("path");
   if (page === "#/recipe" && path) return { name: "recipe", path, adapters: params.get("adapters") };
   if (page === "#/instruments") return { name: "instruments", adapters: params.get("adapters") };
+  if (page === "#/repl") return { name: "repl" };
   const [adapters, adapter, resource] = [params.get("adapters"), params.get("adapter"), params.get("resource")];
   if (page === "#/panel" && adapters && adapter && resource) return { name: "panel", adapters, adapter, resource };
   return { name: "runs" };
@@ -50,5 +53,7 @@ export function href(target: Route): string {
       return target.adapters ? `#/instruments?${new URLSearchParams({ adapters: target.adapters })}` : "#/instruments";
     case "panel":
       return `#/panel?${new URLSearchParams({ adapters: target.adapters, adapter: target.adapter, resource: target.resource })}`;
+    case "repl":
+      return "#/repl";
   }
 }
