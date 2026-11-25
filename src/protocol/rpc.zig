@@ -75,6 +75,9 @@ pub const Code = enum(i32) {
     /// VISA could not open the instrument, also when another program uses
     /// it, or an operation on it failed; the message says what happened.
     instrument_error = -32008,
+    /// The instrument's response to `session.call` does not have the form
+    /// that the command's `read` gives; the message quotes it.
+    response_mismatch = -32009,
     _,
 
     pub const serde = .{ .enum_repr = .integer };

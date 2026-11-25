@@ -4,6 +4,8 @@
   import { app, start } from "./lib/app.svelte";
   import { route } from "./lib/route.svelte";
   import Editor from "./routes/Editor.svelte";
+  import Instruments from "./routes/Instruments.svelte";
+  import Panel from "./routes/Panel.svelte";
   import Recipes from "./routes/Recipes.svelte";
   import RunDetail from "./routes/RunDetail.svelte";
   import RunList from "./routes/RunList.svelte";
@@ -18,6 +20,7 @@
   <nav>
     <a href="#/" class:active={route.current.name === "runs" || route.current.name === "run"}>Runs</a>
     <a href="#/recipes" class:active={route.current.name === "recipes" || route.current.name === "recipe"}>Recipes</a>
+    <a href="#/instruments" class:active={route.current.name === "instruments" || route.current.name === "panel"}>Instruments</a>
   </nav>
   <ConnectionStatus />
 </header>
@@ -47,6 +50,12 @@
   {:else if route.current.name === "recipe"}
     {#key route.current.path}
       <Editor path={route.current.path} adapters={route.current.adapters} />
+    {/key}
+  {:else if route.current.name === "instruments"}
+    <Instruments adapters={route.current.adapters} />
+  {:else if route.current.name === "panel"}
+    {#key `${route.current.adapters}\n${route.current.adapter}\n${route.current.resource}`}
+      <Panel adapters={route.current.adapters} adapter={route.current.adapter} resource={route.current.resource} />
     {/key}
   {:else}
     <RunList />

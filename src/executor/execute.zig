@@ -8,7 +8,7 @@ const TextRenderer = @import("TextRenderer.zig");
 
 /// Runs a recipe to completion and writes its output to `opts.log`.
 pub fn execute(allocator: std.mem.Allocator, opts: session.ExecOptions) !void {
-    var env: Env = .init(allocator, opts.io, opts.visa_lib);
+    var env: Env = .init(allocator, opts.io, .{ .library = opts.visa_lib });
     defer env.deinit();
     var renderer: TextRenderer = .init(allocator, opts.log, tty.isatty(opts.io));
     defer renderer.deinit();

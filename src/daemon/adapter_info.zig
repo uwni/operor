@@ -57,7 +57,7 @@ fn describeAdapter(arena: std.mem.Allocator, name: []const u8, adapter: *const A
     for (adapter.commands.keys(), adapter.commands.values()) |command_name, command| {
         var context = reporter.context;
         context.command_name = command_name;
-        const compiled = precompile_adapter.compileTemplate(arena, arena, command, adapter.instrument.bool_format, adapter.instrument.float_precision, reporter, context) catch |err| switch (err) {
+        const compiled = precompile_adapter.compileCommand(arena, arena, command, adapter.instrument.bool_format, adapter.instrument.float_precision, reporter, context) catch |err| switch (err) {
             error.AnalysisFail => continue,
             else => |e| return e,
         };

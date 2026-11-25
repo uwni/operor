@@ -7,6 +7,9 @@ const EventLog = @import("../EventLog.zig");
 const Run = @import("../../executor/Run.zig");
 const InstrumentRegistry = @import("../../executor/InstrumentRegistry.zig");
 const InstrumentSession = @import("../../executor/InstrumentSession.zig");
+const event = @import("../../executor/event.zig");
+const Adapter = @import("../../adapter/Adapter.zig");
+const adapter_parse = @import("../../adapter/parse.zig");
 
 const api = protocol.api;
 const Failure = Connection.Failure;
@@ -14,6 +17,14 @@ const Failure = Connection.Failure;
 pub fn openSession(conn: *Connection, arena: std.mem.Allocator, params: api.session_open.Params) !api.Reply(.@"session.open") {
     const server = conn.server;
     var log: EventLog = .init(arena, server.io);
+    var adapter = loadAdapter(conn, arena, params, log.sink()) catch |err| switch (err) {
+        error.NoAdapterDir => return .{ .failure = .{ .code = .invalid_params, .message = "an adapter needs adapter_dir" } },
+        error.RelativePath => return .{ .failure = (try Connection.relativePath(arena, &.{params.adapter_dir.?})).? },
+        error.Diagnosed => return .{ .failure = Connection.setupFailure("the adapter could not be loaded", log.pending.items) },
+        else => |e| return e,
+    };
+    // Unless the session takes it.
+    defer if (adapter) |*loaded| loaded.deinit();
     const resource_manager = rm: {
         try server.env_mutex.lock(server.io);
         defer server.env_mutex.unlock(server.io);
@@ -27,7 +38,7 @@ pub fn openSession(conn: *Connection, arena: std.mem.Allocator, params: api.sess
     const owner = try arena.print(session_name, .{ id, conn.client.? });
     try conn.sessions.ensureUnusedCapacity(server.gpa, 1);
     var conflict: InstrumentRegistry.Conflict = undefined;
-    const session = InstrumentSession.open(server.gpa, resource_manager, &server.env.registry, params.resource, owner, arena, &conflict) catch |err| return .{ .failure = .{
+    const session = InstrumentSession.open(server.gpa, resource_manager, &server.env.registry, params.resource, owner, adapter, arena, &conflict) catch |err| return .{ .failure = .{
         .code = switch (err) {
             error.OutOfMemory => |e| return e,
             error.InUse => .instrument_in_use,
@@ -35,6 +46,7 @@ pub fn openSession(conn: *Connection, arena: std.mem.Allocator, params: api.sess
         },
         .message = try InstrumentSession.describeOpenError(arena, params.resource, err, conflict),
     } };
+    adapter = null;
     conn.sessions.putAssumeCapacityNoClobber(id, session);
     std.log.info("{s} opened {s}", .{ owner, params.resource });
     return .{ .result = .{ .session = id } };
@@ -70,6 +82,64 @@ pub fn querySession(conn: *Connection, arena: std.mem.Allocator, params: api.ses
     const data = params.data.decode(arena) catch |err| return .{ .failure = try invalidData(err) };
     const response = session.query(arena, data) catch |err| return .{ .failure = try instrumentFailure(err) };
     return .{ .result = .{ .data = try .encode(arena, response) } };
+}
+
+/// The adapter that `params` names, if it names one. A directory that cannot
+/// be opened is reported to `sink` as a `setup_error` event and problems in
+/// the adapter as `diagnostic` events, followed by `error.Diagnosed`.
+fn loadAdapter(conn: *Connection, arena: std.mem.Allocator, params: api.session_open.Params, sink: event.EventSink) !?Adapter {
+    const name = params.adapter orelse return null;
+    const dir_path = params.adapter_dir orelse return error.NoAdapterDir;
+    if (!std.fs.path.isAbsolute(dir_path)) return error.RelativePath;
+    const io = conn.server.io;
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch |err| {
+        sink.emit(&.{ .setup_error = .{ .adapter_dir = .{ .path = dir_path, .err = @errorName(err) } } });
+        return error.Diagnosed;
+    };
+    defer dir.close(io);
+    var diagnostics: event.DiagnosticEvents = .{ .sink = sink, .file_path = try std.fs.path.join(arena, &.{ dir_path, name }) };
+    return adapter_parse.parseAdapterInDir(conn.server.gpa, io, dir, name, diagnostics.reporter().withContext(.{ .adapter_name = name })) catch |err| switch (err) {
+        error.AnalysisFail => error.Diagnosed,
+        else => |e| e,
+    };
+}
+
+pub fn callSession(conn: *Connection, arena: std.mem.Allocator, params: api.session_call.Params) !api.Reply(.@"session.call") {
+    const session = conn.sessions.getPtr(params.session) orelse return .{ .failure = try sessionNotFound(arena, params.session) };
+    // Explains arguments that do not fit the command.
+    var log: EventLog = .init(arena, conn.server.io);
+    const adapter_path = if (session.adapter) |adapter| adapter.path else "";
+    var diagnostics: event.DiagnosticEvents = .{ .sink = log.sink(), .file_path = adapter_path };
+    const reporter = diagnostics.reporter().withContext(.{ .adapter_name = std.fs.path.basename(adapter_path) });
+    var mismatch: []const u8 = "";
+    const value = session.call(arena, params.command, params.args, reporter, &mismatch) catch |err| return .{ .failure = switch (err) {
+        error.OutOfMemory, error.Canceled => |e| return e,
+        error.NoAdapter => .{ .code = .invalid_params, .message = try arena.print("session {d} was opened without an adapter", .{params.session}) },
+        error.UnknownCommand => .{ .code = .invalid_params, .message = try arena.print("the adapter has no command '{s}'", .{params.command}) },
+        error.DuplicateArgument => .{ .code = .invalid_params, .message = "an argument is given more than once" },
+        error.NotConstant => .{ .code = .invalid_params, .message = "the arguments must be constants" },
+        error.AnalysisFail => .{
+            .code = .invalid_params,
+            .message = try arena.print("command '{s}' cannot be sent with these arguments", .{params.command}),
+            .data = .{ .events = log.pending.items },
+        },
+        error.InvalidOptionValue, error.MissingListSeparator => .{
+            .code = .invalid_params,
+            .message = try arena.print("command '{s}' cannot format its arguments: {s}", .{ params.command, @errorName(err) }),
+        },
+        error.ResponseMismatch => .{ .code = .response_mismatch, .message = try describeMismatch(arena, mismatch) },
+        else => try instrumentFailure(err),
+    } };
+    return .{ .result = .{ .value = value } };
+}
+
+/// Quotes at most this much of a response that does not fit `read`.
+const max_quoted_response = 120;
+
+fn describeMismatch(arena: std.mem.Allocator, reply: []const u8) ![]const u8 {
+    const quoted = reply[0..@min(reply.len, max_quoted_response)];
+    const more = if (quoted.len < reply.len) "…" else "";
+    return arena.print("the response \"{f}{s}\" does not have the form that the command's read gives", .{ std.zig.fmtString(quoted), more });
 }
 
 fn dropSession(conn: *Connection, id: u64, session: *InstrumentSession) void {

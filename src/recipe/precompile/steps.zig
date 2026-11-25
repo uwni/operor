@@ -212,6 +212,7 @@ pub fn precompileCallStep(
             .call = call_copy,
             .instrument = instrument_copy,
             .instrument_idx = precompiled_instruments.getIndex(instrument_name).?,
+            .target = precompiled_instrument,
             .command = command,
             .args = compiled_args,
             .save_result = save_result,

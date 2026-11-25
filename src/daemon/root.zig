@@ -15,4 +15,5 @@ test {
     _ = @import("connection_test.zig");
     _ = @import("EventLog.zig");
     _ = @import("Runs.zig");
+    _ = @import("session_test.zig");
 }

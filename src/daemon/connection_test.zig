@@ -1,5 +1,6 @@
 //! Tests of the requests operord serves: runs and their events, the list of
-//! runs, errors and sessions, through clients of a TestServer.
+//! runs, errors and recipes, through clients of a TestServer. Sessions have
+//! theirs in session_test.zig.
 const std = @import("std");
 const protocol = @import("protocol");
 const TestServer = @import("TestServer.zig");
@@ -191,33 +192,6 @@ test "requests that cannot be served are answered with errors" {
     const cancelled = try collectEvents(&client, arena);
     try std.testing.expectEqual(std.meta.Tag(protocol.event.Event).state, cancelled.kinds[cancelled.kinds.len - 1]);
     try std.testing.expectEqual(protocol.event.Status.cancelled, (try client.call(arena, .@"run.get", .{ .run = run_id })).result.run.status);
-}
-
-test "sessions need VISA, and only their own connection can use them" {
-    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-
-    var t: TestServer = undefined;
-    try t.init();
-    defer t.deinit();
-    t.visa_lib = "/nonexistent/visa";
-    try t.start(null);
-    defer t.stop() catch |err| std.debug.panic("server failed: {s}", .{@errorName(err)});
-
-    var client = try t.connect();
-    defer client.deinit();
-    // The events say why, as they do when a run cannot start.
-    const opened = (try client.call(arena, .@"session.open", .{ .resource = "GPIB0::1::INSTR" })).failure;
-    try std.testing.expectEqual(protocol.rpc.Code.setup_failed, opened.code);
-    try std.testing.expectEqualStrings("/nonexistent/visa", opened.data.?.events[0].setup_error.visa_library.path.?);
-
-    const not_found = protocol.rpc.Code.session_not_found;
-    try std.testing.expectEqual(not_found, (try client.call(arena, .@"session.write", .{ .session = 1, .data = .{ .text = "*RST" } })).failure.code);
-    try std.testing.expectEqual(not_found, (try client.call(arena, .@"session.query", .{ .session = 1, .data = .{ .base64 = "KklETj8=" } })).failure.code);
-    try std.testing.expectEqual(not_found, (try client.call(arena, .@"session.read", .{ .session = 1 })).failure.code);
-    try std.testing.expectEqual(not_found, (try client.call(arena, .@"session.set", .{ .session = 1, .settings = .{ .timeout_ms = 100 } })).failure.code);
-    try std.testing.expectEqual(not_found, (try client.call(arena, .@"session.close", .{ .session = 1 })).failure.code);
 }
 
 test "a client describes the adapters and checks a recipe it has not saved" {

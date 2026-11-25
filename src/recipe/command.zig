@@ -97,10 +97,10 @@ pub const CommandArg = struct {
     format: ArgFormat = .{},
 };
 
-/// Executable command prepared during recipe precompilation.
+/// An adapter's command, precompiled. It does not depend on an instrument: a
+/// run's step sends it to the step's instrument, an interactive session to
+/// its own.
 pub const PrecompiledCommand = struct {
-    /// Precompiled instrument that owns this command.
-    instrument: *const recipe_ir.PrecompiledInstrument,
     /// Response parsing spec declared by the source adapter command.
     response: ?ResponseSpec,
     /// Allocator-owned compiled render segments used at execution time.

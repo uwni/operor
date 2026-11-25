@@ -10,14 +10,23 @@ const InstrumentRegistry = @import("InstrumentRegistry.zig");
 io: std.Io,
 /// Which runs and sessions use which instruments. Thread-safe.
 registry: InstrumentRegistry,
-/// Path of the VISA shared library; null searches the platform defaults.
-visa_lib: ?[]const u8,
+/// Where the VISA functions come from.
+visa_source: VisaSource,
 visa_vtable: visa.loader.Vtable = undefined,
 /// Open once VISA has been loaded.
 resource_manager: ?visa.ResourceManager = null,
 
-pub fn init(allocator: std.mem.Allocator, io: std.Io, visa_lib: ?[]const u8) Env {
-    return .{ .io = io, .registry = .init(allocator, io), .visa_lib = visa_lib };
+/// Where the VISA functions come from.
+pub const VisaSource = union(enum) {
+    /// A shared library: at this path, or with null, the platform's.
+    library: ?[]const u8,
+    /// Functions that stand in for a library, such as the fake that tests
+    /// use (src/visa/fake.zig).
+    functions: *const visa.loader.Vtable,
+};
+
+pub fn init(allocator: std.mem.Allocator, io: std.Io, visa_source: VisaSource) Env {
+    return .{ .io = io, .registry = .init(allocator, io), .visa_source = visa_source };
 }
 
 /// Closes the VISA resource manager. Runs and sessions using it must be gone.
@@ -32,7 +41,10 @@ pub fn deinit(env: *Env) void {
 /// it. Not thread-safe.
 pub fn resourceManager(env: *Env, diag: *visa.loader.LoadDiagnostic) !*visa.ResourceManager {
     if (env.resource_manager) |*resource_manager| return resource_manager;
-    env.visa_vtable = try visa.loader.load(env.visa_lib, diag);
+    env.visa_vtable = switch (env.visa_source) {
+        .library => |path| try visa.loader.load(path, diag),
+        .functions => |functions| functions.*,
+    };
     env.resource_manager = try visa.ResourceManager.init(&env.visa_vtable);
     return &env.resource_manager.?;
 }

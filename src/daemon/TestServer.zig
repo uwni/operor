@@ -17,8 +17,9 @@ const api = protocol.api;
 
 workspace: testing.TestWorkspace,
 runtime_dir: RuntimeDir,
-/// The VISA library the server loads; null: the platform's.
-visa_lib: ?[]const u8,
+/// Where the server's VISA functions come from; by default the platform's
+/// library.
+visa: Env.VisaSource,
 safe_allocator: std.heap.SafeAllocator,
 threaded: std.Io.Threaded,
 env: Env,
@@ -28,7 +29,7 @@ task: std.Io.Future(@typeInfo(@TypeOf(Server.serve)).@"fn".return_type.?),
 pub fn init(self: *TestServer) !void {
     self.workspace = .init(std.testing.allocator);
     errdefer self.workspace.deinit();
-    self.visa_lib = null;
+    self.visa = .{ .library = null };
     try self.workspace.makePath("run");
     try self.workspace.makePath("state");
 }
@@ -53,7 +54,7 @@ pub fn start(self: *TestServer, idle_timeout: ?std.Io.Duration) !void {
     self.threaded = .init(server_gpa, .{});
     errdefer self.threaded.deinit();
     const io = self.threaded.io();
-    self.env = .init(server_gpa, io, self.visa_lib);
+    self.env = .init(server_gpa, io, self.visa);
     errdefer self.env.deinit();
     self.server = try .init(server_gpa, io, &self.env, try self.runtime_dir.listen(io), .{
         .runs_dir = runs_dir,

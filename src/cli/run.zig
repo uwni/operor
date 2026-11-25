@@ -57,7 +57,7 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, iter: *std.process.Args.
         return;
     }
 
-    var env: operor.Env = .init(allocator, io, res.args.@"visa-lib");
+    var env: operor.Env = .init(allocator, io, .{ .library = res.args.@"visa-lib" });
     defer env.deinit();
 
     const run = try operor.Run.init(allocator, &env, .{

@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@xyflow/svelte": "1.7.1",
+    "echarts": "6.1.0",
     "uplot": "1.6.32",
     "yaml": "2.9.1"
   },

@@ -18,8 +18,10 @@ export default defineConfig({
     target: "es2022",
     cssCodeSplit: false,
     modulePreload: { polyfill: false },
-    // Everything the page needs is in the three files.
+    // Everything the page needs is in the three files, so the script is
+    // large; most of it is ECharts' gauge.
     assetsInlineLimit: () => true,
+    chunkSizeWarningLimit: 1200,
     rolldownOptions: {
       output: {
         entryFileNames: "assets/index.js",

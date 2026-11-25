@@ -6,6 +6,9 @@ pub const ResourceManager = @import("ResourceManager.zig");
 pub const Instrument = @import("Instrument.zig");
 /// Runtime VISA library loader — call `loader.load()` once at startup.
 pub const loader = @import("loader.zig");
+/// A stand-in for a VISA library, for tests and for trying operor without
+/// instruments.
+pub const fake = @import("fake.zig");
 
 /// Re-exported raw VISA C bindings.
 pub const c = bindings.c;

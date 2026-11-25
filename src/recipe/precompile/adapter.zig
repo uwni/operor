@@ -75,7 +75,7 @@ pub fn getOrCompileCommand(
     if (instrument.commands.get(call)) |command| return command;
 
     const key = try arena.dupe(u8, call);
-    const compiled_value = try compileCommand(scratch_alloc, arena, source, instrument, adapter_bool_format, adapter_float_precision, diag, context);
+    const compiled_value = try compileCommand(scratch_alloc, arena, source, adapter_bool_format, adapter_float_precision, diag, context);
 
     const compiled = try arena.create(command_mod.PrecompiledCommand);
     compiled.* = compiled_value;
@@ -84,47 +84,18 @@ pub fn getOrCompileCommand(
     return compiled;
 }
 
-/// `scratch_alloc` owns temporary command-builder backing such as `arg_entries`.
-/// `arena` owns returned command data referenced by `PrecompiledRecipe`.
+/// Compiles `source`'s template and arguments, checking them as precompile
+/// checks the commands a recipe calls. `scratch_alloc` owns temporary
+/// builder backing such as `arg_entries`; `arena` owns the result.
 pub fn compileCommand(
     scratch_alloc: std.mem.Allocator,
     arena: std.mem.Allocator,
     source: Adapter.Command,
-    instrument: *const recipe_ir.PrecompiledInstrument,
     adapter_bool_format: ?adapter_schema.BoolFormat,
     adapter_float_precision: ?u8,
     diag: diagnostic.Reporter,
     base_context: DiagnosticContext,
 ) !command_mod.PrecompiledCommand {
-    const compiled = try compileTemplate(scratch_alloc, arena, source, adapter_bool_format, adapter_float_precision, diag, base_context);
-    return .{
-        .instrument = instrument,
-        .response = compiled.response,
-        .segments = compiled.segments,
-        .args = compiled.args,
-    };
-}
-
-/// A command's template, arguments and response, checked as precompile
-/// checks the commands a recipe calls, before the command belongs to an
-/// instrument.
-pub const CompiledTemplate = struct {
-    response: ?recipe_ir.ResponseSpec,
-    segments: []command_mod.CompiledSegment,
-    args: []command_mod.CommandArg,
-};
-
-/// Compiles `source`'s template and arguments. `scratch_alloc` owns
-/// temporary builder backing such as `arg_entries`; `arena` owns the result.
-pub fn compileTemplate(
-    scratch_alloc: std.mem.Allocator,
-    arena: std.mem.Allocator,
-    source: Adapter.Command,
-    adapter_bool_format: ?adapter_schema.BoolFormat,
-    adapter_float_precision: ?u8,
-    diag: diagnostic.Reporter,
-    base_context: DiagnosticContext,
-) !CompiledTemplate {
     var arg_entries: std.ArrayList(ArgBuildEntry) = .empty;
     defer arg_entries.deinit(scratch_alloc);
     const segments = try compileSegments(scratch_alloc, arena, source.template, &arg_entries, false, diag, base_context);

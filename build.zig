@@ -134,6 +134,19 @@ pub fn build(b: *std.Build) !void {
     daemon_exe.root_module.addOptions("build_options", build_options);
     b.installArtifact(daemon_exe);
 
+    // A stand-in for VISA, to try operor without instruments (src/visa/fake.zig).
+    const fake_visa = b.addLibrary(.{
+        .name = "fakevisa",
+        .linkage = .dynamic,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/fake_visa.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "visa_c", .module = visa_c.mod }},
+        }),
+    });
+    b.step("fake-visa", "Build a fake VISA library to try operor without instruments").dependOn(&b.addInstallArtifact(fake_visa, .{}).step);
+
     const run_step = b.step("run", "Run operor");
     const run_cmd = b.addRunArtifact(exe);
     run_step.dependOn(&run_cmd.step);

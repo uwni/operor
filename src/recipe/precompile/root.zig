@@ -255,7 +255,6 @@ test "load recipe and adapters" {
     try std.testing.expectEqual(@as(usize, 1), instrument.commands.count());
 
     const command = instrument.commands.get("set") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(command.instrument == instrument);
     try std.testing.expect(command.response == null);
     try std.testing.expectEqual(@as(usize, 1), command.args.len);
     try std.testing.expect(std.mem.eql(u8, command.args[0].name, "voltage"));
@@ -266,6 +265,7 @@ test "load recipe and adapters" {
     const step0 = task0_steps[0].action.instrument_call;
     try std.testing.expect(std.mem.eql(u8, step0.call, "set"));
     try std.testing.expect(step0.command == command);
+    try std.testing.expect(step0.target == instrument);
 
     const voltage = step0.args[command.argIndex("voltage").?];
     switch (voltage) {

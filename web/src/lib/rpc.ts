@@ -48,6 +48,9 @@ export class Rpc {
   readonly #listeners = new Map<string, Set<Listener>>();
   readonly #openHandlers = new Set<() => void>();
   #retryDelay = firstRetryDelay;
+  #retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Closed by `close`, for good. */
+  #closed = false;
   #state: ConnectionState = { status: "connecting" };
   /** Called whenever `state` changes. */
   onState: (state: ConnectionState) => void = () => {};
@@ -60,6 +63,13 @@ export class Rpc {
 
   connect(): void {
     this.#open();
+  }
+
+  /** Closes the connection for good; operord then closes its sessions. */
+  close(): void {
+    this.#closed = true;
+    clearTimeout(this.#retryTimer);
+    this.#socket?.close(1000, "closed by the page");
   }
 
   /** Sends a request once the connection is open, and resolves with its result. */
@@ -150,7 +160,8 @@ export class Rpc {
     this.#pending.clear();
     // A failed hello already said why.
     if (this.#state.status !== "closed") this.#setState({ status: "closed", reason });
-    setTimeout(() => this.#open(), this.#retryDelay);
+    if (this.#closed) return;
+    this.#retryTimer = setTimeout(() => this.#open(), this.#retryDelay);
     this.#retryDelay = Math.min(this.#retryDelay * 2, maxRetryDelay);
   }
 

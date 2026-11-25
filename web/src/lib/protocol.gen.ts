@@ -27,6 +27,7 @@ export interface Methods {
   "session.write": { params: SessionWriteParams; result: Empty };
   "session.read": { params: SessionRef; result: Response };
   "session.query": { params: SessionWriteParams; result: Response };
+  "session.call": { params: SessionCallParams; result: SessionCallResult };
 }
 
 export interface Notifications {
@@ -57,6 +58,7 @@ export const Code = {
   session_not_found: -32006,
   instrument_in_use: -32007,
   instrument_error: -32008,
+  response_mismatch: -32009,
 } as const;
 export type Code = (typeof Code)[keyof typeof Code];
 
@@ -373,6 +375,8 @@ export interface RunSubscribeResult {
 
 export interface SessionOpenParams {
   resource: string;
+  adapter_dir?: string | null;
+  adapter?: string | null;
 }
 
 export interface SessionRef {
@@ -403,4 +407,45 @@ export type Data =
 
 export interface Response {
   data: Data;
+}
+
+export interface SessionCallParams {
+  session: number;
+  command: string;
+  args?: CallArg[];
+}
+
+export interface CallArg {
+  name: string;
+  value: ArgValue;
+}
+
+export type ArgValue =
+  | { "scalar": ArgScalar }
+  | { "list": ArgScalar[] };
+
+export type ArgScalar =
+  | { "int": number }
+  | { "float": number }
+  | { "bool": boolean }
+  | { "string": string };
+
+export interface SessionCallResult {
+  value: ReadValue | null;
+}
+
+export type ReadValue =
+  | { "scalar": ReadScalar }
+  | { "list": ReadScalar[] }
+  | { "object": ReadFieldValue[] };
+
+export type ReadScalar =
+  | { "int": number }
+  | { "float": number }
+  | { "bool": boolean }
+  | { "string": Data };
+
+export interface ReadFieldValue {
+  name: string;
+  value: ReadScalar;
 }

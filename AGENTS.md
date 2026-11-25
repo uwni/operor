@@ -20,3 +20,4 @@ Zig 0.17.1 CLI (`operor`) and daemon (`operord`) that run instrument-control rec
 - A Run step's directory argument is cached by its path, not its contents: list each file as an input, and declare each directory with `b.dependOnDirectoryContents`, because Zig caches the configure phase that lists them (`addTreeInputs` in build.zig).
 - macOS limits socket paths to 103 bytes; scripts and tests point `OPEROR_RUNTIME_DIR` at a short absolute path.
 - `zig build test` does not need Node.js; the page has its own checks (`npm run check`, `npm test` in `web/`).
+- Svelte 5: `state[key] = object` (also `??=`) evaluates to the object, not the proxy the state keeps it in; changes to that object never reach the page, so read `state[key]` back before changing it.

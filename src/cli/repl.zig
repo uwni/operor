@@ -54,7 +54,7 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, environ: *const std.proc
     defer location.deinit(allocator);
     var client = daemon_client.connectExisting(allocator, io, location) catch |err| switch (err) {
         error.NotRunning => {
-            var env: operor.Env = .init(allocator, io, visa_lib);
+            var env: operor.Env = .init(allocator, io, .{ .library = visa_lib });
             defer env.deinit();
             var renderer: operor.TextRenderer = .init(allocator, out, false);
             defer renderer.deinit();

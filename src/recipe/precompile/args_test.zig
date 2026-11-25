@@ -360,10 +360,10 @@ test "option args validate static values and dynamic renders" {
     };
 
     var stack_buf: [64]u8 = undefined;
-    var rendered = try call.command.render(gpa, stack_buf[0..], args[0..], call.command.instrument.write_termination, null);
+    var rendered = try call.command.render(gpa, stack_buf[0..], args[0..], call.target.write_termination, null);
     defer rendered.deinit(gpa);
     try std.testing.expectEqualStrings("TRIG:SOUR IMM", rendered.bytes);
 
     args[0] = .{ .string = recipe_ir.Value.String.borrow("EXT") };
-    try std.testing.expectError(error.InvalidOptionValue, call.command.render(gpa, stack_buf[0..], args[0..], call.command.instrument.write_termination, null));
+    try std.testing.expectError(error.InvalidOptionValue, call.command.render(gpa, stack_buf[0..], args[0..], call.target.write_termination, null));
 }

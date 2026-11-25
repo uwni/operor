@@ -32,6 +32,7 @@ pub const Method = enum {
     @"session.write",
     @"session.read",
     @"session.query",
+    @"session.call",
 
     /// Whether the method may only be called after a successful `hello`.
     /// `daemon.status` and `daemon.shutdown` may always be called, so that a
@@ -74,6 +75,7 @@ pub const Method = enum {
             .@"session.write" => session_write,
             .@"session.read" => session_read,
             .@"session.query" => session_query,
+            .@"session.call" => session_call,
         };
     }
 };
@@ -86,7 +88,9 @@ pub fn Reply(comptime method: Method) type {
     };
 }
 
-/// `error.data` of a failed request. Only `setup_failed` errors carry it.
+/// `error.data` of a failed request. `setup_failed` errors carry it, and the
+/// `invalid_params` errors of `session.call` whose arguments do not fit the
+/// command.
 pub const ErrorData = struct {
     /// The `setup_error` and `diagnostic` events that explain the failure.
     events: []const event.Event,
@@ -339,6 +343,13 @@ pub const session_open = struct {
     pub const Params = struct {
         /// VISA resource address.
         resource: []const u8,
+        /// The directory of `adapter`, an absolute path.
+        adapter_dir: ?[]const u8 = null,
+        /// File name of an adapter in `adapter_dir`, as a recipe's instrument
+        /// gives it. The session then has the adapter's instrument settings
+        /// and can `session.call` its commands. An adapter that cannot be
+        /// loaded fails with `setup_failed`.
+        adapter: ?[]const u8 = null,
     };
     pub const Result = SessionRef;
 };
@@ -431,6 +442,70 @@ pub const Data = union(enum) {
         decoder.decode(bytes, encoded) catch return error.InvalidBase64;
         return bytes;
     }
+};
+
+/// Sends a command of the session's adapter, its arguments formatted as a
+/// recipe formats them, and with `read`, reads the response and parses it.
+/// Fails with `invalid_params` when the session has no adapter or the adapter
+/// no such command, or when the arguments do not fit the command, which
+/// `error.data.events` explain; with `instrument_error` when the instrument
+/// fails; and with `response_mismatch` when the response does not have the
+/// form that `read` gives.
+pub const session_call = struct {
+    pub const Params = struct {
+        session: u64,
+        command: []const u8,
+        /// Constants, by name. Arguments left out take their defaults, as in
+        /// a recipe.
+        args: []const CallArg = &.{},
+    };
+    pub const Result = struct {
+        /// Null for a command without `read`.
+        value: ?ReadValue,
+    };
+};
+
+/// An argument of `session.call`, written as in a recipe's `args`.
+pub const CallArg = struct {
+    name: []const u8,
+    value: ArgValue,
+};
+
+pub const ArgValue = union(enum) {
+    scalar: ArgScalar,
+    /// For a `list` argument.
+    list: []const ArgScalar,
+};
+
+pub const ArgScalar = union(enum) {
+    int: i64,
+    float: f64,
+    bool: bool,
+    string: []const u8,
+};
+
+/// A response, parsed as the command's `read` says.
+pub const ReadValue = union(enum) {
+    scalar: ReadScalar,
+    /// The items of a `list` or `spread` read.
+    list: []const ReadScalar,
+    /// The fields of an `object` read, in its order.
+    object: []const ReadFieldValue,
+};
+
+pub const ReadFieldValue = struct {
+    name: []const u8,
+    value: ReadScalar,
+};
+
+pub const ReadScalar = union(enum) {
+    int: i64,
+    /// NaN and the infinities travel as null, which JSON has instead.
+    float: f64,
+    bool: bool,
+    /// Bytes that are not UTF-8, which a `raw` read may give, travel in
+    /// base64.
+    string: Data,
 };
 
 /// Messages operord sends without being asked, to subscribed clients.

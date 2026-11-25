@@ -188,6 +188,9 @@ pub const Step = struct {
         instrument: []const u8,
         /// Zero-based position into the executor runtime array.
         instrument_idx: usize,
+        /// The instrument the command goes to: the write termination, bool
+        /// texts and name of its adapter.
+        target: *const PrecompiledInstrument,
         /// Precompiled command resolved during recipe precompile.
         command: *const command_mod.PrecompiledCommand,
         /// Compiled argument values aligned to `command.args`.

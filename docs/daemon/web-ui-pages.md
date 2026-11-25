@@ -51,6 +51,16 @@
 - **独占**：面板开着就占着仪器（第 7 节），这期间用到它的运行无法开始，冲突信息是 `session N (operor web …)`。面板上标明正在占用，可以随时释放（关闭会话）。仪器被运行占用时面板打不开，并提示是哪个运行。
 - **独立连接**：每个面板用自己的 WebSocket，也就是自己到 operord 的连接。VISA 的读写会阻塞同一连接上后面的请求（第 11 节），这样一台慢仪器不会拖住页面的其他部分。一个面板同时只有一个请求在途，定时读按顺序排队。
 
+实现（2026-11-24）：
+
+- 页面：`#/instruments?adapters=` 选 adapter 和地址（`resources.list` 找到的，或者手填）；`#/panel?adapters=&adapter=&resource=` 是面板，离开页面时关闭连接，operord 随之关闭会话。连接断了再连上时，没被释放的面板重新打开会话。
+- 代码：`web/src/lib/panel/` 里，`layout.ts` 是面板文件和按 adapter 生成的布局，`values.ts` 把输入转成 `session.call` 的参数、把读回的值转成显示的数字和文字，`panel.svelte.ts` 是面板的状态（连接、会话、请求队列、定时读）；部件在 `web/src/components/panel/`。
+- 面板文件存样式、单位、量程、报警、小数位、定时读的间隔、读命令的固定参数和控件的输入方式，不存控件里填的值：控件每次从 adapter 的默认值开始，操作仪器不会改动布局。读文件时缺的字段取默认值，认不出的部件略过。
+- 按 adapter 生成的布局里读数不定时读（读数多时会占满仪器）；打开定时读时默认每秒一次。用户的操作（控件、手动读、原始命令）排在定时读前面。
+- 数值的样式：数字、七段数码管（SVG）、指针表盘（ECharts）、条形、趋势（最近 120 个值的 SVG 小曲线）、指示灯、文本。超出报警区间的数值变红，表盘上报警区间以外的刻度是红色。
+- 编辑布局时可以拖动部件，或者用左右按钮移动；移除的命令进"未放置"列表，可以再加回来。
+- 试用：`zig build fake-visa` 编出假的 VISA 库，给 `operord --visa-lib`，名字带 FAKE 的资源是一台记得自己设定值的 SCPI 仪器（`src/visa/fake.zig`）。
+
 ## 8.3.7 运行
 
 - **运行列表**：由 `runs.subscribe`（8.3.9）维持，命令行提交的运行也会出现。显示 ID、recipe、状态、开始和结束时间、是否 dry-run；可以停止、删除，可以在流程图里打开它的 recipe。
@@ -69,7 +79,7 @@
   - 流程图：Svelte Flow（`@xyflow/svelte`），xyflow 团队维护，MIT 许可。画布角上默认有它的署名链接，保留。
   - YAML：`yaml`，能在保留注释的情况下修改文档。
   - 曲线：uPlot。
-  - 指针表盘：ECharts 的 gauge，只打包 gauge 和 canvas 渲染的部分。
+  - 指针表盘：ECharts 的 gauge，只打包 gauge 和 canvas 渲染的部分。页面的脚本因此约 830 KB（gzip 后 280 KB），Vite 的分块大小警告调到 1200 KB。
 - 构建：`zig build` 调用 `npm ci` 和 `npm run build`，把产物（`index.html`、`assets/index.js`、`assets/index.css`，文件名固定，不拆分代码）用 `@embedFile` 编进 `operor`。`npm ci` 只在 `package-lock.json` 变了时重跑；Vite 的那一步把 `web/src` 下的每个文件和各个配置文件登记为输入，因为构建系统只按路径、不按内容缓存目录参数。`-Dweb=false` 时跳过，`operor web` 会说明这个版本没有页面。`zig build test` 用的是不带页面的版本，不需要 Node；CI 和发布构建要装 Node。
 - 开发：`operor web --port 7070 --no-browser` 加上 `web/` 里的 `npm run dev`。Vite 的开发服务器把 `/api` 和 `/rpc` 转给 `operor web`，并把 WebSocket 的 `Origin` 改成 `operor web` 自己的，所以鉴权照常生效。
 - 协议类型：`zig build` 用 comptime 反射从 `src/protocol/` 生成 TypeScript 类型（JSON 的形状按 serde 的规则，`src/web/protocol_ts.zig`），写进 `web/src/lib/protocol.gen.ts` 并提交，不手写。协议改了而前端没跟上，前端就编译不过；CI 检查提交的文件是最新的。
@@ -77,14 +87,9 @@
 
 ## 8.3.9 协议补充
 
-`runs.subscribe`、协议版本 2、`adapters.describe` 和 `recipe.preview` 的 `source` 已实现，见 5.3。其余的实现后并入 5.3：
+`runs.subscribe`、协议版本 2、`adapters.describe`、`recipe.preview` 的 `source`、`session.open` 的 adapter 和 `session.call` 都已实现，见 5.3。
 
-| 方法 | 参数 | 返回 | 说明 |
-|---|---|---|---|
-| `session.open` | 新增 `adapter_dir`、`adapter`（可选） | 不变 | 按 adapter 的 `instrument` 设置会话，之后可以 `session.call` |
-| `session.call` | `session`、`command`、`args` | `value` | 按 adapter 的命令渲染、发送，有 `read` 时读回并解析。`args` 的写法和 recipe 的 `args` 相同，但只能是常量；`value` 是数字、布尔、字符串、列表或对象，没有 `read` 时是 null。会话打开时没带 adapter，或者没有这个命令时，返回 `invalid_params` |
-
-- `session.call` 和运行共用代码：用 `compileTemplate`（`compileCommand` 里不属于仪器的那一半，`adapters.describe` 也用它）预编译命令，用 `PrecompiledCommand.render` 渲染。响应的解析现在直接写进运行上下文的变量槽（`step.zig` 的 `parseResponseIntoSlot`），要先拆成"解析出值"和"存进变量"两步，两边共用前一步。
+- `session.call` 和运行共用代码。预编译的命令（`PrecompiledCommand`，由 `compileCommand` 生成，`adapters.describe` 也用它）不再属于某台仪器：运行的步骤自己记着发给哪台（`Step.InstrumentCall.target`），会话发给自己的。参数用 `compileStepArgs` 检查：会话没有变量，所以只能是常量，诊断和 recipe 的一样。响应由 `src/executor/response.zig` 的 `parse` 解析成值，运行再存进变量（`step.zig` 的 `storeResponse`），会话把值交给客户端。
 - 协议版本已经升到 2（随 `runs.subscribe` 一起）。旧的 operord 会把新请求理解错，比如不认识 `source` 时预览的是磁盘上的旧文件，所以不能只靠 `method_not_found`；旧的 operord 还在运行时 `hello` 失败，按第 11 节"版本不一致"的办法提示先 `operor daemon stop`。版本 2 包括第 5 步的全部改动：三次合并之间不发布，后两次就不用再升；中间发布了的话，加上面这些时要再升一次。
 
 ## 8.3.10 第一版不做

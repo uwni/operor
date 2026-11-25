@@ -70,12 +70,13 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 | `run.unsubscribe` | `run` | `{}` | 没订阅也不报错；连接断开时自动取消 |
 | `run.remove` | `run` | `{}` | 只能删除已结束的运行，否则返回 `run_active`；同时删除它在磁盘上的记录。运行刚停下、还在记录结果时，等记录完再删，所以客户端看到最终状态后马上删除也不会失败 |
 | `runs.subscribe` | — | `runs` | 和 `run.list` 的返回相同。之后有运行新增或状态改变时推送 `run.updated`，删除时推送 `run.removed`；连接断开时取消。响应总是先于第一条通知，列表之后的变化都会推送；同一个运行连续变化几次时，可能只推送最后的状态。同一连接重复订阅返回 `already_subscribed`。结果太长、发不出去时（见 5.2），订阅随之取消 |
-| `session.open` | `resource` | `session` | 打开交互会话（第 7 节）：先占用仪器，再加 VISA 独占锁。仪器被运行或别的会话占用时返回 `instrument_in_use`，打不开（包括被别的程序锁住）时返回 `instrument_error`，加载不了 VISA 时返回 `setup_failed`。会话属于这个连接，连接断开时自动关闭 |
+| `session.open` | `resource`、`adapter_dir` 和 `adapter`（可选） | `session` | 打开交互会话（第 7 节）：先占用仪器，再加 VISA 独占锁。仪器被运行或别的会话占用时返回 `instrument_in_use`，打不开（包括被别的程序锁住）时返回 `instrument_error`，加载不了 VISA 时返回 `setup_failed`。带 adapter（`adapter_dir` 里的文件名，同 recipe 的 `adapter`）时按它的 `instrument` 设置终止符、超时等，之后可以 `session.call`；adapter 加载不了时返回 `setup_failed`。会话属于这个连接，连接断开时自动关闭 |
 | `session.close` | `session` | `{}` | 关闭会话，归还仪器 |
 | `session.set` | `session`、`settings` | `{}` | 只改 `settings` 里给出的：`timeout_ms`、`read_termination`、`write_termination`、`query_delay_ms`、`chunk_size`；终止符最多 4 字节 |
 | `session.write` | `session`、`data` | `{}` | 发送 `data`，后面跟上写终止符 |
 | `session.read` | `session` | `data` | 读一个响应，去掉读终止符 |
 | `session.query` | `session`、`data` | `data` | 写、等 `query_delay_ms`、再读 |
+| `session.call` | `session`、`command`、`args`（默认没有） | `value` | 发送 adapter 的命令，有 `read` 时读回并解析。`args` 是 `{"name": …, "value": {"scalar": {"float": 1.5}}}` 这样的常量（列表参数用 `"list"`），检查、默认值和格式化都和 recipe 的 `args` 一样。`value` 是 `{"scalar": …}`、`{"list": […]}` 或 `{"object": [{"name": …, "value": …}]}`，每个值是 `{"int": 1}`、`{"float": 2.5}`（NaN 和无穷大是 null）、`{"bool": true}` 或 `{"string": <data>}`；没有 `read` 时是 null。会话没带 adapter、没有这个命令时返回 `invalid_params`；参数不对时也是 `invalid_params`，`error.data.events` 是诊断；响应和 `read` 对不上时返回 `response_mismatch` |
 
 时间都是 Unix 毫秒。会话收发的 `data` 是 `{"text": "*IDN?"}` 或 `{"base64": "IzE0AP+AAQ=="}`：JSON 字符串只能装文本，不是合法 UTF-8 的字节（比如波形的二进制块）用 base64。operord 返回的数据能当文本时总是用 `text`。
 
@@ -92,6 +93,7 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 | -32006 | `session_not_found` | 这个连接上没有这个会话 |
 | -32007 | `instrument_in_use` | 仪器被运行或别的会话占用，消息里写明是谁 |
 | -32008 | `instrument_error` | VISA 打不开仪器（包括被别的程序锁住），或者读写失败、超时；消息里写明原因 |
+| -32009 | `response_mismatch` | `session.call` 读回的响应和命令的 `read` 对不上；消息里引用响应 |
 
 ## 5.4 事件日志与重连
 

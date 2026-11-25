@@ -5,7 +5,6 @@ const Adapter = @import("../../adapter/Adapter.zig");
 const testing = @import("../../testing.zig");
 const diagnostic = @import("../../diagnostic.zig");
 const recipe_ir = @import("../compiled.zig");
-const command_mod = @import("../command.zig");
 const compileCommand = @import("adapter.zig").compileCommand;
 const precompilePath = @import("root.zig").precompilePath;
 
@@ -65,19 +64,11 @@ test "precompiled command renders via helper" {
 
     const source = try Adapter.Command.parse(alloc, "VOLT {voltage:float}", null, null, diags.reporter());
 
-    var instrument = recipe_ir.PrecompiledInstrument{
-        .adapter_name = "psu",
-        .resource = "USB0::1::INSTR",
-        .commands = std.StringHashMap(*const command_mod.PrecompiledCommand).init(alloc),
-        .write_termination = "\n",
-        .options = .{},
-    };
-    defer instrument.commands.deinit();
+    const write_termination = "\n";
 
-    var compiled = try compileCommand(gpa, gpa, source, &instrument, null, null, diags.reporter(), .{});
+    var compiled = try compileCommand(gpa, gpa, source, null, null, diags.reporter(), .{});
     defer compiled.deinit(gpa);
 
-    try std.testing.expect(compiled.instrument == &instrument);
     try std.testing.expectEqual(@as(usize, 1), compiled.args.len);
     try std.testing.expectEqualStrings("voltage", compiled.args[0].name);
 
@@ -86,7 +77,7 @@ test "precompiled command renders via helper" {
     };
 
     var stack_buf: [32]u8 = undefined;
-    var rendered = try compiled.render(gpa, stack_buf[0..], args[0..], instrument.write_termination, null);
+    var rendered = try compiled.render(gpa, stack_buf[0..], args[0..], write_termination, null);
     defer rendered.deinit(gpa);
 
     try std.testing.expectEqualStrings("VOLT 3.3\n", rendered.bytes);
@@ -102,16 +93,9 @@ test "precompiled command render falls back to heap when suffix leaves too littl
 
     const source = try Adapter.Command.parse(alloc, "VOLT {voltage:float}", null, null, diags.reporter());
 
-    var instrument = recipe_ir.PrecompiledInstrument{
-        .adapter_name = "psu",
-        .resource = "USB0::1::INSTR",
-        .commands = std.StringHashMap(*const command_mod.PrecompiledCommand).init(alloc),
-        .write_termination = "\r\n",
-        .options = .{},
-    };
-    defer instrument.commands.deinit();
+    const write_termination = "\r\n";
 
-    var compiled = try compileCommand(gpa, gpa, source, &instrument, null, null, diags.reporter(), .{});
+    var compiled = try compileCommand(gpa, gpa, source, null, null, diags.reporter(), .{});
     defer compiled.deinit(gpa);
 
     const args = [_]recipe_ir.Value{
@@ -119,7 +103,7 @@ test "precompiled command render falls back to heap when suffix leaves too littl
     };
 
     var stack_buf: [8]u8 = undefined;
-    var rendered = try compiled.render(gpa, stack_buf[0..], args[0..], instrument.write_termination, null);
+    var rendered = try compiled.render(gpa, stack_buf[0..], args[0..], write_termination, null);
     defer rendered.deinit(gpa);
 
     try std.testing.expect(rendered.owned != null);
@@ -135,16 +119,9 @@ test "float_precision controls decimal places in rendered command" {
 
     const source = try Adapter.Command.parse(alloc, "VOLT {voltage:float}", null, null, diags.reporter());
 
-    var instrument = recipe_ir.PrecompiledInstrument{
-        .adapter_name = "psu",
-        .resource = "USB0::1::INSTR",
-        .commands = std.StringHashMap(*const command_mod.PrecompiledCommand).init(alloc),
-        .write_termination = "\n",
-        .options = .{},
-    };
-    defer instrument.commands.deinit();
+    const write_termination = "\n";
 
-    var compiled = try compileCommand(gpa, gpa, source, &instrument, null, null, diags.reporter(), .{});
+    var compiled = try compileCommand(gpa, gpa, source, null, null, diags.reporter(), .{});
     defer compiled.deinit(gpa);
 
     const args = [_]recipe_ir.Value{
@@ -153,16 +130,16 @@ test "float_precision controls decimal places in rendered command" {
 
     var stack_buf: [64]u8 = undefined;
 
-    var r2 = try compiled.render(gpa, stack_buf[0..], args[0..], instrument.write_termination, 2);
+    var r2 = try compiled.render(gpa, stack_buf[0..], args[0..], write_termination, 2);
     defer r2.deinit(gpa);
     try std.testing.expectEqualStrings("VOLT 3.14\n", r2.bytes);
 
-    var r0 = try compiled.render(gpa, stack_buf[0..], args[0..], instrument.write_termination, 0);
+    var r0 = try compiled.render(gpa, stack_buf[0..], args[0..], write_termination, 0);
     defer r0.deinit(gpa);
     try std.testing.expectEqualStrings("VOLT 3\n", r0.bytes);
 
     // Without precision (null): shortest representation
-    var rn = try compiled.render(gpa, stack_buf[0..], args[0..], instrument.write_termination, null);
+    var rn = try compiled.render(gpa, stack_buf[0..], args[0..], write_termination, null);
     defer rn.deinit(gpa);
     try std.testing.expectEqualStrings("VOLT 3.14159265\n", rn.bytes);
 }
@@ -216,7 +193,7 @@ test "adapter arg precision overrides recipe global float precision" {
     args[call.command.argIndex("current").?] = .{ .float = 12.7 };
 
     var stack_buf: [64]u8 = undefined;
-    var rendered = try call.command.render(gpa, stack_buf[0..], args[0..], call.command.instrument.write_termination, compiled.float_precision);
+    var rendered = try call.command.render(gpa, stack_buf[0..], args[0..], call.target.write_termination, compiled.float_precision);
     defer rendered.deinit(gpa);
 
     try std.testing.expectEqualStrings("WA1550.13;CU13", rendered.bytes);
@@ -231,16 +208,9 @@ test "precompiled command applies bool format from adapter defaults" {
 
     const source = try Adapter.Command.parse(alloc, "OUTP {state:bool}", null, null, diags.reporter());
 
-    var instrument = recipe_ir.PrecompiledInstrument{
-        .adapter_name = "psu",
-        .resource = "USB0::1::INSTR",
-        .commands = std.StringHashMap(*const command_mod.PrecompiledCommand).init(alloc),
-        .write_termination = "\n",
-        .options = .{},
-    };
-    defer instrument.commands.deinit();
+    const write_termination = "\n";
 
-    var compiled = try compileCommand(gpa, gpa, source, &instrument, .{ .true_text = "ON", .false_text = "OFF" }, null, diags.reporter(), .{});
+    var compiled = try compileCommand(gpa, gpa, source, .{ .true_text = "ON", .false_text = "OFF" }, null, diags.reporter(), .{});
     defer compiled.deinit(gpa);
 
     const args = [_]recipe_ir.Value{
@@ -248,7 +218,7 @@ test "precompiled command applies bool format from adapter defaults" {
     };
 
     var stack_buf: [32]u8 = undefined;
-    var rendered = try compiled.render(gpa, stack_buf[0..], args[0..], instrument.write_termination, null);
+    var rendered = try compiled.render(gpa, stack_buf[0..], args[0..], write_termination, null);
     defer rendered.deinit(gpa);
 
     try std.testing.expectEqualStrings("OUTP ON\n", rendered.bytes);
@@ -308,7 +278,7 @@ test "precompiled command applies list separators and element formats" {
     args[call.command.argIndex("voltages").?] = .{ .list = recipe_ir.Value.List.borrow(voltage_items[0..]) };
 
     var stack_buf: [64]u8 = undefined;
-    var rendered = try call.command.render(gpa, stack_buf[0..], args[0..], call.command.instrument.write_termination, 1);
+    var rendered = try call.command.render(gpa, stack_buf[0..], args[0..], call.target.write_termination, 1);
     defer rendered.deinit(gpa);
 
     try std.testing.expectEqualStrings("OUTP ON|OFF;VOLT 1.0;2.5", rendered.bytes);

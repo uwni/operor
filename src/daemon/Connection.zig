@@ -141,6 +141,7 @@ fn call(conn: *Connection, comptime method: api.Method, arena: std.mem.Allocator
         .@"session.write" => sessions_mod.writeSession(conn, arena, params),
         .@"session.read" => sessions_mod.readSession(conn, arena, params),
         .@"session.query" => sessions_mod.querySession(conn, arena, params),
+        .@"session.call" => sessions_mod.callSession(conn, arena, params),
     };
 }
 
@@ -344,7 +345,7 @@ pub fn runNotFound(arena: std.mem.Allocator, run_id: []const u8) !Failure {
 }
 
 /// operord's working directory is not the client's, so paths must be absolute.
-fn relativePath(arena: std.mem.Allocator, paths: []const []const u8) !?Failure {
+pub fn relativePath(arena: std.mem.Allocator, paths: []const []const u8) !?Failure {
     for (paths) |path| {
         if (std.fs.path.isAbsolute(path)) continue;
         return .{ .code = .invalid_params, .message = try arena.print("path '{s}' is not absolute", .{path}) };

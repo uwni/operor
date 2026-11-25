@@ -86,7 +86,7 @@ test "dry run reports its events in order" {
     const recipe_path = try workspace.realpathAlloc("recipes/r.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.allocator, std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
     defer env.deinit();
     var recording: RecordingSink = .{ .allocator = gpa };
     defer recording.deinit();
@@ -142,7 +142,7 @@ test "teardown runs after the tasks, also after a cancel" {
     defer gpa.free(paths.adapter_dir);
     defer gpa.free(paths.recipe_path);
 
-    var env: Env = .init(std.testing.allocator, std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
     defer env.deinit();
     var recording: RecordingSink = .{ .allocator = gpa };
     defer recording.deinit();
@@ -189,7 +189,7 @@ test "a failing teardown step is reported, the rest still runs, and the run fail
     defer gpa.free(paths.adapter_dir);
     defer gpa.free(paths.recipe_path);
 
-    var env: Env = .init(std.testing.allocator, std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
     defer env.deinit();
     var recording: RecordingSink = .{ .allocator = gpa };
     defer recording.deinit();
@@ -218,7 +218,7 @@ test "cancelling one run leaves another running" {
     const recipe_path = try workspace.realpathAlloc("recipes/forever.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.allocator, std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
     defer env.deinit();
     const spec: session.RunSpec = .{ .adapter_dir = adapter_dir, .recipe_path = recipe_path };
 
@@ -256,7 +256,7 @@ test "run cancelled before start finishes as cancelled" {
     const recipe_path = try workspace.realpathAlloc("recipes/forever.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.allocator, std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
     defer env.deinit();
     const run = try Run.init(gpa, &env, .{ .adapter_dir = adapter_dir, .recipe_path = recipe_path }, .discard);
     defer run.deinit();
@@ -278,7 +278,7 @@ test "deinit stops a running run" {
     const recipe_path = try workspace.realpathAlloc("recipes/forever.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.allocator, std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
     defer env.deinit();
     const run = try Run.init(gpa, &env, .{ .adapter_dir = adapter_dir, .recipe_path = recipe_path }, .discard);
     try run.start();
@@ -304,7 +304,7 @@ test "recipe problems are reported as diagnostic events" {
     const recipe_path = try workspace.realpathAlloc("recipes/bad.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.allocator, std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
     defer env.deinit();
     var recording: RecordingSink = .{ .allocator = gpa };
     defer recording.deinit();
@@ -322,7 +322,7 @@ test "recipe problems are reported as diagnostic events" {
 
 test "missing adapter directory is reported as a setup error" {
     const gpa = std.testing.allocator;
-    var env: Env = .init(std.testing.allocator, std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
     defer env.deinit();
     var recording: RecordingSink = .{ .allocator = gpa };
     defer recording.deinit();
@@ -358,7 +358,7 @@ test "frame subscribers receive every frame of the run" {
     const recipe_path = try workspace.realpathAlloc("recipes/count.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.allocator, std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
     defer env.deinit();
 
     {
@@ -430,7 +430,7 @@ test "many runs in one process leave nothing behind" {
     const recipe_path = try workspace.realpathAlloc("recipes/r.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.allocator, std.testing.io, null);
+    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
     defer env.deinit();
     for (0..20) |_| {
         var recording: RecordingSink = .{ .allocator = gpa };

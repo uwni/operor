@@ -250,7 +250,7 @@ pub fn executeParallel(
         for (states) |*st| {
             if (st.phase == .done) continue;
             all_done = false;
-            try advanceState(st, allocator, instruments, ctx);
+            try advanceState(st, allocator, instruments, ctx, scratch);
         }
         if (all_done) break;
 
@@ -306,6 +306,7 @@ fn advanceState(
     allocator: std.mem.Allocator,
     instruments: []session.InstrumentRuntime,
     ctx: *session.Context,
+    scratch: *step_mod.StepScratch,
 ) !void {
     switch (st.phase) {
         .write_waiting => {
@@ -363,7 +364,7 @@ fn advanceState(
             }
 
             // Read complete (VI_SUCCESS, VI_SUCCESS_TERM_CHAR, or error).
-            try processReadResult(st, ic, instr, ctx);
+            try processReadResult(st, ic, instr, ctx, scratch);
             st.phase = .done;
         },
         .sleep_waiting => {
@@ -404,6 +405,7 @@ fn processReadResult(
     ic: *const recipe_mod.Step.InstrumentCall,
     instr: *const visa.Instrument,
     ctx: *session.Context,
+    scratch: *step_mod.StepScratch,
 ) !void {
     // Trim read termination (same logic as Instrument.readToOwnedWithChunk).
     const term = instr.options.read_termination.constSlice();
@@ -411,7 +413,7 @@ fn processReadResult(
         st.read_accum.items.len -= term.len;
     }
 
-    try step_mod.storeInstrumentResponse(ic, ctx, st.read_accum.items);
+    try step_mod.storeInstrumentResponse(ic, ctx, st.read_accum.items, scratch.tempAllocator());
 }
 
 /// Executes inner steps sequentially; used for dry-run.
