@@ -3,9 +3,10 @@
   import StatusBadge from "../components/StatusBadge.svelte";
   import { app, hasEnded, removeRun, rpc, stopRun } from "../lib/app.svelte";
   import { logLines, type LogLine, type Texts } from "../lib/events";
-  import { dateTime, duration } from "../lib/format";
+  import { dataString, saveFile } from "../lib/files";
+  import { baseName, dateTime, duration } from "../lib/format";
   import { FrameSeries } from "../lib/frames";
-  import { Code, finalStatuses, type Live, type RunInfo } from "../lib/protocol.gen";
+  import { Code, finalStatuses, type Data, type Live, type RunInfo } from "../lib/protocol.gen";
   import { errorText, RpcFailure } from "../lib/rpc";
   import { href } from "../lib/route.svelte";
 
@@ -24,6 +25,15 @@
   let problem = $state<string | null>(null);
   let gone = $state(false);
   let log: HTMLDivElement | undefined = $state();
+  /** The file the run writes its frames to. */
+  let dataFile = $state<string | null>(null);
+  /** The recipe and adapters as they were compiled for the run; none for runs recorded before operord kept them. */
+  let files = $state<string[]>([]);
+  /** The kept file shown, with its text. */
+  let shown = $state<{ name: string; text: string } | null>(null);
+  let copied = $state(false);
+  /** The kept files fetched so far. */
+  const fetched = new Map<string, Data>();
   /** The next event to ask for when subscribing (again). */
   let nextSeq = 1;
   const noTexts: Texts = { diagnostics: {}, messages: {}, instrument_errors: {} };
@@ -60,6 +70,8 @@
   async function follow(): Promise<void> {
     try {
       const got = await rpc().call("run.get", { run: id });
+      dataFile = got.data_file ?? null;
+      files = got.files ?? [];
       if (series === null) {
         series = new FrameSeries(got.columns, got.frame_count - (got.latest_frame ? 1 : 0));
         if (got.latest_frame) series.add([got.latest_frame]);
@@ -82,6 +94,45 @@
       hiddenLines += excess;
     }
     if (atBottom) requestAnimationFrame(() => log?.scrollTo({ top: log.scrollHeight }));
+  }
+
+  async function keptFile(name: string): Promise<Data> {
+    let data = fetched.get(name);
+    if (data === undefined) {
+      data = (await rpc().call("run.file", { run: id, name })).data;
+      fetched.set(name, data);
+    }
+    return data;
+  }
+
+  async function view(name: string): Promise<void> {
+    if (shown?.name === name) {
+      shown = null;
+      return;
+    }
+    try {
+      shown = { name, text: dataString(await keptFile(name)) };
+    } catch (error) {
+      problem = errorText(error);
+    }
+  }
+
+  async function download(name: string): Promise<void> {
+    try {
+      saveFile(baseName(name), await keptFile(name));
+    } catch (error) {
+      problem = errorText(error);
+    }
+  }
+
+  async function copyPath(path: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(path);
+      copied = true;
+      setTimeout(() => (copied = false), 1500);
+    } catch (error) {
+      problem = errorText(error);
+    }
   }
 
   async function stop(): Promise<void> {
@@ -139,6 +190,39 @@
     </dl>
   {/if}
 
+  {#if files.length > 0}
+    <section>
+      <h2>Files</h2>
+      <dl>
+        <dt>Data file</dt>
+        <dd>
+          {#if dataFile !== null}
+            {@const path = dataFile}
+            <code>{path}</code>
+            <button onclick={() => copyPath(path)}>{copied ? "Copied" : "Copy path"}</button>
+          {:else}
+            <span class="muted">none: {run?.dry_run ? "dry runs write no data" : "the recipe has no pipeline.file_path"}</span>
+          {/if}
+        </dd>
+        <dt>As compiled</dt>
+        <dd>
+          <ul class="kept">
+            {#each files as name (name)}
+              <li>
+                <code>{name}</code>
+                <button onclick={() => view(name)}>{shown?.name === name ? "Hide" : "View"}</button>
+                <button onclick={() => download(name)}>Download</button>
+              </li>
+            {/each}
+          </ul>
+        </dd>
+      </dl>
+      {#if shown}
+        <pre class="file">{shown.text}</pre>
+      {/if}
+    </section>
+  {/if}
+
   {#if problem}
     <p class="err">{problem}</p>
   {/if}
@@ -162,7 +246,13 @@
         <h2>Data</h2>
         <p class="muted">
           The page plots the frames it receives while a run is in progress, and this run had ended before the page opened it.
-          Its data are in the file its recipe writes (<code>pipeline.file_path</code>).
+          {#if dataFile !== null}
+            Its data are in <code>{dataFile}</code>.
+          {:else if run.dry_run}
+            Dry runs write no data file.
+          {:else}
+            Its data are in the file its recipe writes (<code>pipeline.file_path</code>).
+          {/if}
         </p>
       {:else}
         <h2>
@@ -237,6 +327,29 @@
 
   .live table {
     width: auto;
+  }
+
+  .kept {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .kept li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+
+  .file {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 0;
+    max-height: 60vh;
+    overflow: auto;
   }
 
   .log {

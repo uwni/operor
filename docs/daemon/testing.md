@@ -28,5 +28,8 @@ dry-run 不接触硬件，下面的测试都能在现在的 CI（Ubuntu）上跑
   - REPL 页面：从终端发的字节读键（`tty.zig`），`LineEditor` 从字节流编辑行：左右键、退格、上下键的历史、Ctrl+U/A/K/C/D、宽字符（`LineEditor.zig`）；网关的 `/repl` 在假 VISA 库上打开、写、查询仪器，交互式 `open` 的序号经编辑器读，打开的仪器别人打不开、关掉 WebSocket 后能打开，`quit` 后网关以 1000 关闭 WebSocket，握手要 token 和本页的 `Origin`（`gateway_test.zig`）。Vitest（`web/src/lib/repl/repl.test.ts`）：按键原样发出、收到的字节原样交给终端、结束的原因和重新开始。
   - 在浏览器里手动跑过（2026-11-25，`operor web` 和加载假 VISA 库的 operord）：快速连打多行不丢键、不乱序；上下键的历史、Ctrl+A 插到行首、Ctrl+U；交互式 `open` 回答序号；颜色；切到别的页面再回来，仪器还开着；`quit` 后说明 REPL 结束，再开一个能重新打开刚才的仪器；浅色和深色模式。
   - 还没有：真正的 Windows 上还没跑过 `operor web`（打开浏览器用 `ShellExecuteW`），只交叉编译过。
+- **运行的产物**（已实现）：`file_path` 的占位符（`src/recipe/data_file.zig`）和预编译对未知占位符的诊断（`pipeline_test.zig`）；文件 sink 独占创建、建好缺的目录、不覆盖已有的文件（`sinks.zig`）；运行按 ID 和 recipe 名给数据文件命名，没有 ID 时用准备运行的时间，数据文件已存在或建不了时报 `setup_error`、不动已有的文件，dry run 不写（`src/executor/data_file_test.zig`）；operord 留存编译用的 recipe 和 adapter，磁盘上的文件改了之后 `run.file` 仍返回原文，只能读 `files` 列出的名字，重启后 `run.get` 的 `data_file`、`files` 和 `run.file` 都还在，dry run 也留存但不写数据，数据文件已存在时 `run.start` 返回 `setup_failed`（`src/daemon/run_files_test.zig`）。Vitest：`plan` 的数据文件一行和 `data_file_exists` 的文字（`events.test.ts`），`Data` 的字节和文本（`files.test.ts`）。
+
+  在浏览器里手动跑过（2026-11-25，`operor web` 和加载假 VISA 库的 operord，临时目录）：`submit` 的运行写出 `cross_join_sweep-<ID>.csv`，`[PLAN]` 打印数据文件；文件名固定的 recipe 第二次提交被拒，没有留下记录；运行详情的“Files”一节：复制数据文件的路径；磁盘上的 recipe 改了之后“View”显示的仍是运行当时的内容；“Download”交给浏览器的文件名和字节与原 adapter 相同（下载被截获，没有真的存盘）；dry run 显示没有数据文件；编辑器里写 `{date}` 时实时检查报错，改成 `out/{recipe}-{run}.csv` 运行后 `out/` 自动建好；被拒的运行在编辑器的问题列表里写明原因；浅色和深色模式。
 - **内存**：连续启动、结束几十个运行，用 `std.testing.allocator` 检查泄漏。
 - **Windows**：CI 现在只在 Ubuntu 上跑测试，Windows 只做交叉编译。socket 相关的代码至少要在 Windows 上实际跑一遍，或者给 CI 加一个 Windows 测试任务。
