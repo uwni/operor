@@ -2,7 +2,7 @@
 // (docs/daemon/web-ui-pages.md, 8.3.5): tasks from top to bottom, a task's
 // steps from top to bottom, a parallel group's steps side by side. Nothing
 // is placed by hand, so no positions need saving; moving a node changes the
-// order instead.
+// order instead. A folded task or parallel group shows only its header.
 import type { Edge, Node } from "@xyflow/svelte";
 import type { CommandInfo } from "../protocol.gen";
 import { nodeId, stepRefs, type Path, type Recipe, type Step, type Task } from "./model";
@@ -28,14 +28,25 @@ export interface StepData extends Record<string, unknown> {
   /** The arguments shown, in order: the command's, then any the command lacks. */
   args: string[];
   problems: string[];
+  /** What a folded parallel group hides; null for other steps. */
+  folded: Folded | null;
 }
 
 export interface GroupData extends Record<string, unknown> {
   /** Null for the teardown. */
   task: Task | null;
+  /** What folds it: the task, or the teardown's list. */
+  path: Path;
   /** The step list inside, e.g. ["tasks", 0, "steps"]. */
   list: Path;
   problems: string[];
+  folded: Folded | null;
+}
+
+/** What a folded group hides: how many steps, with how many problems. */
+export interface Folded {
+  steps: number;
+  problems: number;
 }
 
 /** A step list with its place on the canvas, to find where a dropped step goes. */
@@ -49,6 +60,8 @@ export interface DropList {
   horizontal: boolean;
   /** Where each step's middle is, along the list's direction. */
   middles: number[];
+  /** For a folded group, whose steps are not shown: where a dropped step goes, after them. */
+  end: number | null;
 }
 
 export interface Layout {
@@ -65,27 +78,42 @@ interface Box {
   height: number;
 }
 
-export function layoutRecipe(recipe: Recipe, lookup: CommandLookup, problems: Map<string, string[]>): Layout {
+/** Lays out the recipe; `folded` says which tasks and parallel groups show only their header. */
+export function layoutRecipe(recipe: Recipe, lookup: CommandLookup, problems: Map<string, string[]>, folded: (path: Path) => boolean = () => false): Layout {
   const nodes: Node[] = [];
   const edges: Edge[] = [];
   const lists: DropList[] = [];
   const problemsOf = (path: Path) => problems.get(nodeId(path)) ?? [];
+  // What the folded group `id` hides: its steps, and the problems of all of them.
+  const hidden = (id: string, steps: Step[]): Folded => {
+    let count = 0;
+    for (const [key, list] of problems) if (key.startsWith(`${id}.`)) count += list.length;
+    return { steps: steps.length, problems: count };
+  };
+  // A folded group's box, which takes drops at the end of its list.
+  const foldedBox = (list: Path, steps: Step[], wide: boolean, absX: number, absY: number): Box => {
+    const minWidth = sizes.stepWidth + 2 * sizes.groupPadding;
+    const box = { width: wide ? minWidth + 40 : minWidth, height: sizes.groupHeader + sizes.row + sizes.groupPadding };
+    lists.push({ list, x: absX, y: absY, ...box, horizontal: false, middles: [], end: steps.length });
+    return box;
+  };
 
   // Measures a step and adds its nodes, at `x`, `y` within its parent.
   const addStep = (step: Step, parent: string, x: number, y: number, absX: number, absY: number): Box => {
     const id = nodeId(step.path);
     if (step.kind === "parallel") {
       const list = [...step.path, "parallel"];
-      const inner = layoutList(step.steps, list, id, true, absX, absY);
-      const box = groupBox(inner, false);
-      nodes.splice(inner.firstNode, 0, {
+      const isFolded = folded(step.path);
+      const firstNode = nodes.length;
+      const box = isFolded ? foldedBox(list, step.steps, false, absX, absY) : groupBox(layoutList(step.steps, list, id, true, absX, absY), false);
+      nodes.splice(firstNode, 0, {
         id,
         type: "parallel",
         parentId: parent,
         position: { x, y },
         width: box.width,
         height: box.height,
-        data: { step, command: null, args: [], problems: problemsOf(step.path) } satisfies StepData,
+        data: { step, command: null, args: [], problems: problemsOf(step.path), folded: isFolded ? hidden(id, step.steps) : null } satisfies StepData,
       });
       return box;
     }
@@ -99,7 +127,7 @@ export function layoutRecipe(recipe: Recipe, lookup: CommandLookup, problems: Ma
       position: { x, y },
       width: box.width,
       height: box.height,
-      data: { step, command, args, problems: problemsOf(step.path) } satisfies StepData,
+      data: { step, command, args, problems: problemsOf(step.path), folded: null } satisfies StepData,
     });
     return box;
   };
@@ -107,7 +135,6 @@ export function layoutRecipe(recipe: Recipe, lookup: CommandLookup, problems: Ma
   // Lays out a step list inside the group `parent`, whose top left corner is
   // at `absX`, `absY` on the canvas.
   const layoutList = (steps: Step[], list: Path, parent: string, horizontal: boolean, absX: number, absY: number) => {
-    const firstNode = nodes.length;
     let along = 0;
     let across = 0;
     const middles: number[] = [];
@@ -125,8 +152,8 @@ export function layoutRecipe(recipe: Recipe, lookup: CommandLookup, problems: Ma
       }
     });
     const content = horizontal ? { width: along, height: across } : { width: across, height: along };
-    lists.push({ list, x: absX, y: absY, width: 0, height: 0, horizontal, middles });
-    return { firstNode, content, listIndex: lists.length - 1 };
+    lists.push({ list, x: absX, y: absY, width: 0, height: 0, horizontal, middles, end: null });
+    return { content, listIndex: lists.length - 1 };
   };
 
   const groupBox = (inner: { content: Box; listIndex: number }, wide: boolean): Box => {
@@ -140,13 +167,13 @@ export function layoutRecipe(recipe: Recipe, lookup: CommandLookup, problems: Ma
   };
 
   let y = 0;
-  const groups: { id: string; list: Path; task: Task | null }[] = recipe.tasks.map((task) => ({ id: nodeId(task.path), list: [...task.path, "steps"], task }));
-  if (recipe.teardown.length > 0) groups.push({ id: "teardown", list: ["teardown"], task: null });
+  const groups: { id: string; path: Path; list: Path; task: Task | null }[] = recipe.tasks.map((task) => ({ id: nodeId(task.path), path: task.path, list: [...task.path, "steps"], task }));
+  if (recipe.teardown.length > 0) groups.push({ id: "teardown", path: ["teardown"], list: ["teardown"], task: null });
   groups.forEach((group, index) => {
     const steps = group.task ? group.task.steps : recipe.teardown;
     const firstNode = nodes.length;
-    const inner = layoutList(steps, group.list, group.id, false, 0, y);
-    const box = groupBox(inner, true);
+    const isFolded = folded(group.path);
+    const box = isFolded ? foldedBox(group.list, steps, true, 0, y) : groupBox(layoutList(steps, group.list, group.id, false, 0, y), true);
     nodes.splice(firstNode, 0, {
       id: group.id,
       type: group.task ? "task" : "teardown",
@@ -154,7 +181,13 @@ export function layoutRecipe(recipe: Recipe, lookup: CommandLookup, problems: Ma
       width: box.width,
       height: box.height,
       draggable: group.task !== null,
-      data: { task: group.task, list: group.list, problems: group.task ? problemsOf(group.task.path) : [] } satisfies GroupData,
+      data: {
+        task: group.task,
+        path: group.path,
+        list: group.list,
+        problems: group.task ? problemsOf(group.task.path) : [],
+        folded: isFolded ? hidden(group.id, steps) : null,
+      } satisfies GroupData,
     });
     if (index > 0) {
       const previous = groups[index - 1]!;
@@ -163,8 +196,19 @@ export function layoutRecipe(recipe: Recipe, lookup: CommandLookup, problems: Ma
     y += box.height + sizes.taskGap;
   });
 
-  edges.push(...variableEdges(recipe, lookup));
+  // Links to and from the steps that folded groups hide are not drawn.
+  const shown = new Set(nodes.map((node) => node.id));
+  edges.push(...variableEdges(recipe, lookup).filter((edge) => shown.has(edge.source) && shown.has(edge.target)));
   return { nodes, edges, lists };
+}
+
+/**
+ * The edges to draw: the order of the steps, and the variable links of the
+ * `focused` nodes and the steps inside them, or all links.
+ */
+export function visibleEdges(edges: Edge[], focused: ReadonlySet<string>, all: boolean): Edge[] {
+  const covered = (id: string) => [...focused].some((focus) => id === focus || id.startsWith(`${focus}.`));
+  return edges.filter((edge) => edge.class !== "variable" || all || covered(edge.source) || covered(edge.target));
 }
 
 /** The arguments a call step shows: the command's, in order, then those the recipe gives that the command lacks. */
@@ -257,6 +301,7 @@ export function dropTarget(layout: Layout, point: { x: number; y: number }, excl
     if (inside && (best === null || list.width * list.height < best.width * best.height)) best = list;
   }
   if (best === null) return null;
+  if (best.end !== null) return { list: best.list, index: best.end };
   const along = best.horizontal ? point.x : point.y;
   return { list: best.list, index: best.middles.filter((middle) => middle < along).length };
 }

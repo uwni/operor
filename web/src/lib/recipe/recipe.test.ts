@@ -2,8 +2,8 @@ import { describe, expect, test } from "vitest";
 import example from "../../../../test-data/recipes/phase_power.yaml?raw";
 import type { CommandInfo } from "../protocol.gen";
 import { connectResult, conditionValue, insertStep, insertTask, moveStep, parseInput, remove, setValue } from "./edit";
-import { dropTarget, layoutRecipe, sizes } from "./layout";
-import { allSteps, parseRecipe, printRecipe, readRecipe, variableOf, variableRefs } from "./model";
+import { dropTarget, layoutRecipe, sizes, visibleEdges } from "./layout";
+import { allSteps, nodeId, parseRecipe, printRecipe, readRecipe, variableOf, variableRefs } from "./model";
 
 const commented = `# Sweeps the supply.
 instruments:
@@ -181,6 +181,46 @@ describe("the layout", () => {
     // The group itself cannot be dropped into itself.
     expect(dropTarget(layout, { x: groupX + 20, y: groupY + 50 }, ["tasks", 1, "steps", 1])).toEqual({ list: ["tasks", 1, "steps"], index: 1 });
     expect(dropTarget(layout, { x: -500, y: -500 })).toBeNull();
+  });
+
+  test("a folded group shows its header and what it hides, not its steps or their links, and takes drops at its end", () => {
+    const recipe = readRecipe(parseRecipe(commented));
+    const problems = new Map([["tasks.1.steps.1.parallel.1", ["problem"]]]);
+    const foldedIds = new Set(["tasks.1.steps.1"]);
+    const layout = layoutRecipe(recipe, lookup, problems, (path) => foldedIds.has(nodeId(path)));
+    const ids = layout.nodes.map((n) => n.id);
+    expect(ids).toContain("tasks.1.steps.1");
+    expect(ids).not.toContain("tasks.1.steps.1.parallel.0");
+    const parallel = layout.nodes.find((n) => n.id === "tasks.1.steps.1")!;
+    expect(parallel.data.folded).toEqual({ steps: 2, problems: 1 });
+    expect(parallel.height).toBe(sizes.groupHeader + sizes.row + sizes.groupPadding);
+    // The link went to a step inside the group.
+    expect(layout.edges.filter((edge) => edge.class === "variable")).toEqual([]);
+    const loop = layout.nodes.find((n) => n.id === "tasks.1")!;
+    const inside = { x: loop.position.x + parallel.position.x + 20, y: loop.position.y + parallel.position.y + 20 };
+    expect(dropTarget(layout, inside)).toEqual({ list: ["tasks", 1, "steps", 1, "parallel"], index: 2 });
+
+    foldedIds.add("tasks.1");
+    const loopFolded = layoutRecipe(recipe, lookup, problems, (path) => foldedIds.has(nodeId(path)));
+    expect(loopFolded.nodes.filter((n) => n.parentId === "tasks.1")).toEqual([]);
+    expect(loopFolded.nodes.find((n) => n.id === "tasks.1")!.data.folded).toEqual({ steps: 2, problems: 1 });
+    // The tasks are still in order.
+    expect(loopFolded.edges.map((edge) => edge.id)).toContain("order:tasks.0");
+  });
+
+  test("variable links are drawn for the focused nodes and the steps inside them, or all of them", () => {
+    const layout = layoutRecipe(readRecipe(parseRecipe(commented)), lookup, new Map());
+    const links = (focused: string[], all = false) => visibleEdges(layout.edges, new Set(focused), all).filter((edge) => edge.class === "variable").length;
+    expect(links([])).toBe(0);
+    expect(links(["tasks.1.steps.0"])).toBe(1);
+    expect(links(["tasks.1.steps.1.parallel.1"])).toBe(1);
+    // A group covers its steps.
+    expect(links(["tasks.1.steps.1"])).toBe(1);
+    expect(links(["tasks.0"])).toBe(0);
+    expect(links([], true)).toBe(1);
+    // The order is always drawn.
+    const order = layout.edges.filter((edge) => edge.class === "order");
+    expect(visibleEdges(layout.edges, new Set(), false).filter((edge) => edge.class === "order")).toEqual(order);
   });
 });
 

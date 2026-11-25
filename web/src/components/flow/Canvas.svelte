@@ -2,12 +2,16 @@
      what the user does on it changes the recipe instead of the nodes: a
      dropped or moved step is inserted or moved in the document, a result
      connected to an argument becomes a variable reference, deleted nodes
-     are removed from it. The layout then places everything anew. -->
+     are removed from it. The layout then places everything anew. The links
+     of variables are drawn for the node under the pointer and the selected
+     ones, so that many of them do not cover the flowchart, or all of them
+     when asked. -->
 <script lang="ts">
-  import { Background, Controls, MiniMap, SvelteFlow, useSvelteFlow, type Connection, type Edge, type Node } from "@xyflow/svelte";
+  import { Background, Controls, MiniMap, Panel, SvelteFlow, useSvelteFlow, type Connection, type Edge, type Node } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
   import { getEditor, stepDragType } from "../../lib/recipe/context";
   import type { NewStep } from "../../lib/recipe/edit";
+  import { visibleEdges } from "../../lib/recipe/layout";
   import CallNode from "./CallNode.svelte";
   import ComputeNode from "./ComputeNode.svelte";
   import GroupNode from "./GroupNode.svelte";
@@ -31,18 +35,51 @@
   let nodes = $state.raw<Node[]>([]);
   let edges = $state.raw<Edge[]>([]);
   let fitted = false;
+  /** The node under the pointer. */
+  let hovered = $state<string | null>(null);
+  /** Kept for this viewer only, as a convenience. */
+  const allLinksKey = "operor-flow-all-links";
+  let allLinks = $state(readAllLinks());
+  /** The selected nodes; a string, which stays the same while Svelte Flow writes `nodes` during a drag. */
+  const selected = $derived(
+    nodes
+      .filter((node) => node.selected)
+      .map((node) => node.id)
+      .join("\n"),
+  );
 
   // Depends on the layout only: Svelte Flow writes `nodes` back while the
   // user drags, which must not put them back mid-drag.
   $effect(() => {
     const layout = editor.layout;
     nodes = layout?.nodes ?? [];
-    edges = layout?.edges ?? [];
     if (!fitted && layout !== null && layout.nodes.length > 0) {
       fitted = true;
       requestAnimationFrame(() => void flow.fitView({ maxZoom: 1 }));
     }
   });
+
+  $effect(() => {
+    const focused = new Set(selected === "" ? [] : selected.split("\n"));
+    if (hovered !== null) focused.add(hovered);
+    edges = visibleEdges(editor.layout?.edges ?? [], focused, allLinks);
+  });
+
+  function readAllLinks(): boolean {
+    try {
+      return localStorage.getItem(allLinksKey) === "true";
+    } catch {
+      return false;
+    }
+  }
+
+  function keepAllLinks(): void {
+    try {
+      localStorage.setItem(allLinksKey, String(allLinks));
+    } catch {
+      // Storage may be off; the choice lasts while the page is open.
+    }
+  }
 
   function putBack(): void {
     nodes = editor.layout?.nodes.slice() ?? [];
@@ -99,10 +136,20 @@
     {onbeforeconnect}
     {onbeforedelete}
     {onnodedragstop}
+    onnodepointerenter={({ node }) => (hovered = node.id)}
+    onnodepointerleave={({ node }) => {
+      if (hovered === node.id) hovered = null;
+    }}
   >
     <Background />
     <Controls showLock={false} />
     <MiniMap pannable zoomable />
+    <Panel position="top-right">
+      <label class="flow-links" title="Otherwise only the links of the node under the pointer and the selected nodes are drawn">
+        <input type="checkbox" bind:checked={allLinks} onchange={keepAllLinks} />
+        All variable links
+      </label>
+    </Panel>
   </SvelteFlow>
 </div>
 

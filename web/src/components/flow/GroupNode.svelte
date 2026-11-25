@@ -1,20 +1,34 @@
 <!-- A task, or the teardown: a frame around its steps, with the task's name,
-     its loop and guard conditions and whether it counts as an iteration. -->
+     its loop and guard conditions and whether it counts as an iteration.
+     Folded, it shows only that. -->
 <script lang="ts">
   import { Handle, Position, type Node, type NodeProps } from "@xyflow/svelte";
   import { getEditor, variablesList } from "../../lib/recipe/context";
   import type { GroupData } from "../../lib/recipe/layout";
+  import FoldedSteps from "./FoldedSteps.svelte";
 
   let { data }: NodeProps<Node<GroupData>> = $props();
   const editor = getEditor();
   const task = $derived(data.task);
 </script>
 
-<div class="flow-node flow-group" class:flow-task={task !== null} class:flow-has-problem={data.problems.length > 0} title={data.problems.join("\n")}>
+{#snippet fold()}
+  <button type="button" class="nodrag flow-fold" aria-label={data.folded ? "Show the steps" : "Fold the steps"} aria-expanded={data.folded === null} onclick={() => editor.toggleFold(data.path)}>
+    {data.folded ? "▸" : "▾"}
+  </button>
+{/snippet}
+
+<div
+  class="flow-node flow-group"
+  class:flow-task={task !== null}
+  class:flow-has-problem={data.problems.length > 0 || (data.folded?.problems ?? 0) > 0}
+  title={data.problems.join("\n")}
+>
   <Handle type="target" position={Position.Top} id="in" class="flow-order" isConnectable={false} />
   {#if task}
     <div class="flow-group-header">
       <div class="flow-line">
+        {@render fold()}
         <span class="flow-kind">task</span>
         <input class="nodrag flow-input" value={task.name} onchange={(event) => editor.set([...task.path, "name"], event.currentTarget.value.trim())} />
         <label class="nodrag flow-kind" title="Counts as an iteration: increments $ITER and writes a frame">
@@ -43,9 +57,10 @@
     </div>
   {:else}
     <div class="flow-group-header">
-      <div class="flow-line"><span class="flow-kind">teardown</span></div>
+      <div class="flow-line">{@render fold()}<span class="flow-kind">teardown</span></div>
       <div class="flow-line flow-note">runs after the tasks, however they ended</div>
     </div>
   {/if}
+  {#if data.folded}<FoldedSteps path={data.path} folded={data.folded} />{/if}
   <Handle type="source" position={Position.Bottom} id="out" class="flow-order" isConnectable={false} />
 </div>

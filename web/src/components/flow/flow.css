@@ -149,6 +149,54 @@
   stroke: var(--accent);
 }
 
+/* The order of the steps, which the layout shows already: quiet lines. */
+.svelte-flow__edge.order path {
+  stroke: var(--border);
+  stroke-width: 1.5;
+}
+
+.flow-fold {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.flow-fold:hover {
+  color: var(--fg);
+}
+
+.flow-folded {
+  display: block;
+  width: calc(100% - 16px);
+  height: 30px;
+  margin: 0 8px;
+  padding: 0 8px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+}
+
+.flow-links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+}
+
 .svelte-flow__edge.variable .svelte-flow__edge-label,
 .svelte-flow__edge-label {
   font: 11px var(--mono);

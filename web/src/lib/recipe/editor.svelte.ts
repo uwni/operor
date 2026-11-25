@@ -26,6 +26,10 @@ export class RecipeEditor {
   /** Changes with every edit of `#doc`, which is not reactive itself. */
   #version = $state(0);
   #checkTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The tasks and parallel groups shown folded, by their YAML node, which stays the same while they move. */
+  #folded = new WeakSet<object>();
+  /** Changes when `#folded` does. */
+  #foldVersion = $state(0);
   #checkCount = 0;
 
   /** The document as it would be saved. */
@@ -58,7 +62,7 @@ export class RecipeEditor {
   dirty = $derived(this.text !== this.savedText);
   /** The problems of each node, by node ID. */
   problems = $derived(problemsByNode(this.events));
-  layout = $derived(this.recipe ? layoutRecipe(this.recipe, (call) => this.command(call), this.problems) : null);
+  layout = $derived(this.recipe ? layoutRecipe(this.recipe, (call) => this.command(call), this.problems, (path) => this.isFolded(path)) : null);
   /** Whether the last check found nothing that stops a run. */
   valid = $derived(this.checkProblem === null && !this.events.some(isFatal));
   /** The names an expression can use, for hints. */
@@ -143,6 +147,20 @@ export class RecipeEditor {
   commands(name: string): CommandInfo[] {
     const instrument = this.recipe?.instruments.find((candidate) => candidate.name === name);
     return this.adapters.find((adapter) => adapter.name === instrument?.adapter)?.commands ?? [];
+  }
+
+  /** Whether the task, the teardown (`["teardown"]`) or the parallel group at `path` shows only its header. */
+  isFolded(path: Path): boolean {
+    void this.#foldVersion;
+    const node: unknown = this.#doc?.getIn(path, true);
+    return typeof node === "object" && node !== null && this.#folded.has(node);
+  }
+
+  toggleFold(path: Path): void {
+    const node: unknown = this.#doc?.getIn(path, true);
+    if (typeof node !== "object" || node === null) return;
+    if (!this.#folded.delete(node)) this.#folded.add(node);
+    this.#foldVersion++;
   }
 
   scheduleCheck(delay = checkDelay): void {
