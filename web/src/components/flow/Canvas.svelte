@@ -9,6 +9,7 @@
 <script lang="ts">
   import { Background, Controls, MiniMap, Panel, SvelteFlow, useSvelteFlow, type Connection, type Edge, type Node } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
+  import { onMount } from "svelte";
   import { getEditor, stepDragType } from "../../lib/recipe/context";
   import type { NewStep } from "../../lib/recipe/edit";
   import { visibleEdges } from "../../lib/recipe/layout";
@@ -35,6 +36,9 @@
   let nodes = $state.raw<Node[]>([]);
   let edges = $state.raw<Edge[]>([]);
   let fitted = false;
+  /** Whether the user moved or zoomed the view, which stops it fitting the flowchart. */
+  let userMoved = false;
+  let element: HTMLDivElement;
   /** The node under the pointer. */
   let hovered = $state<string | null>(null);
   /** Kept for this viewer only, as a convenience. */
@@ -63,6 +67,17 @@
     const focused = new Set(selected === "" ? [] : selected.split("\n"));
     if (hovered !== null) focused.add(hovered);
     edges = visibleEdges(editor.layout?.edges ?? [], focused, allLinks);
+  });
+
+  // The canvas takes its size once the side panels are filled in, and the
+  // window can change; the view fits the flowchart again until the user
+  // moves it.
+  onMount(() => {
+    const observer = new ResizeObserver(() => {
+      if (fitted && !userMoved) void flow.fitView({ maxZoom: 1 });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
   });
 
   function readAllLinks(): boolean {
@@ -124,7 +139,7 @@
   }
 </script>
 
-<div class="canvas" role="application" aria-label="Flowchart of the recipe" {ondragover} {ondrop}>
+<div class="canvas" role="application" aria-label="Flowchart of the recipe" bind:this={element} {ondragover} {ondrop}>
   <SvelteFlow
     bind:nodes
     bind:edges
@@ -136,6 +151,9 @@
     {onbeforeconnect}
     {onbeforedelete}
     {onnodedragstop}
+    onmovestart={(event) => {
+      if (event !== null) userMoved = true;
+    }}
     onnodepointerenter={({ node }) => (hovered = node.id)}
     onnodepointerleave={({ node }) => {
       if (hovered === node.id) hovered = null;
