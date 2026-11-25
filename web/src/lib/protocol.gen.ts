@@ -81,6 +81,7 @@ export type Event =
 
 export interface Plan {
   expected_iterations: number | null;
+  data_file?: string | null;
 }
 
 export interface Task {
@@ -114,7 +115,9 @@ export type SetupError =
   | { kind: "adapter_dir"; path: string; err: string }
   | { kind: "visa_library"; path: string | null; symbol: string | null }
   | { kind: "instrument_open"; instrument: string; resource: string; err: string }
-  | { kind: "instrument_in_use"; instrument: string; resource: string; owner: string };
+  | { kind: "instrument_in_use"; instrument: string; resource: string; owner: string }
+  | { kind: "data_file_exists"; path: string }
+  | { kind: "data_file"; path: string; err: string };
 
 export interface DiagnosticEvent {
   file_path: string;
@@ -159,6 +162,7 @@ export type DiagnosticMessage =
   | { kind: "missing_pipeline" }
   | { kind: "missing_record_config" }
   | { kind: "invalid_pipeline_config" }
+  | { kind: "unknown_file_path_placeholder"; placeholder: string }
   | { kind: "nested_parallel_step" }
   | { kind: "duplicate_parallel_instrument"; instrument: string }
   | { kind: "adapter_not_found" }

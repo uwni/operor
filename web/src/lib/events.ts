@@ -22,7 +22,9 @@ export function logLines(event: Event, texts: Texts): LogLine[] {
   switch (event.type) {
     case "plan": {
       const total = event.data.expected_iterations;
-      return [info(total === null ? line("plan_unbounded") : line("plan", { total }))];
+      const lines = [info(total === null ? line("plan_unbounded") : line("plan", { total }))];
+      if (event.data.data_file != null) lines.push(info(line("plan_data_file", { path: event.data.data_file })));
+      return lines;
     }
     case "task":
       return [info(line("task", event.data))];
@@ -78,6 +80,8 @@ function setupErrorText(setupError: SetupError, line: Line, texts: Texts): strin
   switch (setupError.kind) {
     case "adapter_dir":
     case "instrument_in_use":
+    case "data_file_exists":
+    case "data_file":
       return line(setupError.kind, setupError);
     case "visa_library":
       if (setupError.symbol !== null) return line("visa_symbol_missing", setupError);

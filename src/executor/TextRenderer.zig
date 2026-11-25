@@ -89,10 +89,13 @@ fn drawLive(self: *TextRenderer) !void {
 /// `state` events print nothing.
 pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
     switch (ev) {
-        .plan => |plan| if (plan.expected_iterations) |total| {
-            try writer.print(line(messages.plan), .{ .total = total });
-        } else {
-            try writer.print(line(messages.plan_unbounded), .{});
+        .plan => |plan| {
+            if (plan.expected_iterations) |total| {
+                try writer.print(line(messages.plan), .{ .total = total });
+            } else {
+                try writer.print(line(messages.plan_unbounded), .{});
+            }
+            if (plan.data_file) |path| try writer.print(line(messages.plan_data_file), .{ .path = path });
         },
         .task => |task| try writer.print(line(messages.task), .{ .name = task.name }),
         .dry_run => |dry_run| try writer.print(line(messages.dry_run), .{ .adapter = dry_run.adapter, .command = dry_run.command }),
@@ -118,6 +121,8 @@ pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
                 .resource = e.resource,
                 .reason = InstrumentSession.describeErrorName(e.err),
             }),
+            .data_file_exists => |e| try writer.print(line(messages.data_file_exists), .{ .path = e.path }),
+            .data_file => |e| try writer.print(line(messages.data_file), .{ .path = e.path, .err = e.err }),
         },
         .diagnostic => |d| try diagnostic.write(writer, d.file_path, d.item),
         .run_error => |run_error| switch (run_error) {
@@ -195,12 +200,13 @@ test "renders log events as text" {
     defer renderer.deinit();
     const s = renderer.sink();
 
-    s.emit(&.{ .plan = .{ .expected_iterations = 3 } });
+    s.emit(&.{ .plan = .{ .expected_iterations = 3, .data_file = "/data/sweep-1.csv" } });
     s.emit(&.{ .dry_run = .{ .adapter = "psu.yaml", .command = "VOLT 5" } });
     s.emit(&.{ .summary = .{ .buffer_capacity = 64, .max_buffer_usage = 16, .current_buffer_usage = 0, .frame_buffer_overflows = 0 } });
 
     const text = out.written();
     try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, " Expected iterations: 3\n"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, " Data file: /data/sweep-1.csv\n"));
     try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, " psu.yaml -> VOLT 5\n"));
     try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, " max buffer usage: 16/64 (25%)\n"));
     try std.testing.expect(!std.mem.containsAtLeast(u8, text, 1, "[HINT]"));

@@ -25,7 +25,7 @@ vars:
 pipeline:
   mode: realtime
   record: [measured_voltage, delta]
-  file_path: samples.csv
+  file_path: "data/{recipe}-{run}.csv"
 tasks:
   - name: Measure Loop
     while: true
@@ -206,7 +206,7 @@ pipeline:
   mode: realtime
   buffer_size: 8192
   warn_usage_percent: 90
-  file_path: samples.csv
+  file_path: "data/{recipe}-{run}.csv"
   api_port: 9000
   record: all
 ```
@@ -216,7 +216,21 @@ Notes:
 - `mode` currently selects default behavior such as conservative versus throughput-oriented buffer sizing.
 - `buffer_size` is normalized internally to a power of two.
 - `warn_usage_percent` must be between 1 and 100.
-- `file_path` writes CSV rows using recorded `assign` values.
+- `file_path` writes CSV rows using recorded `assign` values, see [The data file](#the-data-file).
 - `api_port` serves the same task-level frames over HTTP and WebSocket on that port; see [the frame server](api.md).
 - `record` can be `all` or an explicit list of `assign` variable names.
 - Relative sink paths are resolved from the recipe file directory.
+
+### The data file
+
+`file_path` names the file a run writes its frames to. Each run needs a file of its own:
+
+- A run does not start when its file exists already, so it never overwrites data. Delete the file, or give each run its own name with the placeholders below.
+- `{run}` is replaced with the run's ID, which `operord` gives each run, such as `20261125-093000-3`. `operor run` uses the time the run starts, in UTC, such as `20261125-093000`.
+- `{recipe}` is replaced with the recipe's file name without its extension.
+- Precompile reports any other name in braces, such as `{date}`.
+- Directories in the path that do not exist are created.
+- A dry run writes no data file.
+- YAML reads a value that starts with `{` as a mapping, so quote it: `file_path: "{recipe}-{run}.csv"`.
+
+The run's first lines name the file (`[PLAN] Data file: ...`).

@@ -68,23 +68,26 @@ pub const EventQueue = struct {
     }
 };
 
+/// Writes frames as CSV rows to the run's data file.
 pub const FileSink = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
     file: std.Io.File,
     frame_columns: []const []const u8,
 
+    /// Creates the file at `path`, and the directories it is in, and writes
+    /// the header. A file that exists already is never overwritten: that is
+    /// `error.PathAlreadyExists`.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, path: []const u8, frame_columns: []const []const u8) !FileSink {
         const columns_copy = try allocator.dupe([]const u8, frame_columns);
         errdefer allocator.free(columns_copy);
 
+        const cwd = std.Io.Dir.cwd();
+        if (std.fs.path.dirname(path)) |dir| try cwd.createDirPath(io, dir);
         var sink = FileSink{
             .allocator = allocator,
             .io = io,
-            .file = if (std.fs.path.isAbsolute(path))
-                try std.Io.Dir.createFileAbsolute(io, path, .{ .truncate = true })
-            else
-                try std.Io.Dir.cwd().createFile(io, path, .{ .truncate = true }),
+            .file = try cwd.createFile(io, path, .{ .exclusive = true }),
             .frame_columns = columns_copy,
         };
         errdefer sink.file.close(io);
@@ -175,6 +178,26 @@ test "file sink writes one frame row with all saved fields" {
         "\"voltage\",\"current\"\n\"1.23\",\"0.45\"\n",
         file_data,
     );
+}
+
+test "file sink creates the directories of its file and never overwrites one" {
+    const gpa = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const dir_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
+    defer gpa.free(dir_path);
+    const sink_path = try std.fs.path.join(gpa, &.{ dir_path, "data", "sweep", "samples.csv" });
+    defer gpa.free(sink_path);
+
+    const columns = [_][]const u8{"voltage"};
+    var sink: FileSink = try .init(gpa, std.testing.io, sink_path, &columns);
+    sink.deinit();
+    try std.testing.expectError(error.PathAlreadyExists, FileSink.init(gpa, std.testing.io, sink_path, &columns));
+
+    const file_data = try tmp.dir.readFileAlloc(std.testing.io, "data/sweep/samples.csv", gpa, .limited(1024));
+    defer gpa.free(file_data);
+    try std.testing.expectEqualStrings("\"voltage\"\n", file_data);
 }
 
 test "file sink leaves unrelated frame columns blank" {

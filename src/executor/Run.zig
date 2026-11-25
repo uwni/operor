@@ -4,6 +4,7 @@
 const Run = @This();
 
 const std = @import("std");
+const protocol = @import("protocol");
 const recipe_mod = @import("../recipe/root.zig");
 const visa = @import("../visa/root.zig");
 const Env = @import("Env.zig");
@@ -21,7 +22,8 @@ sink: event.EventSink,
 compiled: recipe_mod.PrecompiledRecipe,
 instruments: []session.InstrumentRuntime,
 ctx: session.Context,
-/// `pipeline.file_path` resolved against the recipe's directory.
+/// The data file: `pipeline.file_path` with its placeholders filled in,
+/// resolved against the recipe's directory. Null in dry runs.
 file_path: ?[]u8,
 pipeline: pipeline_mod.Runtime,
 /// Canonical names of the instruments claimed in `env.registry`. Owned.
@@ -37,8 +39,9 @@ done: std.Io.Event = .unset,
 err: ?anyerror = null,
 
 /// Prepares a run: loads VISA unless `spec.dry_run`, precompiles the recipe,
-/// opens its instruments and sets up the pipeline. Setup errors and recipe
-/// diagnostics are reported to `sink`, followed by `error.Diagnosed`.
+/// opens its instruments and sets up the pipeline, which creates the data
+/// file unless `spec.dry_run`. Setup errors and recipe diagnostics are
+/// reported to `sink`, followed by `error.Diagnosed`.
 pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink: event.EventSink) !*Run {
     const run = try allocator.create(Run);
     errdefer allocator.destroy(run);
@@ -71,11 +74,11 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
     errdefer run.ctx.deinit();
 
     var config = pipeline_mod.resolveConfig(&run.compiled.pipeline, &spec);
-    if (config.file_path) |path| {
-        run.file_path = try resolveConfiguredPath(allocator, spec.recipe_path, path);
-        config.file_path = run.file_path;
-    }
+    if (!spec.dry_run) if (config.file_path) |configured| {
+        run.file_path = try dataFilePath(allocator, env.io, &spec, configured);
+    };
     errdefer if (run.file_path) |path| allocator.free(path);
+    config.file_path = run.file_path;
 
     run.pipeline = try .init(allocator, env.io, config, run.frameColumns(), sink);
     run.sampler = .{
@@ -86,7 +89,7 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
         .pipeline_runtime = &run.pipeline,
         .dry_run = spec.dry_run,
     };
-    sink.emit(&.{ .plan = .{ .expected_iterations = run.compiled.expected_iterations } });
+    sink.emit(&.{ .plan = .{ .expected_iterations = run.compiled.expected_iterations, .data_file = run.file_path } });
     return run;
 }
 
@@ -332,6 +335,24 @@ fn closeInstruments(run: *Run) void {
     for (run.claims) |name| run.allocator.free(name);
     run.allocator.free(run.claims);
     run.claims = &.{};
+}
+
+/// `configured`, the recipe's `pipeline.file_path`, with the run's ID and
+/// the recipe's name in place of `{run}` and `{recipe}`, resolved against the
+/// recipe's directory. A run without an ID uses the time it is prepared,
+/// written the way run IDs begin.
+fn dataFilePath(allocator: std.mem.Allocator, io: std.Io, spec: *const session.RunSpec, configured: []const u8) ![]u8 {
+    var time_buffer: [32]u8 = undefined;
+    const run_id = spec.id orelse id: {
+        const now: protocol.Utc = .fromMilliseconds(std.Io.Clock.real.now(io).toMilliseconds());
+        break :id try std.mem.print(&time_buffer, "{f}", .{std.fmt.alt(now, .formatCompact)});
+    };
+    const expanded = try recipe_mod.data_file.expand(allocator, configured, .{
+        .run = run_id,
+        .recipe = std.fs.path.stem(spec.recipe_path),
+    });
+    defer allocator.free(expanded);
+    return resolveConfiguredPath(allocator, spec.recipe_path, expanded);
 }
 
 fn resolveConfiguredPath(allocator: std.mem.Allocator, recipe_path: []const u8, configured_path: []const u8) ![]u8 {

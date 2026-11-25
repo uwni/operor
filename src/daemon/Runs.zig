@@ -408,9 +408,7 @@ fn loadRecord(runs: *Runs, name: []const u8) !void {
 
 fn formatId(allocator: std.mem.Allocator, created_at: i64, number: u64) ![]u8 {
     const t: protocol.Utc = .fromMilliseconds(created_at);
-    return allocator.print("{d:0>4}{d:0>2}{d:0>2}-{d:0>2}{d:0>2}{d:0>2}-{d}", .{
-        t.year, t.month, t.day, t.hour, t.minute, t.second, number,
-    });
+    return allocator.print("{f}-{d}", .{ std.fmt.alt(t, .formatCompact), number });
 }
 
 test "run IDs are the UTC start time and a counter" {

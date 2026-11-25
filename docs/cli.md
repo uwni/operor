@@ -17,7 +17,8 @@ Command behavior:
 
 - `run` loads adapters, precompiles the recipe, and executes scheduled tasks.
 - `run --preview` validates the recipe, adapters, commands, variables, and pipeline configuration without instrument I/O.
-- `run --dry-run` renders commands and logs them instead of writing to the instrument.
+- `run --dry-run` renders commands and logs them instead of writing to the instrument, and writes no data file.
+- A run does not start when the file its recipe writes (`pipeline.file_path`) exists already. `{run}` in `file_path` gives each run a file of its own; see [the data file](recipes.md#the-data-file).
 - `repl` opens a prompt for sending commands to instruments by hand, through `operord` when it is running (see [REPL](repl.md)). Use `-r` to connect on startup, or discover instruments with `list` and `open` inside the REPL.
 - Press Ctrl-C during `run` to stop it gracefully: no new task or loop iteration starts, buffered frames are still written, and the summary is printed.
 

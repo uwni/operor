@@ -9,7 +9,12 @@ pub const RunSpec = struct {
     adapter_dir: []const u8,
     /// Path to the recipe document to execute.
     recipe_path: []const u8,
-    /// If true, rendered commands are reported instead of being sent to instruments.
+    /// The run's ID, which takes the place of `{run}` in
+    /// `pipeline.file_path`. Without one the run uses the time it is
+    /// prepared, as in "20261119-101530".
+    id: ?[]const u8 = null,
+    /// If true, rendered commands are reported instead of being sent to
+    /// instruments, and no data file is written.
     dry_run: bool = true,
     /// Optional runtime override for the ring buffer size.
     pipeline_buffer_size: ?usize = null,

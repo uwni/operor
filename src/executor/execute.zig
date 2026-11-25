@@ -74,7 +74,7 @@ test "executor execute dry run" {
     try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "frame buffer overflows: 0"));
 }
 
-test "executor pipeline creates csv frame sink during dry run" {
+test "a dry run sets the pipeline up but writes no data file" {
     const gpa = std.testing.allocator;
 
     var workspace: testing.TestWorkspace = .init(gpa);
@@ -118,13 +118,8 @@ test "executor pipeline creates csv frame sink during dry run" {
         .log = &out.writer,
     });
 
-    const file_data = try workspace.readFileAlloc(gpa, "recipes/samples.csv", 8 * 1024);
-    defer gpa.free(file_data);
-
-    // $ELAPSED_MS depends on how busy the machine is.
-    const header = "\"$ITER\",\"$TASK_IDX\",\"$ELAPSED_MS\"\n";
-    try std.testing.expect(std.mem.startsWith(u8, file_data, header ++ "\"0\",\"0\",\""));
-    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, file_data, "\n"));
+    try std.testing.expectError(error.FileNotFound, workspace.realpathAlloc("recipes/samples.csv"));
+    try std.testing.expect(!std.mem.containsAtLeast(u8, out.written(), 1, "Data file"));
     try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "[SUMMARY]"));
     try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "buffer capacity: 64"));
 }

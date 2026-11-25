@@ -23,4 +23,5 @@ test {
     std.testing.refAllDecls(@This());
     _ = @import("run_test.zig");
     _ = @import("cross_join_test.zig");
+    _ = @import("data_file_test.zig");
 }

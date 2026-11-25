@@ -5,6 +5,7 @@
 .{
     .plan = "[PLAN] Expected iterations: {[total]d}",
     .plan_unbounded = "[PLAN] Expected iterations: Unknown (running until manual stop or time limit)",
+    .plan_data_file = "[PLAN] Data file: {[path]s}",
     .task = "[task] {[name]s}",
     .dry_run = "[dry-run] {[adapter]s} -> {[command]s}",
     .buffer_usage_high = "[WARN] buffer usage high: {[percent]d}%",
@@ -18,6 +19,8 @@
     .visa_symbol_missing = "error: VISA library found but symbol '{[symbol]s}' is missing. Try reinstalling your VISA implementation.",
     .instrument_in_use = "error: cannot use instrument '{[instrument]s}' at '{[resource]s}': {[owner]s} is using it",
     .instrument_open = "error: cannot open instrument '{[instrument]s}' at '{[resource]s}': {[reason]s}",
+    .data_file_exists = "error: data file '{[path]s}' already exists. Delete it, or put {{run}} in the recipe's file_path to give each run a file of its own.",
+    .data_file = "error: cannot create data file '{[path]s}': {[err]s}",
     .file_sink_write_failed = "[ERROR] file sink write failed: {[err]s}",
     .teardown_step_failed = "[ERROR] teardown step {[step]d} failed: {[err]s}",
     .teardown_timed_out = "[ERROR] teardown took longer than {[limit_s]d} s; steps from {[step]d} on did not run",

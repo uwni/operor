@@ -36,12 +36,12 @@ pub fn unsubscribeFrames(run: *Run, subscription: *Subscription) void;
 
 | 事件 | 内容 | `operor run` 打印的文本 |
 |---|---|---|
-| `plan` | 预计迭代次数（可能未知）；运行准备好之后才发 | `[PLAN] Expected iterations: …` |
+| `plan` | 预计迭代次数（可能未知）和数据文件（可能没有）；运行准备好之后才发 | `[PLAN] Expected iterations: …`、`[PLAN] Data file: …` |
 | `task` | 任务序号和名字 | `[task] <name>` |
 | `dry_run` | 适配器名和渲染后的命令 | `[dry-run] psu.yaml -> VOLT 5,(@1,2)` |
 | `live` | 当前任务和 echo 变量的值 | 终端底部的实时显示区 |
 | `warning` | 缓冲区使用率过高、帧溢出、帧缓冲已满、事件丢失 | `[WARN] …`，有的附带 `[HINT] …` |
-| `setup_error` | 打不开适配器目录、加载不了 VISA、打不开仪器、仪器被别的运行或会话占用 | `error: …` |
+| `setup_error` | 打不开适配器目录、加载不了 VISA、打不开仪器、仪器被别的运行或会话占用、数据文件已存在或建不了 | `error: …` |
 | `diagnostic` | recipe 或适配器的问题（见 4.4） | `error: '<file>' …` |
 | `run_error` | 运行中的错误：文件 sink 写入失败、teardown 的步骤出错或超时 | `[ERROR] …` |
 | `summary` | 缓冲区容量、最大和当前使用量、溢出次数 | `[SUMMARY] …` |

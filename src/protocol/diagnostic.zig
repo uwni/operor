@@ -55,6 +55,9 @@ pub const Message = union(enum) {
     missing_pipeline,
     missing_record_config,
     invalid_pipeline_config,
+    /// `pipeline.file_path` has a name in braces other than `{run}` and
+    /// `{recipe}`; `placeholder` is it with its braces.
+    unknown_file_path_placeholder: struct { placeholder: []const u8 },
     nested_parallel_step,
     duplicate_parallel_instrument: struct { instrument: []const u8 },
     adapter_not_found,

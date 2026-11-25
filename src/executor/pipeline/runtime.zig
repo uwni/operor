@@ -41,6 +41,9 @@ pub const Runtime = struct {
     hub: ?*hub_mod.Hub = null,
     api_server: ?*api_server_mod.ApiServer = null,
 
+    /// Sets the pipeline up. A data file (`config.file_path`) that exists or
+    /// cannot be created is reported to `sink` as a `setup_error` event,
+    /// followed by `error.Diagnosed`.
     pub fn init(
         allocator: std.mem.Allocator,
         io: std.Io,
@@ -63,11 +66,6 @@ pub const Runtime = struct {
             .frame_queue = frame_queue,
         };
 
-        if (config.file_path) |path| {
-            runtime.file_sink = try sinks.FileSink.init(allocator, io, path, frame_columns);
-        }
-        errdefer if (runtime.file_sink) |*file_sink| file_sink.deinit();
-
         if (config.frame_subscriptions or config.api_port != null) {
             runtime.hub = try hub_mod.Hub.create(allocator, io, config.buffer_size);
         }
@@ -76,7 +74,20 @@ pub const Runtime = struct {
         if (config.api_port) |port| {
             runtime.api_server = try api_server_mod.ApiServer.init(allocator, io, port, runtime.hub.?, frame_columns);
         }
+        errdefer if (runtime.api_server) |srv| srv.deinit();
 
+        // Last, so that a pipeline that cannot be set up leaves no file
+        // behind that the next run would refuse to overwrite.
+        if (config.file_path) |path| {
+            runtime.file_sink = sinks.FileSink.init(allocator, io, path, frame_columns) catch |err| {
+                if (err == error.OutOfMemory) return error.OutOfMemory;
+                sink.emit(&.{ .setup_error = if (err == error.PathAlreadyExists)
+                    .{ .data_file_exists = .{ .path = path } }
+                else
+                    .{ .data_file = .{ .path = path, .err = @errorName(err) } } });
+                return error.Diagnosed;
+            };
+        }
         return runtime;
     }
 

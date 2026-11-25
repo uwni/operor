@@ -1,6 +1,7 @@
 # Measures the fake power supply at every combination of voltage and current
 # limit. With the fake VISA library (CONTRIBUTE.md) it runs without
-# instruments; each combination writes a row of cross_join_sweep.csv.
+# instruments; each combination writes a row of the run's file,
+# cross_join_sweep-<run ID>.csv.
 instruments:
   psu:
     adapter: fake_psu.yaml
@@ -12,7 +13,7 @@ vars:
   measured_current: 0.0
 pipeline:
   record: [voltage, current, measured_voltage, measured_current]
-  file_path: cross_join_sweep.csv
+  file_path: "{recipe}-{run}.csv"
 expected_iterations: 6
 tasks:
   - name: Setup

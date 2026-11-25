@@ -5,6 +5,7 @@ const testing = @import("../../testing.zig");
 const expr = @import("../../expr.zig");
 const precompilePath = @import("root.zig").precompilePath;
 const vendor_psu_adapter = @import("test_helpers.zig").vendor_psu_adapter;
+const expectPrecompileAnalysisFail = @import("test_helpers.zig").expectPrecompileAnalysisFail;
 
 test "precompile diagnostic for missing pipeline" {
     const gpa = std.testing.allocator;
@@ -289,4 +290,25 @@ test "precompile expands record all into explicit assign list" {
     try std.testing.expectEqual(expr.VariableBinding{ .builtin = .iter }, compiled.record_bindings[2]);
     try std.testing.expectEqual(expr.VariableBinding{ .builtin = .task_idx }, compiled.record_bindings[3]);
     try std.testing.expectEqual(expr.VariableBinding{ .builtin = .elapsed_ms }, compiled.record_bindings[4]);
+}
+
+test "precompile rejects file_path placeholders other than run and recipe" {
+    const gpa = std.testing.allocator;
+    var workspace: testing.TestWorkspace = .init(gpa);
+    defer workspace.deinit();
+    try workspace.makePath("adapters");
+    try workspace.writeFile("recipes/r.yaml",
+        \\instruments: {}
+        \\pipeline:
+        \\  record: all
+        \\  file_path: "data/{recipe}/{run}-{date}.csv"
+        \\tasks: []
+    );
+    const adapter_dir = try workspace.realpathAlloc("adapters");
+    defer gpa.free(adapter_dir);
+    const recipe_path = try workspace.realpathAlloc("recipes/r.yaml");
+    defer gpa.free(recipe_path);
+    try expectPrecompileAnalysisFail(gpa, adapter_dir, recipe_path, &.{
+        "pipeline file_path has unknown placeholder '\x1b[4m{date}\x1b[0m'; it can use {run} and {recipe}",
+    });
 }

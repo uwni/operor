@@ -7,6 +7,7 @@
     .missing_pipeline = "recipe is missing required 'pipeline' section",
     .missing_record_config = "pipeline is missing required 'record' field",
     .invalid_pipeline_config = "invalid pipeline configuration",
+    .unknown_file_path_placeholder = "pipeline file_path has unknown placeholder '{[placeholder]s}'; it can use {{run}} and {{recipe}}",
     .nested_parallel_step = "parallel steps cannot be nested",
     .duplicate_parallel_instrument = "parallel steps cannot use instrument '{[instrument]s}' more than once",
     .adapter_not_found = "adapter not found",

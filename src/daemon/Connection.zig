@@ -246,6 +246,7 @@ fn startRun(conn: *Connection, arena: std.mem.Allocator, params: api.run_start.P
         break :run Run.init(server.gpa, server.env, .{
             .adapter_dir = params.adapter_dir,
             .recipe_path = params.recipe,
+            .id = reservation.id,
             .dry_run = params.dry_run,
             .frame_subscriptions = true,
             .owner = try arena.print("run {s}", .{reservation.id}),

@@ -12,6 +12,8 @@ const texts: Texts = {
   },
   messages: {
     plan_unbounded: "[PLAN] Expected iterations: Unknown (running until manual stop or time limit)",
+    plan_data_file: "[PLAN] Data file: {[path]s}",
+    data_file_exists: "error: data file '{[path]s}' already exists. Delete it, or put {{run}} in the recipe's file_path to give each run a file of its own.",
     dry_run: "[dry-run] {[adapter]s} -> {[command]s}",
     summary_max_usage: "[SUMMARY] max buffer usage: {[used]d}/{[capacity]d} ({[percent]d}%)",
     instrument_open: "error: cannot open instrument '{[instrument]s}' at '{[resource]s}': {[reason]s}",
@@ -89,6 +91,16 @@ describe("events", () => {
       texts,
     );
     expect(line?.text).toBe("error: cannot open instrument 'psu' at 'GPIB0::5::INSTR': another program or VISA session is using it");
+  });
+
+  it("name the data file of a run, and the one it would not overwrite", () => {
+    expect(logLines({ type: "plan", data: { expected_iterations: null, data_file: "/data/sweep-1.csv" } }, texts).map((line) => line.text)).toEqual([
+      "[PLAN] Expected iterations: Unknown (running until manual stop or time limit)",
+      "[PLAN] Data file: /data/sweep-1.csv",
+    ]);
+    expect(logLines({ type: "setup_error", data: { kind: "data_file_exists", path: "/data/s.csv" } }, texts)).toEqual([
+      { level: "error", text: "error: data file '/data/s.csv' already exists. Delete it, or put {run} in the recipe's file_path to give each run a file of its own." },
+    ]);
   });
 
   it("show ? for a teardown limit that older records do not have", () => {

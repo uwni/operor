@@ -3,6 +3,7 @@ const config = @import("../config.zig");
 const diagnostic = @import("../../diagnostic.zig");
 const recipe_ir = @import("../compiled.zig");
 const expr = @import("../../expr.zig");
+const data_file = @import("../data_file.zig");
 const slot_map_mod = @import("slot_map.zig");
 
 const SlotMap = slot_map_mod.SlotMap;
@@ -117,10 +118,13 @@ pub fn validatePipelineConfig(cfg: *const recipe_ir.PipelineConfig, diag: diagno
     if (cfg.api_port) |port| {
         if (port == 0) has_error = true;
     }
-    if (!has_error) return;
+    if (has_error) try diag.add(.fatal, null, .{ .invalid_pipeline_config = {} });
 
-    try diag.add(.fatal, null, .{ .invalid_pipeline_config = {} });
-    return error.AnalysisFail;
+    if (cfg.file_path) |path| if (data_file.unknownPlaceholder(path)) |placeholder| {
+        try diag.add(.fatal, null, .{ .unknown_file_path_placeholder = .{ .placeholder = placeholder } });
+        has_error = true;
+    };
+    if (has_error) return error.AnalysisFail;
 }
 
 fn resolveColumnConfig(

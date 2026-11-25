@@ -30,6 +30,8 @@ pub const PrecompiledRecipe = recipe_ir.PrecompiledRecipe;
 
 /// Reports precompile diagnostics; see `diagnostic.Reporter`.
 pub const Reporter = diagnostic.Reporter;
+/// The placeholders `pipeline.file_path` may contain.
+pub const data_file = @import("data_file.zig");
 
 /// Opens an adapter directory, resolving relative paths against the current working directory.
 pub fn openAdapterDir(io: std.Io, path: []const u8) !std.Io.Dir {

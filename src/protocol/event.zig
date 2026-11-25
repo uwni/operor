@@ -69,6 +69,9 @@ pub const Event = union(enum) {
 pub const Plan = struct {
     /// Null when the run continues until it is stopped or reaches a time limit.
     expected_iterations: ?u64,
+    /// The file the run writes its frames to, `pipeline.file_path` with its
+    /// placeholders filled in. Null when the recipe has none and in dry runs.
+    data_file: ?[]const u8 = null,
 };
 
 pub const Task = struct {
@@ -118,6 +121,11 @@ pub const SetupError = union(enum) {
     /// An instrument of the recipe is used by another run or session of the
     /// same process, which `owner` names.
     instrument_in_use: struct { instrument: []const u8, resource: []const u8, owner: []const u8 },
+    /// The run's data file, `pipeline.file_path` with its placeholders filled
+    /// in, already exists. A run never overwrites one.
+    data_file_exists: struct { path: []const u8 },
+    /// The run's data file could not be created; `err` is the error name.
+    data_file: struct { path: []const u8, err: []const u8 },
 
     pub const serde = .{ .tag = .internal, .tag_field = "kind" };
 };
