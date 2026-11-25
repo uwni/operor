@@ -2,8 +2,9 @@
 //! and, after a restart, the runs that a previous operord recorded. Each run
 //! has a directory in the runs directory that holds its record: `run.json`,
 //! which is what `run.get` returns, written when the run starts and again
-//! when it ends, and `events.jsonl`, its event log (see `EventLog`). Records
-//! stay until a client removes them.
+//! when it ends, `events.jsonl`, its event log (see `EventLog`), and the
+//! recipe and adapters it was compiled from (see `Runs/snapshot.zig`).
+//! Records stay until a client removes them.
 const Runs = @This();
 
 const std = @import("std");
@@ -14,6 +15,7 @@ const pipeline = @import("../executor/pipeline/root.zig");
 const Activity = @import("Activity.zig");
 const EventLog = @import("EventLog.zig");
 const Record = @import("Runs/Record.zig");
+const snapshot = @import("Runs/snapshot.zig");
 
 const api = protocol.api;
 
@@ -110,10 +112,11 @@ pub fn unreserve(runs: *Runs, reservation: Reservation) void {
     runs.gpa.free(reservation.id);
 }
 
-/// Lists a prepared run under its reservation, writes its record and starts
-/// persisting `log`, which must be the run's sink. On success, takes
-/// ownership of `reservation`, `run` and `log`, and returns the record with
-/// a reference for the caller.
+/// Lists a prepared run under its reservation, keeps the recipe and adapters
+/// it was compiled from, writes its record and starts persisting `log`,
+/// which must be the run's sink. On success, takes ownership of
+/// `reservation`, `run` and `log`, and returns the record with a reference
+/// for the caller.
 pub fn add(runs: *Runs, reservation: Reservation, run: *Run, log: *EventLog, spec: api.run_start.Params) !*Record {
     const record = try runs.gpa.create(Record);
     errdefer runs.gpa.destroy(record);
@@ -125,6 +128,7 @@ pub fn add(runs: *Runs, reservation: Reservation, run: *Run, log: *EventLog, spe
         .adapter_dir = "",
         .recipe = "",
         .dry_run = spec.dry_run,
+        .files = &.{},
         .created_at = reservation.created_at,
         .run = run,
         .log = log,
@@ -134,6 +138,11 @@ pub fn add(runs: *Runs, reservation: Reservation, run: *Run, log: *EventLog, spe
     record.adapter_dir = try arena.dupe(u8, spec.adapter_dir);
     record.recipe = try arena.dupe(u8, spec.recipe);
     record.id = try arena.dupe(u8, reservation.id);
+    {
+        var run_dir = try runs.dir.openDir(runs.io, record.id, .{});
+        defer run_dir.close(runs.io);
+        record.files = try snapshot.write(arena, runs.io, run_dir, spec.recipe, &run.compiled);
+    }
 
     try log.persist(runs.dir, record.id);
     {
@@ -181,6 +190,14 @@ pub fn cancel(runs: *Runs, record: *Record) void {
     const before = run.status();
     run.cancel();
     if (run.status() != before) runs.changed(record.id);
+}
+
+/// Reads `name`, one of the files kept with the run, into `arena`. A name
+/// that `record.files` does not list is `error.FileNotFound`.
+pub fn readFile(runs: *Runs, arena: std.mem.Allocator, record: *const Record, name: []const u8) ![]u8 {
+    var run_dir = try runs.dir.openDir(runs.io, record.id, .{});
+    defer run_dir.close(runs.io);
+    return snapshot.read(arena, runs.io, run_dir, record.files, name);
 }
 
 /// Returns the run with a reference for the caller, or null.
@@ -397,6 +414,7 @@ fn loadRecord(runs: *Runs, name: []const u8) !void {
         .adapter_dir = result.run.adapter_dir,
         .recipe = result.run.recipe,
         .dry_run = result.run.dry_run,
+        .files = result.files,
         .created_at = result.run.created_at,
         .run = null,
         .log = log,

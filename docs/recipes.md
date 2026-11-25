@@ -233,4 +233,4 @@ Notes:
 - A dry run writes no data file.
 - YAML reads a value that starts with `{` as a mapping, so quote it: `file_path: "{recipe}-{run}.csv"`.
 
-The run's first lines name the file (`[PLAN] Data file: ...`).
+The run's first lines name the file (`[PLAN] Data file: ...`). In `operord`, the run's record also keeps the recipe and adapters as they were compiled for it; see `run.get` and `run.file` in [the protocol](daemon/protocol.md).

@@ -134,6 +134,7 @@ fn call(conn: *Connection, comptime method: api.Method, arena: std.mem.Allocator
         .@"run.subscribe" => subscriptions_mod.subscribe(conn, arena, params),
         .@"run.unsubscribe" => subscriptions_mod.unsubscribe(conn, params),
         .@"run.remove" => conn.removeRun(arena, params),
+        .@"run.file" => conn.readRunFile(arena, params),
         .@"runs.subscribe" => subscriptions_mod.followRuns(conn, arena),
         .@"session.open" => sessions_mod.openSession(conn, arena, params),
         .@"session.close" => sessions_mod.closeSession(conn, arena, params),
@@ -293,6 +294,16 @@ fn removeRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef) !a
         else => |e| return e,
     };
     return .{ .result = .{} };
+}
+
+fn readRunFile(conn: *Connection, arena: std.mem.Allocator, params: api.run_file.Params) !api.Reply(.@"run.file") {
+    const record = conn.server.runs.get(params.run) orelse return .{ .failure = try runNotFound(arena, params.run) };
+    defer record.release();
+    const bytes = conn.server.runs.readFile(arena, record, params.name) catch |err| switch (err) {
+        error.FileNotFound => return .{ .failure = .{ .code = .invalid_params, .message = try arena.print("run '{s}' keeps no file '{s}'", .{ params.run, params.name }) } },
+        else => |e| return e,
+    };
+    return .{ .result = .{ .data = try .encode(arena, bytes) } };
 }
 
 /// Writes one message and flushes it.

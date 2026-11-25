@@ -64,10 +64,11 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 | `recipe.preview` | `adapter_dir`、`recipe`、`source`（可选） | `text`、`events` | 对应 `operor run --preview`；给出 `source` 时编译这段内容而不读文件，`recipe` 仍用来解析相对路径和标注诊断，编辑器用它检查还没保存的内容；`events` 是预编译时的警告 |
 | `run.start` | `adapter_dir`、`recipe`、`dry_run`（默认 false） | `run` | 准备失败时返回 `setup_failed`，原因在 `error.data.events`。数据文件（`file_path` 填好占位符后）已经存在时是 `setup_error` 的 `data_file_exists`（`path`），建不了时是 `data_file`（`path`、`err`）；运行绝不覆盖数据文件 |
 | `run.list` | — | `runs` | 每项是 `id`、`status`、`adapter_dir`、`recipe`、`dry_run`、`created_at`、`finished_at`、`err` |
-| `run.get` | `run` | `run`、`columns`、`frame_count`、`latest_frame`、`summary` | `summary` 在运行结束后才有 |
+| `run.get` | `run` | `run`、`columns`、`frame_count`、`latest_frame`、`summary`、`data_file`、`files` | `summary` 在运行结束后才有。`data_file` 是运行写帧的文件，dry run 和没有 `file_path` 的 recipe 为 null。`files` 是运行目录里留存的文件名：`recipe/<文件名>` 和每个用到的 adapter 的 `adapters/<文件名>`（见 5.4）；在有这两个字段之前记录的运行没有它们 |
 | `run.cancel` | `run` | `{}` | 幂等 |
 | `run.subscribe` | `run`、`from_seq`（默认 1）、`frames`（默认 false） | `seq` | 之后推送 `run.event`；`frames` 为 true 时还推送 `run.frames`。同一连接重复订阅返回 `already_subscribed` |
 | `run.unsubscribe` | `run` | `{}` | 没订阅也不报错；连接断开时自动取消 |
+| `run.file` | `run`、`name` | `data` | 读 `run.get` 的 `files` 里列出的一个文件，`data` 同会话的 `data`（见下）；别的名字返回 `invalid_params` |
 | `run.remove` | `run` | `{}` | 只能删除已结束的运行，否则返回 `run_active`；同时删除它在磁盘上的记录。运行刚停下、还在记录结果时，等记录完再删，所以客户端看到最终状态后马上删除也不会失败 |
 | `runs.subscribe` | — | `runs` | 和 `run.list` 的返回相同。之后有运行新增或状态改变时推送 `run.updated`，删除时推送 `run.removed`；连接断开时取消。响应总是先于第一条通知，列表之后的变化都会推送；同一个运行连续变化几次时，可能只推送最后的状态。同一连接重复订阅返回 `already_subscribed`。结果太长、发不出去时（见 5.2），订阅随之取消 |
 | `session.open` | `resource`、`adapter_dir` 和 `adapter`（可选） | `session` | 打开交互会话（第 7 节）：先占用仪器，再加 VISA 独占锁。仪器被运行或别的会话占用时返回 `instrument_in_use`，打不开（包括被别的程序锁住）时返回 `instrument_error`，加载不了 VISA 时返回 `setup_failed`。带 adapter（`adapter_dir` 里的文件名，同 recipe 的 `adapter`）时按它的 `instrument` 设置终止符、超时等，之后可以 `session.call`；adapter 加载不了时返回 `setup_failed`。会话属于这个连接，连接断开时自动关闭 |
@@ -103,6 +104,7 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 - 每个订阅有一个推送任务，它用自己的文件句柄、按自己的进度读事件日志，只读到已经完整写入的行为止，所以读得慢的客户端只是落后，不会丢事件，也不影响运行和其他客户端。文件里的行原样拼进通知（`rpc.notificationStart`），不再解析和重新编码。
 - 数据帧只推送实时数据，不回放。完整数据在文件 sink（`file_path`）里。客户端重连后先用 `run.get` 拿最新一帧作为快照。帧推送使用 4.5 的订阅，客户端读得太慢时丢帧，丢了多少在 `dropped` 里。
 - `runs/<id>/run.json` 就是 `run.get` 的返回值：运行开始时写一次，结束时再写一次，每次整份替换（`createFileAtomic`），不会留下写了一半的文件。
+- 运行准备好之后、写 `run.json` 之前，operord 把编译这次运行用的 recipe 和 adapter 原文存进运行目录：`runs/<id>/recipe/<文件名>`、`runs/<id>/adapters/<文件名>`（`src/daemon/Runs/snapshot.zig`）。原文来自预编译读到的那一份（`PrecompiledRecipe.source` 和 `adapter_sources`，只含用到的 adapter），所以就是这次运行编译的内容，之后改了 recipe 或 adapter 也看得到运行当时用的是什么。文件名列在 `run.json` 的 `files` 里，operord 重启后也在；`run.file` 只读这些文件。adapter 的文件名相同时只留第一个。
 - 运行记录一直保留，直到客户端用 `run.remove`（`operor rm`）删除；operord 退出后也还在。operord 启动时读回 `runs/` 里的全部记录，`ps`、`attach`、`run.get` 都能看到。测量数据（`file_path`）不属于运行记录，operord 从不删除。
 - `run.json` 里的状态还没结束，说明上一个 operord 在运行途中停掉了（崩溃、被 kill、断电，或关闭时 30 秒内没停下）。这样的运行读回时记为 `failed`，错误名 `OperordExited`，结束时间取事件日志最后一次写入的时间；事件日志里写了一半的最后一行被截掉，末尾补上这个终态，所以 attach 照样能正常结束。
 - 运行 ID 的序号每个 operord 从 1 开始，和已有记录重名时跳过（创建目录失败即重名）。

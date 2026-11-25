@@ -35,14 +35,14 @@ pub fn parseAdapterInDir(
     errdefer adapter_arena.deinit();
     const alloc = adapter_arena.allocator();
 
-    const parsed = doc_parse.parseFileInDir(AdapterDoc, alloc, io, dir, file_name, max_adapter_file_size) catch |err| {
+    const document = doc_parse.readFileInDir(AdapterDoc, alloc, io, dir, file_name, max_adapter_file_size) catch |err| {
         const message = documentMessage(err) orelse return @as(anyerror!Adapter, err);
         try failDocument(reporter, file_name, message);
         return error.AnalysisFail;
     };
     const path = try dir.realPathFileAlloc(io, file_name, alloc);
 
-    return buildAdapter(&adapter_arena, parsed, path, reporter);
+    return buildAdapter(&adapter_arena, document, path, reporter);
 }
 
 fn documentMessage(err: anyerror) ?diagnostic.Message {
@@ -66,11 +66,12 @@ fn failDocument(reporter: diagnostic.Reporter, file_name: []const u8, message: d
 
 fn buildAdapter(
     adapter_arena: *std.heap.ArenaAllocator,
-    parsed: AdapterDoc,
+    document: doc_parse.Document(AdapterDoc),
     path: []const u8,
     reporter: diagnostic.Reporter,
 ) !Adapter {
     const alloc = adapter_arena.allocator();
+    const parsed = document.value;
 
     var commands: std.array_hash_map.String(schema.Command) = .empty;
     var it = parsed.commands.iterator();
@@ -89,6 +90,7 @@ fn buildAdapter(
     return Adapter{
         .arena = adapter_arena.*,
         .path = path,
+        .source = document.source,
         .meta = parsed.metadata,
         .instrument = inst,
         .commands = commands,
@@ -264,9 +266,10 @@ fn parseTestYaml(allocator: std.mem.Allocator, content: []const u8) !Adapter {
     const alloc = adapter_arena.allocator();
     var diagnostics = diagnostic.Diagnostics.init(null, "<test>");
 
-    const parsed = try doc_parse.parseByFormat(AdapterDoc, .yaml, alloc, content);
+    const source = try alloc.dupe(u8, content);
+    const document: doc_parse.Document(AdapterDoc) = .{ .source = source, .value = try doc_parse.parseByFormat(AdapterDoc, .yaml, alloc, source) };
 
-    return buildAdapter(&adapter_arena, parsed, try alloc.dupe(u8, "<test>"), diagnostics.reporter().withContext(.{ .adapter_name = "<test>" }));
+    return buildAdapter(&adapter_arena, document, try alloc.dupe(u8, "<test>"), diagnostics.reporter().withContext(.{ .adapter_name = "<test>" }));
 }
 
 test "parse adapter result owns document data independent of diagnostics" {

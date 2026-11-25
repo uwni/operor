@@ -51,10 +51,11 @@ pub fn precompileWithReporter(
 
     var recipe_parse_arena: std.heap.ArenaAllocator = .init(precompile_allocator);
 
-    const recipe_cfg = parseRecipe(recipe_parse_arena.allocator(), io, recipe_path, source) catch |err| {
+    const recipe_doc = parseRecipe(recipe_parse_arena.allocator(), io, recipe_path, source) catch |err| {
         try addDocumentError(reporter, err, .{});
         return error.AnalysisFail;
     };
+    const recipe_cfg = recipe_doc.value;
 
     if (recipe_cfg.pipeline == null) {
         return @as(diagnostic.Error!recipe_ir.PrecompiledRecipe, reporter.fail(null, .{ .missing_pipeline = {} }));
@@ -64,16 +65,14 @@ pub fn precompileWithReporter(
 
     var loaded_adapters = try loadAdapters(adapter_cache_arena.allocator(), io, &recipe_cfg, adapter_dir, reporter);
 
-    const compiled = try precompileInternal(gpa, precompile_allocator, &recipe_cfg, &loaded_adapters, reporter);
-
-    return compiled;
+    return precompileInternal(gpa, precompile_allocator, &recipe_cfg, recipe_doc.source, &loaded_adapters, reporter);
 }
 
-fn parseRecipe(arena: std.mem.Allocator, io: std.Io, recipe_path: []const u8, source: ?[]const u8) !config.RecipeConfig {
-    const text = source orelse return doc_parse.parseFilePath(config.RecipeConfig, arena, io, recipe_path, max_recipe_size);
+fn parseRecipe(arena: std.mem.Allocator, io: std.Io, recipe_path: []const u8, source: ?[]const u8) !doc_parse.Document(config.RecipeConfig) {
+    const text = source orelse return doc_parse.readFileInDir(config.RecipeConfig, arena, io, .cwd(), recipe_path, max_recipe_size);
     if (text.len > max_recipe_size) return error.StreamTooLong;
     const format = doc_parse.detectFormat(recipe_path) orelse return error.UnsupportedFormat;
-    return doc_parse.parseByFormat(config.RecipeConfig, format, arena, text);
+    return .{ .source = text, .value = try doc_parse.parseByFormat(config.RecipeConfig, format, arena, text) };
 }
 
 /// Converts a parsed recipe document into the arena-owned runtime form used by preview and execution.
@@ -98,6 +97,7 @@ fn precompileInternal(
     gpa: std.mem.Allocator,
     scratch_alloc: std.mem.Allocator,
     recipe: *const config.RecipeConfig,
+    recipe_source: []const u8,
     loaded_adapters: *const std.StringHashMap(Adapter),
     reporter: diagnostic.Reporter,
 ) !recipe_ir.PrecompiledRecipe {
@@ -143,7 +143,9 @@ fn precompileInternal(
 
     return .{
         .arena = result_arena,
+        .source = try arena.dupe(u8, recipe_source),
         .instruments = precompiled_instruments,
+        .adapter_sources = try adapterSources(arena, &precompiled_instruments, loaded_adapters),
         .tasks = tasks.?,
         .teardown = teardown.?,
         .pipeline = record_resolution.pipeline,
@@ -155,6 +157,21 @@ fn precompileInternal(
         .initial_values = slot_map.varInitialValues(),
         .list_slot_capacities = slot_map.list_slot_capacities,
     };
+}
+
+/// The text of each adapter that `instruments` use, by adapter name, in the
+/// order of the first instrument that uses it.
+fn adapterSources(
+    arena: std.mem.Allocator,
+    instruments: *const std.StringArrayHashMapUnmanaged(recipe_ir.PrecompiledInstrument),
+    loaded_adapters: *const std.StringHashMap(Adapter),
+) !std.StringArrayHashMapUnmanaged([]const u8) {
+    var sources: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    for (instruments.values()) |instrument| {
+        const entry = try sources.getOrPut(arena, instrument.adapter_name);
+        if (!entry.found_existing) entry.value_ptr.* = try arena.dupe(u8, loaded_adapters.getPtr(instrument.adapter_name).?.source);
+    }
+    return sources;
 }
 
 fn addDocumentError(diag: diagnostic.Reporter, err: anyerror, context: diagnostic.Context) !void {

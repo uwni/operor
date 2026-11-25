@@ -386,7 +386,12 @@ pub const ColumnConfig = union(enum) {
 /// Owns arena-backed data and should have a single logical owner until `deinit`.
 pub const PrecompiledRecipe = struct {
     arena: std.heap.ArenaAllocator,
+    /// The recipe's text, as it was compiled.
+    source: []const u8,
     instruments: std.StringArrayHashMapUnmanaged(PrecompiledInstrument),
+    /// The text of each adapter the instruments use, as it was compiled, by
+    /// adapter name, in the order of the first instrument that uses it.
+    adapter_sources: std.StringArrayHashMapUnmanaged([]const u8),
     tasks: []Task,
     /// Steps that run after the tasks, however they ended.
     teardown: []Step,

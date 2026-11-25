@@ -8,6 +8,8 @@ const Adapter = @This();
 
 arena: std.heap.ArenaAllocator,
 path: []const u8,
+/// The document's text, as it was read.
+source: []const u8,
 meta: schema.AdapterMeta,
 instrument: schema.InstrumentSpec,
 /// In the order the adapter declares them.

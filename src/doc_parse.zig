@@ -30,26 +30,21 @@ pub fn parseByFormat(comptime T: type, format: DocFormat, allocator: std.mem.All
     };
 }
 
-/// Convenience wrapper for callers that only have a filesystem path.
-/// Caller owns the returned value and is responsible for freeing any allocated memory if T contains owned data.
-pub fn parseFilePath(comptime T: type, allocator: std.mem.Allocator, io: std.Io, path: []const u8, max_bytes: usize) !T {
-    const format = detectFormat(path) orelse return error.UnsupportedFormat;
-
-    const content = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_bytes));
-    defer allocator.free(content);
-
-    return parseByFormat(T, format, allocator, content);
+/// A document and the text it was parsed from.
+pub fn Document(comptime T: type) type {
+    return struct {
+        source: []const u8,
+        value: T,
+    };
 }
 
-/// Convenience wrapper for callers that already have an open directory handle.
-/// Caller owns the returned value and is responsible for freeing any allocated memory if T contains owned data.
-pub fn parseFileInDir(comptime T: type, allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, file_name: []const u8, max_bytes: usize) !T {
-    const format = detectFormat(file_name) orelse return error.UnsupportedFormat;
-
-    const content = try dir.readFileAlloc(io, file_name, allocator, .limited(max_bytes));
-    defer allocator.free(content);
-
-    return parseByFormat(T, format, allocator, content);
+/// Reads `path`, relative to `dir` or absolute, and parses it in the format
+/// its extension names. The text stays allocated in `allocator` with the
+/// value, so it should be an arena.
+pub fn readFileInDir(comptime T: type, allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const u8, max_bytes: usize) !Document(T) {
+    const format = detectFormat(path) orelse return error.UnsupportedFormat;
+    const source = try dir.readFileAlloc(io, path, allocator, .limited(max_bytes));
+    return .{ .source = source, .value = try parseByFormat(T, format, allocator, source) };
 }
 
 test "parse by format from yaml content" {
@@ -66,32 +61,7 @@ test "parse by format from yaml content" {
     try std.testing.expectEqualStrings("psu", parsed.name);
 }
 
-test "parse file path opens file directly" {
-    const Parsed = struct {
-        name: []const u8,
-    };
-
-    const gpa = std.testing.allocator;
-    const testing = @import("testing.zig");
-
-    var workspace: testing.TestWorkspace = .init(gpa);
-    defer workspace.deinit();
-
-    try workspace.writeFile("misc/config_psu.yaml",
-        \\name: psu
-    );
-
-    const path = try workspace.realpathAlloc("misc/config_psu.yaml");
-    defer gpa.free(path);
-
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
-
-    const parsed = try parseFilePath(Parsed, arena.allocator(), std.testing.io, path, 1024);
-    try std.testing.expectEqualStrings("psu", parsed.name);
-}
-
-test "parse file in dir opens file directly" {
+test "documents are read from a directory or an absolute path, with their text" {
     const Parsed = struct {
         name: []const u8,
     };
@@ -108,13 +78,18 @@ test "parse file in dir opens file directly" {
 
     const misc_dir_path = try workspace.realpathAlloc("misc");
     defer gpa.free(misc_dir_path);
-
     var misc_dir = try std.Io.Dir.openDirAbsolute(std.testing.io, misc_dir_path, .{});
     defer misc_dir.close(std.testing.io);
+    const path = try workspace.realpathAlloc("misc/config_psu.yaml");
+    defer gpa.free(path);
 
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
 
-    const parsed = try parseFileInDir(Parsed, arena.allocator(), std.testing.io, misc_dir, "config_psu.yaml", 1024);
-    try std.testing.expectEqualStrings("psu", parsed.name);
+    const in_dir = try readFileInDir(Parsed, arena.allocator(), std.testing.io, misc_dir, "config_psu.yaml", 1024);
+    try std.testing.expectEqualStrings("psu", in_dir.value.name);
+    try std.testing.expectEqualStrings("name: psu", in_dir.source);
+    const absolute = try readFileInDir(Parsed, arena.allocator(), std.testing.io, .cwd(), path, 1024);
+    try std.testing.expectEqualStrings("psu", absolute.value.name);
+    try std.testing.expectError(error.UnsupportedFormat, readFileInDir(Parsed, arena.allocator(), std.testing.io, misc_dir, "config_psu.txt", 1024));
 }

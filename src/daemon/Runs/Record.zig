@@ -21,6 +21,8 @@ id: []const u8,
 adapter_dir: []const u8,
 recipe: []const u8,
 dry_run: bool,
+/// The files kept in the run's directory (see `snapshot.zig`).
+files: []const []const u8,
 /// Milliseconds since the Unix epoch.
 created_at: i64,
 /// The run while this operord runs it; null for a run found on disk.
@@ -112,6 +114,8 @@ pub fn liveResult(record: *Record, allocator: std.mem.Allocator) !api.run_get.Re
         .frame_count = run.frameCount(),
         .latest_frame = if (latest) |*frame| try Runs.apiFrame(allocator, columns, frame) else null,
         .summary = record.log.lastSummary(),
+        .data_file = try protocol.value.clone(?[]const u8, allocator, run.file_path),
+        .files = try protocol.value.clone([]const []const u8, allocator, record.files),
     };
 }
 

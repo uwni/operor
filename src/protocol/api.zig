@@ -25,6 +25,7 @@ pub const Method = enum {
     @"run.subscribe",
     @"run.unsubscribe",
     @"run.remove",
+    @"run.file",
     @"runs.subscribe",
     @"session.open",
     @"session.close",
@@ -68,6 +69,7 @@ pub const Method = enum {
             .@"run.get" => run_get,
             .@"run.cancel", .@"run.unsubscribe", .@"run.remove" => run_action,
             .@"run.subscribe" => run_subscribe,
+            .@"run.file" => run_file,
             .@"runs.subscribe" => runs_subscribe,
             .@"session.open" => session_open,
             .@"session.close" => session_close,
@@ -271,6 +273,24 @@ pub const run_get = struct {
         latest_frame: ?Frame,
         /// Set once the run has finished.
         summary: ?event.Summary,
+        /// The file the run writes its frames to; null when it writes none.
+        data_file: ?[]const u8 = null,
+        /// The files kept with the run, which `run.file` reads: the recipe
+        /// as `recipe/<file name>` and the adapters it uses as
+        /// `adapters/<file name>`, as they were compiled for the run.
+        files: []const []const u8 = &.{},
+    };
+};
+
+/// Reads one of the files that `run.get` lists in `files`; another name
+/// fails with `invalid_params`.
+pub const run_file = struct {
+    pub const Params = struct {
+        run: []const u8,
+        name: []const u8,
+    };
+    pub const Result = struct {
+        data: Data,
     };
 };
 

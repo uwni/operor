@@ -20,6 +20,7 @@ export interface Methods {
   "run.subscribe": { params: RunSubscribeParams; result: RunSubscribeResult };
   "run.unsubscribe": { params: RunRef; result: Empty };
   "run.remove": { params: RunRef; result: Empty };
+  "run.file": { params: RunFileParams; result: RunFileResult };
   "runs.subscribe": { params: Empty; result: RunListResult };
   "session.open": { params: SessionOpenParams; result: SessionRef };
   "session.close": { params: SessionRef; result: Empty };
@@ -360,6 +361,8 @@ export interface RunGetResult {
   frame_count: number;
   latest_frame: Frame | null;
   summary: Summary | null;
+  data_file?: string | null;
+  files?: string[];
 }
 
 export interface Frame {
@@ -380,6 +383,19 @@ export interface RunSubscribeParams {
 export interface RunSubscribeResult {
   seq: number;
 }
+
+export interface RunFileParams {
+  run: string;
+  name: string;
+}
+
+export interface RunFileResult {
+  data: Data;
+}
+
+export type Data =
+  | { "text": string }
+  | { "base64": string };
 
 export interface SessionOpenParams {
   resource: string;
@@ -408,10 +424,6 @@ export interface SessionWriteParams {
   session: number;
   data: Data;
 }
-
-export type Data =
-  | { "text": string }
-  | { "base64": string };
 
 export interface Response {
   data: Data;
