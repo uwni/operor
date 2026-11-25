@@ -257,16 +257,81 @@ pub const Event = union(enum) {
     none,
 };
 
-/// Read the next terminal input event from `file`.
-pub fn nextEvent(file: std.Io.File) !Event {
-    if (is_windows) {
-        return nextEventWindows(file);
-    } else {
-        return nextEventPosix(file);
-    }
+/// Reads the next key from `reader`, which has the bytes a terminal sends
+/// for keys: UTF-8 text, control characters and VT escape sequences, as a
+/// POSIX terminal in raw mode or the web UI's terminal sends them. Returns
+/// null at the end of the input.
+pub fn readKey(reader: *std.Io.Reader) std.Io.Reader.Error!?Event {
+    const c0 = reader.takeByte() catch |err| switch (err) {
+        error.EndOfStream => return null,
+        error.ReadFailed => |e| return e,
+    };
+    return switch (c0) {
+        '\x1b' => try readEscape(reader),
+        '\r', '\n' => .{ .key = .{ .code = .enter } },
+        '\t' => .{ .key = .{ .code = .tab } },
+        8, 127 => .{ .key = .{ .code = .backspace } },
+        1...7, 11...12, 14...26 => |c| .{ .key = .{ .mods = .{ .ctrl = true }, .code = .{ .char = c + 'a' - 1 } } },
+        else => |first| try readCodepoint(reader, first),
+    };
 }
 
-fn nextEventWindows(file: std.Io.File) !Event {
+/// The rest of a key that starts with ESC. A terminal sends the bytes of an
+/// escape sequence together, so an ESC with nothing after it is the Esc key.
+fn readEscape(reader: *std.Io.Reader) std.Io.Reader.Error!Event {
+    if (reader.bufferedLen() == 0) return .{ .key = .{ .code = .esc } };
+    const introducer = try takeKeyByte(reader) orelse return .none;
+    const final = try takeKeyByte(reader) orelse return .none;
+    const code: KeyCode = switch (introducer) {
+        '[' => switch (final) {
+            'A' => .up,
+            'B' => .down,
+            'C' => .right,
+            'D' => .left,
+            'H' => .home,
+            'F' => .end,
+            '1', '3', '4' => code: {
+                if (try takeKeyByte(reader) != '~') return .none;
+                break :code switch (final) {
+                    '1' => .home,
+                    '3' => .delete,
+                    '4' => .end,
+                    else => unreachable,
+                };
+            },
+            else => return .none,
+        },
+        'O' => switch (final) {
+            'H' => .home,
+            'F' => .end,
+            else => return .none,
+        },
+        else => return .none,
+    };
+    return .{ .key = .{ .code = code } };
+}
+
+/// A character whose UTF-8 encoding starts with `first`; not one when the
+/// bytes are not UTF-8.
+fn readCodepoint(reader: *std.Io.Reader, first: u8) std.Io.Reader.Error!Event {
+    const len = std.unicode.utf8ByteSequenceLength(first) catch return .none;
+    var bytes: [4]u8 = undefined;
+    bytes[0] = first;
+    for (bytes[1..len]) |*byte| byte.* = try takeKeyByte(reader) orelse return .none;
+    const codepoint = std.unicode.utf8Decode(bytes[0..len]) catch return .none;
+    return .{ .key = .{ .code = .{ .char = codepoint } } };
+}
+
+/// The next byte of a key; null when the input ends in the middle of it.
+fn takeKeyByte(reader: *std.Io.Reader) std.Io.Reader.Error!?u8 {
+    return reader.takeByte() catch |err| switch (err) {
+        error.EndOfStream => null,
+        error.ReadFailed => |e| e,
+    };
+}
+
+/// Reads the next key from the console of Windows, as console events.
+pub fn readConsoleKey(file: std.Io.File) Event {
     while (true) {
         var record: [1]INPUT_RECORD = undefined;
         var count: u32 = 0;
@@ -302,86 +367,28 @@ fn nextEventWindows(file: std.Io.File) !Event {
     }
 }
 
-fn nextEventPosix(file: std.Io.File) !Event {
-    const c0 = readByte(file.handle) orelse return .none;
+test "keys are read from the bytes a terminal sends" {
+    var reader: std.Io.Reader = .fixed("a\xc3\xa9\x1b[A\x1b[3~\x1bOF\r\x7f\x08\x01\x0b\t\x1b[Z\xff");
+    const expected = [_]Event{
+        .{ .key = .{ .code = .{ .char = 'a' } } },
+        .{ .key = .{ .code = .{ .char = 0xe9 } } },
+        .{ .key = .{ .code = .up } },
+        .{ .key = .{ .code = .delete } },
+        .{ .key = .{ .code = .end } },
+        .{ .key = .{ .code = .enter } },
+        .{ .key = .{ .code = .backspace } },
+        .{ .key = .{ .code = .backspace } },
+        .{ .key = .{ .mods = .{ .ctrl = true }, .code = .{ .char = 'a' } } },
+        .{ .key = .{ .mods = .{ .ctrl = true }, .code = .{ .char = 'k' } } },
+        .{ .key = .{ .code = .tab } },
+        // A sequence it does not know, and a byte that does not start UTF-8.
+        .none,
+        .none,
+    };
+    for (expected) |event| try std.testing.expectEqualDeep(@as(?Event, event), try readKey(&reader));
+    try std.testing.expectEqual(@as(?Event, null), try readKey(&reader));
 
-    switch (c0) {
-        '\x1b' => return parseEscape(file.handle),
-        '\r', '\n' => return Event{ .key = .{ .code = .enter } },
-        '\t' => return Event{ .key = .{ .code = .tab } },
-        127 => return Event{ .key = .{ .code = .backspace } },
-        1...8, 11...12, 14...26 => |c| return Event{ .key = .{ .mods = .{ .ctrl = true }, .code = .{ .char = c + 'a' - 1 } } },
-        else => |c0_byte| {
-            const cp = decodeUtf8(file.handle, c0_byte) orelse return .none;
-            return Event{ .key = .{ .code = .{ .char = cp } } };
-        },
-    }
-}
-
-/// Decode a UTF-8 codepoint starting with `first`. Reads continuation bytes from `fd`.
-fn decodeUtf8(fd: posix.fd_t, first: u8) ?u21 {
-    const len = std.unicode.utf8ByteSequenceLength(first) catch return null;
-    if (len == 1) return first;
-
-    var buf: [4]u8 = undefined;
-    buf[0] = first;
-    for (1..len) |i| {
-        buf[i] = readByte(fd) orelse return null;
-    }
-
-    return std.unicode.utf8Decode(buf[0..len]) catch null;
-}
-
-fn readByte(fd: posix.fd_t) ?u8 {
-    var buf: [1]u8 = undefined;
-    const n = posix.read(fd, &buf) catch return null;
-    if (n == 0) return null;
-    return buf[0];
-}
-
-fn parseEscape(fd: posix.fd_t) Event {
-    if (!hasData(fd)) return Event{ .key = .{ .code = .esc } };
-
-    const c1 = readByte(fd) orelse return Event{ .key = .{ .code = .esc } };
-
-    if (c1 == '[') {
-        const c2 = readByte(fd) orelse return .none;
-        switch (c2) {
-            'A' => return Event{ .key = .{ .code = .up } },
-            'B' => return Event{ .key = .{ .code = .down } },
-            'C' => return Event{ .key = .{ .code = .right } },
-            'D' => return Event{ .key = .{ .code = .left } },
-            'H' => return Event{ .key = .{ .code = .home } },
-            'F' => return Event{ .key = .{ .code = .end } },
-            '1', '3', '4' => |c2_num| {
-                const c3 = readByte(fd) orelse return .none;
-                if (c3 != '~') return .none;
-                return Event{ .key = .{ .code = switch (c2_num) {
-                    '1' => .home,
-                    '3' => .delete,
-                    '4' => .end,
-                    else => unreachable,
-                } } };
-            },
-            else => return .none,
-        }
-    } else if (c1 == 'O') {
-        const c2 = readByte(fd) orelse return .none;
-        switch (c2) {
-            'H' => return Event{ .key = .{ .code = .home } },
-            'F' => return Event{ .key = .{ .code = .end } },
-            else => return .none,
-        }
-    }
-    return .none;
-}
-
-fn hasData(fd: posix.fd_t) bool {
-    var pollfds = [_]posix.pollfd{.{
-        .fd = fd,
-        .events = posix.POLL.IN,
-        .revents = 0,
-    }};
-    const n = posix.poll(&pollfds, 0) catch return false;
-    return n > 0;
+    // An ESC that nothing follows is the Esc key.
+    var esc: std.Io.Reader = .fixed("\x1b");
+    try std.testing.expectEqualDeep(@as(?Event, .{ .key = .{ .code = .esc } }), try readKey(&esc));
 }

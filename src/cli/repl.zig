@@ -49,6 +49,10 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, environ: *const std.proc
     defer out.flush() catch {};
     const resource = res.args.resource;
     const visa_lib = res.args.@"visa-lib";
+    const keys: ?operor.repl.LineEditor.Keys = if (std.Io.File.stdin().isTty(io) catch false)
+        .{ .terminal = .{ .file = .stdin(), .reader = in } }
+    else
+        null;
 
     const location: daemon_client.Location = try .init(allocator, io, environ);
     defer location.deinit(allocator);
@@ -59,7 +63,7 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, environ: *const std.proc
             var renderer: operor.TextRenderer = .init(allocator, out, false);
             defer renderer.deinit();
             var backend: operor.repl.LocalBackend = try .init(allocator, &env, renderer.sink());
-            return operor.repl.run(allocator, io, &backend, resource, in, out);
+            return operor.repl.run(allocator, &backend, resource, in, out, keys);
         },
         else => |e| return e,
     };
@@ -73,7 +77,7 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, environ: *const std.proc
     try out.print("Instruments are opened by {s} {s} (pid {d}).\n", .{ daemon, greeting.version, greeting.pid });
 
     var backend: operor.repl.RemoteBackend = .{ .gpa = allocator, .client = &client };
-    operor.repl.run(allocator, io, &backend, resource, in, out) catch |err| switch (err) {
+    operor.repl.run(allocator, &backend, resource, in, out, keys) catch |err| switch (err) {
         error.Disconnected => {
             out.flush() catch {};
             return daemon_client.lostConnection(io);

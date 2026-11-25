@@ -116,16 +116,39 @@ pub fn Repl(comptime Backend: type) type {
     };
 }
 
-/// Runs the command prompt loop until EOF or a quit command is received.
-/// When `editor` is non-null, uses interactive line editing via tty;
-/// otherwise falls back to plain line-oriented reading from `reader`.
-pub fn runLoop(
-    gpa: std.mem.Allocator,
+/// Where the REPL reads lines: edited on a terminal when there is an
+/// editor, else from `reader`, after the prompt it prints.
+pub const Input = struct {
     reader: *std.Io.Reader,
-    out: *std.Io.Writer,
-    repl: anytype,
-    editor: ?*LineEditor,
-) !void {
+    editor: ?*LineEditor = null,
+
+    /// Reads the next line after `prompt`. Returns null at the end of the
+    /// input. A line longer than the REPL takes is said so and read as empty.
+    pub fn readLine(input: Input, out: *std.Io.Writer, prompt: []const u8) !?[]const u8 {
+        if (input.editor) |editor| return editor.editLine(prompt);
+        try out.writeAll(prompt);
+        try out.flush();
+        const line = input.reader.takeDelimiter('\n') catch |err| switch (err) {
+            error.ReadFailed => return error.ReadFailed,
+            error.StreamTooLong => {
+                _ = input.reader.discardDelimiterInclusive('\n') catch |discard_err| switch (discard_err) {
+                    error.EndOfStream => {},
+                    error.ReadFailed => return error.ReadFailed,
+                };
+                try out.print(err_label ++ " input line exceeds {d} bytes\n", .{LineEditor.repl_max_line_bytes});
+                return "";
+            },
+        };
+        return line orelse {
+            // The end of the input ends the prompt's line.
+            try out.writeAll("\n");
+            return null;
+        };
+    }
+};
+
+/// Runs commands from `input` until its end or `quit`.
+pub fn runLoop(gpa: std.mem.Allocator, input: Input, out: *std.Io.Writer, repl: anytype) !void {
     // Holds what one command allocates.
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -133,36 +156,18 @@ pub fn runLoop(
     while (running) {
         _ = arena.reset(.retain_capacity);
         var prompt_buf: [128]u8 = undefined;
-        const prompt = buildPrompt(repl, &prompt_buf);
-
-        const line: ?[]const u8 = if (editor) |ed|
-            try ed.editLine(prompt)
-        else blk: {
-            try out.writeAll(prompt);
-            try out.flush();
-            break :blk readLine(reader) catch |err| switch (err) {
-                error.ReadFailed => return error.ReadFailed,
-                error.StreamTooLong => {
-                    try out.print(err_label ++ " input line exceeds {d} bytes\n", .{LineEditor.repl_max_line_bytes});
-                    continue;
-                },
-            };
-        };
-
-        const input = line orelse {
-            if (editor == null) try out.writeAll("\n");
-            break;
-        };
-
-        const trimmed = std.mem.trim(u8, input, repl_whitespace);
+        const line = try input.readLine(out, buildPrompt(repl, &prompt_buf)) orelse break;
+        const trimmed = std.mem.trim(u8, line, repl_whitespace);
         if (trimmed.len == 0) continue;
 
-        const command = parseCommand(trimmed) catch |err| {
+        // A copy, because reading another line, as `open` does to ask for
+        // an index, reuses the memory the line was read into.
+        const command = parseCommand(try arena.allocator().dupe(u8, trimmed)) catch |err| {
             try printParseError(out, err);
             continue;
         };
 
-        running = executeCommand(arena.allocator(), repl, command, reader, out) catch |err| switch (err) {
+        running = executeCommand(arena.allocator(), repl, command, input, out) catch |err| switch (err) {
             error.Failed => {
                 try printFailure(out, repl.backend.failure);
                 continue;
@@ -179,20 +184,6 @@ fn buildPrompt(repl: anytype, buf: []u8) []const u8 {
         }) catch repl_prompt;
     }
     return repl_prompt;
-}
-
-/// Reads one newline-delimited command line from the REPL input stream.
-pub fn readLine(reader: *std.Io.Reader) error{ ReadFailed, StreamTooLong }!?[]const u8 {
-    return reader.takeDelimiter('\n') catch |err| switch (err) {
-        error.ReadFailed => error.ReadFailed,
-        error.StreamTooLong => {
-            _ = reader.discardDelimiterInclusive('\n') catch |discard_err| switch (discard_err) {
-                error.EndOfStream => {},
-                error.ReadFailed => return error.ReadFailed,
-            };
-            return error.StreamTooLong;
-        },
-    };
 }
 
 /// Prints why an operation of the backend failed.

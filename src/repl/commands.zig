@@ -13,21 +13,21 @@ const Command = repl_parser.Command;
 const isValidName = repl_parser.isValidName;
 const Settings = protocol.api.SessionSettings;
 const err_label = loop.err_label;
-const readLine = loop.readLine;
+const Input = loop.Input;
 
 /// Executes one parsed command and returns whether the REPL should continue running.
 pub fn executeCommand(
     arena: std.mem.Allocator,
     repl: anytype,
     command: Command,
-    reader: *std.Io.Reader,
+    input: Input,
     out: *std.Io.Writer,
 ) !bool {
     switch (command) {
         .help => try printHelp(out, repl.state()),
         .quit => return false,
         .list => try handleList(arena, repl, out),
-        .open => |o| try handleOpen(arena, repl, o, reader, out),
+        .open => |o| try handleOpen(arena, repl, o, input, out),
         .close => |name| try handleClose(repl, name, out),
         .select => |name| try handleSelect(repl, name, out),
         .write => |w| try handleWrite(arena, repl, w.target, w.payload, out),
@@ -42,7 +42,7 @@ fn handleOpen(
     arena: std.mem.Allocator,
     repl: anytype,
     args: Open,
-    reader: *std.Io.Reader,
+    input: Input,
     out: *std.Io.Writer,
 ) !void {
     if (args.name) |n| {
@@ -55,7 +55,7 @@ fn handleOpen(
             return;
         }
     }
-    const resource = args.addr orelse try pickResource(arena, repl, reader, out) orelse return;
+    const resource = args.addr orelse try pickResource(arena, repl, input, out) orelse return;
     if (repl.findResource(resource) != null) {
         try out.print(err_label ++ " already connected to {s}\n", .{resource});
         return;
@@ -67,7 +67,7 @@ fn handleOpen(
 /// Lists the instruments that are not connected, numbered, and asks for the
 /// number of the one to open. Returns null when there is nothing to open or
 /// the answer is not a number on the list, which it says.
-fn pickResource(arena: std.mem.Allocator, repl: anytype, reader: *std.Io.Reader, out: *std.Io.Writer) !?[]const u8 {
+fn pickResource(arena: std.mem.Allocator, repl: anytype, input: Input, out: *std.Io.Writer) !?[]const u8 {
     const resources = try repl.backend.list(arena);
     if (resources.len == 0) {
         try out.writeAll("No instruments found.\n");
@@ -84,16 +84,11 @@ fn pickResource(arena: std.mem.Allocator, repl: anytype, reader: *std.Io.Reader,
         return null;
     }
 
-    try out.writeAll("Enter index: ");
-    try out.flush();
-    const line = readLine(reader) catch |err| switch (err) {
-        error.ReadFailed => return error.ReadFailed,
-        error.StreamTooLong => {
-            try out.writeAll(err_label ++ " input too long\n");
-            return null;
-        },
-    } orelse return null;
-    const index = std.fmt.parseInt(usize, std.mem.trim(u8, line, repl_whitespace), 10) catch {
+    const answer = try input.readLine(out, "Enter index: ") orelse return null;
+    const line = std.mem.trim(u8, answer, repl_whitespace);
+    // Nothing typed, e.g. after Ctrl+C, opens nothing.
+    if (line.len == 0) return null;
+    const index = std.fmt.parseInt(usize, line, 10) catch {
         try out.writeAll(err_label ++ " invalid index\n");
         return null;
     };

@@ -1,4 +1,8 @@
+//! Interactive line editor for a terminal: left/right arrow keys,
+//! Home/End, Backspace/Delete, Up/Down for command history, and
+//! Ctrl+A/E/U/K/L shortcuts. It draws on the terminal through `out`.
 const std = @import("std");
+const builtin = @import("builtin");
 const tty = @import("../tty.zig");
 const cursorctl = tty.cursor;
 const clearctl = tty.clear;
@@ -8,11 +12,19 @@ const repl_parser = @import("parser.zig");
 const repl_whitespace = repl_parser.whitespace;
 pub const repl_max_line_bytes: usize = 4096;
 
-/// Interactive line editor using tty raw mode and event handling.
-/// Supports left/right arrow keys, Home/End, Backspace/Delete,
-/// Up/Down for command history, and Ctrl+A/E/U/K/L shortcuts.
+/// Where the editor reads keys.
+pub const Keys = union(enum) {
+    /// The process's terminal, which is in raw mode while a line is edited.
+    /// Its keys are what `reader` reads from it, or on Windows its console
+    /// events.
+    terminal: struct { file: std.Io.File, reader: *std.Io.Reader },
+    /// The bytes a terminal sends for keys, e.g. the web UI's terminal
+    /// (src/web/Gateway/repl.zig).
+    stream: *std.Io.Reader,
+};
+
 allocator: std.mem.Allocator,
-stdin: std.Io.File,
+keys: Keys,
 out: *std.Io.Writer,
 buf: [repl_max_line_bytes]u8 = undefined,
 len: usize = 0,
@@ -22,10 +34,10 @@ history_index: ?usize = null,
 saved_buf: [repl_max_line_bytes]u8 = undefined,
 saved_len: usize = 0,
 
-pub fn init(allocator: std.mem.Allocator, stdin: std.Io.File, out: *std.Io.Writer) LineEditor {
+pub fn init(allocator: std.mem.Allocator, keys: Keys, out: *std.Io.Writer) LineEditor {
     return .{
         .allocator = allocator,
-        .stdin = stdin,
+        .keys = keys,
         .out = out,
         .history = .empty,
     };
@@ -36,23 +48,26 @@ pub fn deinit(self: *LineEditor) void {
     self.history.deinit(self.allocator);
 }
 
-/// Reads one line of input with full editing support.
-/// Returns the line content, or null when Ctrl+D is pressed on an empty line.
+/// Reads one line of input with full editing support. Returns the line
+/// content, or null when Ctrl+D is pressed on an empty line or the input ends.
 pub fn editLine(self: *LineEditor, prompt: []const u8) !?[]const u8 {
     // Flush pending output before entering raw mode, where \n no longer implies \r.
     try self.out.flush();
-    var raw = try tty.enableRawMode(self.stdin.handle);
-    defer raw.disableRawMode() catch {};
+    var raw: ?tty.RawTerm = switch (self.keys) {
+        .terminal => |terminal| try tty.enableRawMode(terminal.file.handle),
+        .stream => null,
+    };
+    defer if (raw) |*terminal| terminal.disableRawMode() catch {};
 
     self.len = 0;
     self.pos = 0;
     self.history_index = null;
 
     try self.out.writeAll(prompt);
-    try self.out.flush();
-
     while (true) {
-        const event = try tty.nextEvent(self.stdin);
+        // Draw once the keys that came together are handled, e.g. a paste.
+        if (!self.keysWaiting()) try self.out.flush();
+        const event = try self.nextKey() orelse return null;
         switch (event) {
             .key => |k| {
                 if (k.mods.ctrl) {
@@ -135,6 +150,22 @@ pub fn editLine(self: *LineEditor, prompt: []const u8) !?[]const u8 {
     }
 }
 
+fn nextKey(self: *LineEditor) !?tty.Event {
+    return switch (self.keys) {
+        .terminal => |terminal| if (builtin.os.tag == .windows) tty.readConsoleKey(terminal.file) else tty.readKey(terminal.reader),
+        .stream => |reader| tty.readKey(reader),
+    };
+}
+
+/// Whether keys came that the editor has not handled yet.
+fn keysWaiting(self: *const LineEditor) bool {
+    return switch (self.keys) {
+        // Console events are not counted.
+        .terminal => |terminal| builtin.os.tag != .windows and terminal.reader.bufferedLen() > 0,
+        .stream => |reader| reader.bufferedLen() > 0,
+    };
+}
+
 pub fn insertChar(self: *LineEditor, ch: u21, prompt: []const u8) !void {
     var encoded: [4]u8 = undefined;
     const byte_len = std.unicode.utf8Encode(ch, &encoded) catch return;
@@ -147,7 +178,6 @@ pub fn insertChar(self: *LineEditor, ch: u21, prompt: []const u8) !void {
     self.pos += byte_len;
     if (self.pos == self.len) {
         try self.out.writeAll(encoded[0..byte_len]);
-        try self.out.flush();
     } else {
         try self.refreshLine(prompt);
     }
@@ -231,7 +261,6 @@ pub fn refreshLine(self: *LineEditor, prompt: []const u8) !void {
     // Count display columns of the tail (bytes after cursor).
     const tail_cols = displayWidth(self.buf[self.pos..self.len]);
     if (tail_cols > 0) try cursorctl.goLeft(self.out, tail_cols);
-    try self.out.flush();
 }
 
 /// Count the display width (columns) of a UTF-8 string.
@@ -274,4 +303,40 @@ pub fn charWidth(cp: u21) usize {
         return 2;
     }
     return 1;
+}
+
+test "lines are edited from the keys a terminal sends" {
+    const gpa = std.testing.allocator;
+    var keys: std.Io.Reader = .fixed(
+        // Two lefts, then a letter in the middle.
+        "abc\x1b[D\x1b[DX\r" ++
+            // Backspaces.
+            "one\x7f\x7f\x7ftwo\r" ++
+            // Up twice and down once: the second line again.
+            "\x1b[A\x1b[A\x1b[B\r" ++
+            // Ctrl+U clears the line, Ctrl+A goes to its start.
+            "drop\x15kept\x01>\r" ++
+            // Ctrl+K cuts the rest of the line.
+            "end\x01\x1b[C\x0b\r" ++
+            // Wide characters are one key each.
+            "电压\x1b[D\x7f\r" ++
+            // Ctrl+C drops the line; Ctrl+D on an empty line ends the input.
+            "never\x03" ++ "\x04" ++ "after",
+    );
+    var drawn: std.Io.Writer.Allocating = .init(gpa);
+    defer drawn.deinit();
+    var editor: LineEditor = .init(gpa, .{ .stream = &keys }, &drawn.writer);
+    defer editor.deinit();
+
+    for ([_][]const u8{ "aXbc", "two", "two", ">kept", "e", "压", "" }) |expected| {
+        try std.testing.expectEqualStrings(expected, (try editor.editLine("> ")).?);
+    }
+    try std.testing.expectEqual(@as(?[]const u8, null), try editor.editLine("> "));
+    // The input ends in the middle of a line.
+    try std.testing.expectEqual(@as(?[]const u8, null), try editor.editLine("> "));
+
+    // A repeated line is kept once.
+    try std.testing.expectEqual(@as(usize, 5), editor.history.items.len);
+    try std.testing.expectEqualStrings("> abc", drawn.written()[0..5]);
+    try std.testing.expect(std.mem.indexOf(u8, drawn.written(), "never^C\r\n") != null);
 }

@@ -5,10 +5,10 @@
 const std = @import("std");
 const protocol = @import("protocol");
 const tty = @import("tty.zig");
-const LineEditor = @import("repl/LineEditor.zig");
 const loop = @import("repl/loop.zig");
 const commands = @import("repl/commands.zig");
 
+pub const LineEditor = @import("repl/LineEditor.zig");
 pub const LocalBackend = @import("repl/LocalBackend.zig");
 pub const RemoteBackend = @import("repl/RemoteBackend.zig");
 
@@ -44,16 +44,17 @@ pub const Failure = union(enum) {
 };
 
 /// Reads commands from `reader` until `quit` or the end of the input, and
-/// runs them on the instruments that `backend` reaches. Opens `resource`
-/// first when it is given; when that fails, says why and returns
-/// `error.Diagnosed`.
+/// runs them on the instruments that `backend` reaches. With `keys`, the
+/// lines are edited on a terminal, which sends its keys there; else they
+/// are read from `reader`. Opens `resource` first when it is given; when
+/// that fails, says why and returns `error.Diagnosed`.
 pub fn run(
     gpa: std.mem.Allocator,
-    io: std.Io,
     backend: anytype,
     resource: ?[]const u8,
     reader: *std.Io.Reader,
     out: *std.Io.Writer,
+    keys: ?LineEditor.Keys,
 ) !void {
     var repl: Repl(@TypeOf(backend.*)) = .{ .gpa = gpa, .backend = backend };
     defer repl.deinit();
@@ -74,13 +75,14 @@ pub fn run(
 
     try printHelp(out, repl.state());
     try out.flush();
-    if (std.Io.File.stdin().isTty(io) catch false) {
-        var editor = LineEditor.init(gpa, std.Io.File.stdin(), out);
-        defer editor.deinit();
-        try runLoop(gpa, reader, out, &repl, &editor);
-    } else {
-        try runLoop(gpa, reader, out, &repl, null);
-    }
+    var editor: ?LineEditor = if (keys) |k| .init(gpa, k, out) else null;
+    defer if (editor) |*e| e.deinit();
+    try runLoop(gpa, .{ .reader = reader, .editor = if (editor) |*e| e else null }, out, &repl);
+}
+
+test {
+    _ = @import("repl/LineEditor.zig");
+    _ = @import("repl/commands.zig");
 }
 
 const MockBackend = @import("repl/MockBackend.zig");
@@ -95,7 +97,7 @@ fn testRun(backend: *MockBackend, input: []const u8) ![]u8 {
     {
         var repl: Repl(MockBackend) = .{ .gpa = gpa, .backend = backend };
         defer repl.deinit();
-        try runLoop(gpa, &reader, &out.writer, &repl, null);
+        try runLoop(gpa, .{ .reader = &reader }, &out.writer, &repl);
     }
     // Every instrument the REPL opened was closed when it ended.
     try std.testing.expectEqual(@as(usize, 0), backend.open_count);
