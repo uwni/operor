@@ -59,7 +59,7 @@
 - 按 adapter 生成的布局里读数不定时读（读数多时会占满仪器）；打开定时读时默认每秒一次。用户的操作（控件、手动读、原始命令）排在定时读前面。
 - 数值的样式：数字、七段数码管（SVG）、指针表盘（ECharts）、条形、趋势（最近 120 个值的 SVG 小曲线）、指示灯、文本。超出报警区间的数值变红，表盘上报警区间以外的刻度是红色。
 - 编辑布局时可以拖动部件，或者用左右按钮移动；移除的命令进"未放置"列表，可以再加回来。
-- 试用：`zig build fake-visa` 编出假的 VISA 库，给 `operord --visa-lib`，名字带 FAKE 的资源是一台记得自己设定值的 SCPI 仪器（`src/visa/fake.zig`）。
+- 试用：`zig build fake-visa` 编出假的 VISA 库，给 `operord --visa-lib`，名字带 FAKE 的资源是一台记得自己设定值的 SCPI 仪器（`src/visa/fake.zig`），用 `test-data/adapters/fake_psu.yaml` 打开 `TCPIP0::FAKE-PSU::INSTR`。
 
 ## 8.3.7 运行
 

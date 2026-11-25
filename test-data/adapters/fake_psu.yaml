@@ -1,0 +1,67 @@
+# The power supply that the fake VISA library pretends to be
+# (src/visa/fake.zig), to try operor without instruments: build the library
+# with `zig build fake-visa`, give it to `operord --visa-lib`, and open
+# TCPIP0::FAKE-PSU::INSTR with this adapter. The instrument remembers what it
+# is set to and measures near it.
+metadata:
+  version: "1.0.0"
+  description: Fake power supply
+
+instrument:
+  manufacturer: "OPEROR"
+  models: ["FAKE INSTRUMENT"]
+  read_termination: "\n"
+  write_termination: "\n"
+  bool_format:
+    "true": "1"
+    "false": "0"
+
+commands:
+  reset:
+    description: "Forget every setting"
+    write: "*RST"
+  set_voltage:
+    description: "Output voltage, in V"
+    write: "VOLT {voltage:float}"
+  set_current:
+    description: "Current limit, in A"
+    write: "CURR {current:float}"
+  set_output:
+    write: "OUTP {state:bool}"
+  set_mode:
+    write: "MODE {mode:option}"
+    args:
+      mode:
+        options:
+          fixed: FIX
+          list: LIST
+          sequence: SEQ
+
+  get_voltage:
+    description: "The voltage that is set"
+    write: "VOLT?"
+    read: float
+  get_current:
+    description: "The current limit that is set"
+    write: "CURR?"
+    read: float
+  get_output:
+    write: "OUTP?"
+    read: bool
+  get_mode:
+    write: "MODE?"
+    read: string
+  measure_voltage:
+    description: "Near the voltage that is set, or 5 V"
+    write: "MEAS:VOLT?"
+    read: float
+  measure_current:
+    description: "Near the current limit, or 5 A"
+    write: "MEAS:CURR?"
+    read: float
+  get_identity:
+    write: "*IDN?"
+    read: string
+  get_error:
+    write: "SYST:ERR?"
+    read: "{code:int},{message:string}"

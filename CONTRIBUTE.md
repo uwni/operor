@@ -39,7 +39,7 @@ npm run check   # types
 npm test        # Vitest
 ```
 
-To try operor without instruments, `zig build fake-visa` builds a fake VISA library into `zig-out/lib/` (`src/visa/fake.zig`): its resources whose names contain `FAKE` are SCPI instruments that remember what they are set to. Give its path to `operord --visa-lib` or `operor repl --visa-lib`.
+To try operor without instruments, `zig build fake-visa` builds a fake VISA library into `zig-out/lib/` (`src/visa/fake.zig`): its resources whose names contain `FAKE` are SCPI instruments that remember what they are set to, and `test-data/adapters/fake_psu.yaml` is an adapter for them. Give its path to `operord --visa-lib` or `operor repl --visa-lib`; to try the instrument panels, give `operor web` the same `OPEROR_RUNTIME_DIR` as that `operord` and open `TCPIP0::FAKE-PSU::INSTR` with `fake_psu.yaml`.
 
 The page's protocol types, `web/src/lib/protocol.gen.ts`, are generated from `src/protocol/` by `zig build` (or `zig build web-types`); commit them with the Zig change that caused them. To work on the page with live reloading, run `operor web --port 7070 --no-browser` and `npm run dev` in `web/`, and open the dev server's address with the token `operor web` printed, e.g. `http://127.0.0.1:5173/#token=…`.
 

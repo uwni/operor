@@ -6,7 +6,10 @@
 //! - `HEADER value` sets `HEADER`, and `HEADER?` answers its value, or 0.
 //! - `MEAS:<setting>?` measures the setting with a little noise: `MEAS:VOLT?`
 //!   answers near the value of `VOLT`, and near 5 while it is not set.
-//! - `*IDN?` and `SYST:ERR?` answer as instruments do.
+//! - `*IDN?` and `SYST:ERR?` answer as instruments do, and `*RST` forgets
+//!   the settings.
+//!
+//! test-data/adapters/fake_psu.yaml is an adapter for these instruments.
 //!
 //! Commands are separated by `;`, and queries answer in one response. Each
 //! `viOpen` takes the instrument's exclusive lock, and a read without an
@@ -77,14 +80,20 @@ pub fn reset() void {
     };
     handles.clearAndFree(gpa);
     for (instruments.keys(), instruments.values()) |name, *instrument| {
-        for (instrument.settings.keys(), instrument.settings.values()) |header, value| {
-            gpa.free(header);
-            gpa.free(value);
-        }
+        forget(instrument);
         instrument.settings.deinit(gpa);
         gpa.free(name);
     }
     instruments.clearAndFree(gpa);
+}
+
+/// Forgets what the instrument was set to.
+fn forget(instrument: *Instrument) void {
+    for (instrument.settings.keys(), instrument.settings.values()) |header, value| {
+        gpa.free(header);
+        gpa.free(value);
+    }
+    instrument.settings.clearRetainingCapacity();
 }
 
 fn addHandle(handle: Handle) error{OutOfMemory}!c.ViObject {
@@ -205,6 +214,7 @@ fn execute(instrument: *Instrument, reply: *std.ArrayList(u8), command: []const 
         if (reply.items.len > 0) try reply.append(gpa, ';');
         return answer(instrument, reply, header[0 .. header.len - 1]);
     }
+    if (std.mem.eql(u8, header, "*RST")) return forget(instrument);
 
     const value = try gpa.dupe(u8, argument);
     errdefer gpa.free(value);
@@ -328,6 +338,10 @@ test "an instrument answers what it was set to, and takes one exclusive session"
     defer gpa_test.free(measured);
     try std.testing.expectApproxEqRel(@as(f64, 2.5), try std.fmt.parseFloat(f64, measured), 0.01);
     try std.testing.expectError(error.TimeoutError, instrument.readToOwned(gpa_test));
+    try instrument.write("*RST\n");
+    const after_reset = try instrument.queryToOwned(gpa_test, "VOLT?\n");
+    defer gpa_test.free(after_reset);
+    try std.testing.expectEqualStrings("0", after_reset);
 
     var second: VisaInstrument = .init(rm.session, &vtable);
     try std.testing.expectError(error.InstrumentLocked, second.open(gpa_test, "TCPIP0::FAKE-PSU::INSTR", .{}));
