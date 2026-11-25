@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import example from "../../../../test-data/recipes/phase_power.yaml?raw";
 import type { CommandInfo } from "../protocol.gen";
 import { connectResult, conditionValue, insertStep, insertTask, moveStep, parseInput, remove, setValue } from "./edit";
-import { dropTarget, layoutRecipe, sizes, visibleEdges } from "./layout";
+import { dropTarget, layoutRecipe, sizes, taskIndexAt, visibleEdges } from "./layout";
 import { allSteps, nodeId, parseRecipe, printRecipe, readRecipe, variableOf, variableRefs } from "./model";
 
 const commented = `# Sweeps the supply.
@@ -136,7 +136,7 @@ describe("the model", () => {
 });
 
 describe("the layout", () => {
-  test("steps go top to bottom, parallel steps side by side, and nothing overlaps", () => {
+  test("tasks go left to right, their steps top to bottom, parallel steps side by side, and nothing overlaps", () => {
     const recipe = readRecipe(parseRecipe(commented));
     const layout = layoutRecipe(recipe, lookup, new Map([["tasks.1.steps.0", ["problem"]]]));
     const node = (id: string) => layout.nodes.find((n) => n.id === id)!;
@@ -149,7 +149,10 @@ describe("the layout", () => {
     expect(left.parentId).toBe("tasks.1.steps.1");
     expect(right.position.y).toBe(left.position.y);
     expect(right.position.x).toBeGreaterThanOrEqual(left.position.x + left.width! + sizes.stepGap);
-    expect(node("tasks.1").position.y).toBeGreaterThanOrEqual(node("tasks.0").height! + sizes.taskGap);
+    // Tasks side by side, their headers in a line, with an arrow from one to the next.
+    expect(node("tasks.1").position.x).toBeGreaterThanOrEqual(node("tasks.0").width! + sizes.taskGap);
+    expect(node("tasks.1").position.y).toBe(node("tasks.0").position.y);
+    expect(layout.edges.find((edge) => edge.id === "order:tasks.0")).toMatchObject({ source: "tasks.0", target: "tasks.1", markerEnd: { type: "arrowclosed" } });
     expect(first.data.problems).toEqual(["problem"]);
     // Parents come before their children, as Svelte Flow needs.
     for (const [index, n] of layout.nodes.entries()) {
@@ -181,6 +184,17 @@ describe("the layout", () => {
     // The group itself cannot be dropped into itself.
     expect(dropTarget(layout, { x: groupX + 20, y: groupY + 50 }, ["tasks", 1, "steps", 1])).toEqual({ list: ["tasks", 1, "steps"], index: 1 });
     expect(dropTarget(layout, { x: -500, y: -500 })).toBeNull();
+  });
+
+  test("a task goes among the others by where it is dropped, from left to right", () => {
+    const layout = layoutRecipe(readRecipe(parseRecipe(commented)), lookup, new Map());
+    const setup = layout.nodes.find((n) => n.id === "tasks.0")!;
+    const loop = layout.nodes.find((n) => n.id === "tasks.1")!;
+    // The loop dropped left of the middle of the setup goes first.
+    expect(taskIndexAt(layout, "tasks.1", { x: setup.position.x + setup.width! / 2 - 1, y: 500 })).toBe(0);
+    expect(taskIndexAt(layout, "tasks.1", { x: setup.position.x + setup.width! / 2 + 1, y: 0 })).toBe(1);
+    // The setup dropped right of the middle of the loop goes last.
+    expect(taskIndexAt(layout, "tasks.0", { x: loop.position.x + loop.width! / 2 + 1, y: 0 })).toBe(1);
   });
 
   test("a folded group shows its header and what it hides, not its steps or their links, and takes drops at its end", () => {

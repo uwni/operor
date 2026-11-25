@@ -1,9 +1,10 @@
 // Where the flowchart puts each task and step. The structure decides it
-// (docs/daemon/web-ui-pages.md, 8.3.5): tasks from top to bottom, a task's
-// steps from top to bottom, a parallel group's steps side by side. Nothing
+// (docs/daemon/web-ui-pages.md, 8.3.5): tasks from left to right, the
+// teardown after them, a task's steps from top to bottom, a parallel group's
+// steps side by side. Nothing
 // is placed by hand, so no positions need saving; moving a node changes the
 // order instead. A folded task or parallel group shows only its header.
-import type { Edge, Node } from "@xyflow/svelte";
+import { MarkerType, type Edge, type Node } from "@xyflow/svelte";
 import type { CommandInfo } from "../protocol.gen";
 import { nodeId, stepRefs, type Path, type Recipe, type Step, type Task } from "./model";
 
@@ -166,18 +167,18 @@ export function layoutRecipe(recipe: Recipe, lookup: CommandLookup, problems: Ma
     return { width, height };
   };
 
-  let y = 0;
+  let x = 0;
   const groups: { id: string; path: Path; list: Path; task: Task | null }[] = recipe.tasks.map((task) => ({ id: nodeId(task.path), path: task.path, list: [...task.path, "steps"], task }));
   if (recipe.teardown.length > 0) groups.push({ id: "teardown", path: ["teardown"], list: ["teardown"], task: null });
   groups.forEach((group, index) => {
     const steps = group.task ? group.task.steps : recipe.teardown;
     const firstNode = nodes.length;
     const isFolded = folded(group.path);
-    const box = isFolded ? foldedBox(group.list, steps, true, 0, y) : groupBox(layoutList(steps, group.list, group.id, false, 0, y), true);
+    const box = isFolded ? foldedBox(group.list, steps, true, x, 0) : groupBox(layoutList(steps, group.list, group.id, false, x, 0), true);
     nodes.splice(firstNode, 0, {
       id: group.id,
       type: group.task ? "task" : "teardown",
-      position: { x: 0, y },
+      position: { x, y: 0 },
       width: box.width,
       height: box.height,
       draggable: group.task !== null,
@@ -190,10 +191,22 @@ export function layoutRecipe(recipe: Recipe, lookup: CommandLookup, problems: Ma
       } satisfies GroupData,
     });
     if (index > 0) {
+      // Side by side, tasks could look as if they ran at the same time: an
+      // arrow says that one follows the other.
       const previous = groups[index - 1]!;
-      edges.push({ id: `order:${previous.id}`, source: previous.id, sourceHandle: "out", target: group.id, targetHandle: "in", class: "order", selectable: false, deletable: false });
+      edges.push({
+        id: `order:${previous.id}`,
+        source: previous.id,
+        sourceHandle: "out",
+        target: group.id,
+        targetHandle: "in",
+        class: "order next-task",
+        markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+        selectable: false,
+        deletable: false,
+      });
     }
-    y += box.height + sizes.taskGap;
+    x += box.width + sizes.taskGap;
   });
 
   // Links to and from the steps that folded groups hide are not drawn.
@@ -304,6 +317,15 @@ export function dropTarget(layout: Layout, point: { x: number; y: number }, excl
   if (best.end !== null) return { list: best.list, index: best.end };
   const along = best.horizontal ? point.x : point.y;
   return { list: best.list, index: best.middles.filter((middle) => middle < along).length };
+}
+
+/**
+ * Where the task `id`, dropped with its middle at `point`, goes among the
+ * tasks, which go from left to right: before the first task whose middle is
+ * right of it.
+ */
+export function taskIndexAt(layout: Layout, id: string, point: { x: number; y: number }): number {
+  return layout.nodes.filter((node) => node.type === "task" && node.id !== id && node.position.x + (node.width ?? 0) / 2 < point.x).length;
 }
 
 function startsWith(path: Path, prefix: Path): boolean {

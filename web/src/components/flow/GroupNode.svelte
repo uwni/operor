@@ -10,6 +10,8 @@
   let { data }: NodeProps<Node<GroupData>> = $props();
   const editor = getEditor();
   const task = $derived(data.task);
+  /** The middle of the header's first line. */
+  const headerMiddle = 17;
 </script>
 
 {#snippet fold()}
@@ -24,7 +26,8 @@
   class:flow-has-problem={data.problems.length > 0 || (data.folded?.problems ?? 0) > 0}
   title={data.problems.join("\n")}
 >
-  <Handle type="target" position={Position.Top} id="in" class="flow-order" isConnectable={false} />
+  <!-- Tasks go from left to right; the arrows between them meet their headers. -->
+  <Handle type="target" position={Position.Left} id="in" class="flow-order" style="top: {headerMiddle}px" isConnectable={false} />
   {#if task}
     <div class="flow-group-header">
       <div class="flow-line">
@@ -62,5 +65,5 @@
     </div>
   {/if}
   {#if data.folded}<FoldedSteps path={data.path} folded={data.folded} />{/if}
-  <Handle type="source" position={Position.Bottom} id="out" class="flow-order" isConnectable={false} />
+  <Handle type="source" position={Position.Right} id="out" class="flow-order" style="top: {headerMiddle}px" isConnectable={false} />
 </div>

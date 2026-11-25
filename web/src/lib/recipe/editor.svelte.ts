@@ -11,7 +11,7 @@ import type { AdapterInfo, CommandInfo, Context, Event } from "../protocol.gen";
 import { RpcFailure, errorText } from "../rpc";
 import { href } from "../route.svelte";
 import { conditionValue, connectResult, insertStep, insertTask, moveStep, moveTask, parseInput, remove, setValue, uniqueName, type NewStep } from "./edit";
-import { dropTarget, layoutRecipe } from "./layout";
+import { dropTarget, layoutRecipe, taskIndexAt } from "./layout";
 import { allSteps, nodeId, parseRecipe, printRecipe, readRecipe, type Path } from "./model";
 
 /** How long the editor waits after an edit before asking operord to check the recipe. */
@@ -289,8 +289,7 @@ export class RecipeEditor {
     if (!layout || !this.recipe) return false;
     if (path.length === 2 && path[0] === "tasks") {
       const from = path[1] as number;
-      const tops = layout.nodes.filter((node) => node.type === "task" && node.id !== id).map((node) => node.position.y + (node.height ?? 0) / 2);
-      const index = tops.filter((middle) => middle < point.y).length;
+      const index = taskIndexAt(layout, id, point);
       if (index === from) return false;
       this.change((doc) => moveTask(doc, from, index >= from ? index + 1 : index));
       return true;

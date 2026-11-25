@@ -155,6 +155,17 @@
   stroke-width: 1.5;
 }
 
+/* Between tasks, which go from left to right: an arrow, so that tasks side
+   by side do not look as if they ran at the same time. */
+.svelte-flow__edge.next-task path {
+  stroke: var(--muted);
+}
+
+.svelte-flow__arrowhead polyline {
+  stroke: var(--muted);
+  fill: var(--muted);
+}
+
 .flow-fold {
   flex: none;
   width: 20px;
