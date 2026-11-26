@@ -2,7 +2,7 @@
 
 **[Oᴘᴇʀᴏʀ](https://en.wiktionary.org/wiki/operor#Latin) Pᴇʀꜰᴏʀᴍꜱ Exᴘᴇʀɪᴍᴇɴᴛᴀʟ Rᴜɴꜱ Oɴ Rᴇꜱᴏᴜʀᴄᴇꜱ**
 
-Operor loads instrument adapters and recipes from YAML, precompiles command templates and expressions, and executes scheduled tasks with optional preview, dry-run, CSV output, and TCP streaming.
+Operor loads instrument adapters and recipes from YAML, precompiles command templates and expressions, and executes scheduled tasks with optional preview, dry-run, a CSV data file, and live frames over HTTP/WebSocket (`api_port`).
 
 ## Requirements
 

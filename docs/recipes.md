@@ -7,7 +7,7 @@ Recipe documents are YAML files with these top-level sections:
 - `vars`: initial variable values used by expressions and `assign` slots
 - `tasks`: ordered list of task definitions
 - `teardown`: optional steps that run after the tasks however they ended, see [Teardown](#teardown)
-- `pipeline`: optional CSV and TCP sink configuration
+- `pipeline`: the data file (`file_path`), the frame server (`api_port`) and buffering
 - `stop_when`: optional stop condition expression
 
 Example:
@@ -78,7 +78,7 @@ An **iteration** is one complete execution of a task's step list. Every time a t
 
 Iterations drive two key behaviors:
 
-1. **Pipeline output** — at the end of each iteration, all `assign` values recorded during that run are collected into a single frame and pushed to the pipeline (CSV file, TCP stream). One iteration = one row in the output.
+1. **Pipeline output** — at the end of each iteration, all `assign` values recorded during that run are collected into a single frame and pushed to the pipeline (the data file, the `api_port` server). One iteration = one row in the output.
 2. **Stop conditions** — `stop_when` is evaluated between iterations. `$ITER` reflects the number of completed iterations so far.
 
 For a **sequential** task (no `while` or `if`), the steps run exactly once — that is one iteration. For a **loop** task (`while: true`), each pass through the step list is one iteration. For a **conditional** task (`if: ...`), the steps run at most once, producing zero or one iteration depending on the guard. For a **cross join** (`cross_join`), each combination that its guard does not skip is one iteration.
@@ -144,7 +144,7 @@ The steps run six times: with voltage 1.0 and channel 1, voltage 1.0 and channel
 
 ## Expressions
 
-Expressions are used by `compute` and `if`.
+Expressions are used by `compute`, `if`, `while` and `stop_when`.
 
 Supported syntax:
 
@@ -183,7 +183,7 @@ Supported syntax:
 | `min(x, y)` | Smaller of two values. | Clamp to an upper limit. | `min(${v}, 10)` |
 | `max(x, y)` | Larger of two values. | Clamp to a lower limit. | `max(${v}, 0)` |
 
-All expression math is evaluated as `f64`. A non-zero result is treated as true.
+Integers stay integers; a float on either side gives a float, and `/` always does. Comparisons give booleans. A condition is false when it is `false`, zero or an empty string.
 
 Important distinction:
 

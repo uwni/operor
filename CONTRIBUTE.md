@@ -48,5 +48,7 @@ The page's protocol types, `web/src/lib/protocol.gen.ts`, are generated from `sr
 - [ ] Official website
 - [ ] Allow `repl` to mount adapters, so that users can call `psu.set_voltage(1.0)` 
 - [ ] Add monite/probe mechanism. for monite a time variation of user-specified value (in repl? or recipe?)
-- [x] Support Cartesian product (like matrix in github CI): `cross_join` on a task ([recipes](docs/recipes.md#cartesian-products))
-- [ ] Add the `operord` daemon so the CLI and a web UI can submit, watch and stop runs ([design](docs/daemon.md)); steps 1 to 5 are done, step 5 being the web UI (`operor web`): the runs pages, the recipe flowchart, the instrument panels and the REPL
+- [ ] Run `operord` as a system-wide service (start at boot, without a login) and as a Windows service ([design](docs/daemon/overview.md))
+- [ ] Add a run queue to `operord` ([design](docs/daemon/overview.md))
+- [ ] Allow remote access: the gateway of `operor web` listening on other addresses with TLS, keeping its token (8.3.2), with file choice limited to a root directory ([design](docs/daemon/overview.md))
+- [ ] Give each run a process of its own ([design](docs/daemon/overview.md))

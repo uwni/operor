@@ -4,9 +4,9 @@
 
 dry-run 不接触硬件，下面的测试都能在现在的 CI（Ubuntu）上跑：
 
-- **Run 句柄**：dry-run recipe 的启动、等待和取消；两个运行同时进行，取消其中一个不影响另一个；事件顺序正确。
+- **Run 句柄**（已实现，`src/executor/run_test.zig`）：dry-run recipe 的启动、等待和取消；两个运行同时进行，取消其中一个不影响另一个；事件顺序正确。
 - **CLI 输出**：现有测试检查的文本保持不变。
-- **协议**（已实现，`src/daemon/Server.zig`）：在测试里启动服务端，目录指向临时目录，通过真实的 socket 和 `protocol.Client` 调用各个方法：一个客户端收到 dry-run 的全部事件，另一个客户端用 `from_seq` 续订，事件没有缺口也没有重复；`hello` 之前的请求、协议版本不同、相对路径、recipe 有错、运行中删除或关闭、取消运行；关闭时有订阅和帧推送正在进行。另有事件日志、运行 ID、协议消息的单元测试。
+- **协议**（已实现，`src/daemon/connection_test.zig`）：在测试里启动服务端，目录指向临时目录，通过真实的 socket 和 `protocol.Client` 调用各个方法：一个客户端收到 dry-run 的全部事件，另一个客户端用 `from_seq` 续订，事件没有缺口也没有重复；`hello` 之前的请求、协议版本不同、相对路径、recipe 有错、运行中删除或关闭、取消运行；关闭时有订阅和帧推送正在进行（`Server.zig`）。另有事件日志、运行 ID、协议消息的单元测试。
 - **生命周期**（已实现）：第二个 operord 实例报错退出、有残留 socket 文件时能正常启动（`RuntimeDir.zig`）；空闲超时后自动退出，有客户端连着时不退出；重启后从 `runs/` 读回已结束的运行，事件和 `run.get` 的结果都和原来一样；运行途中被停掉的运行记为 `OperordExited`，事件日志里写了一半的行被截掉；删除运行时目录也删掉（`Server.zig`）。另有事件日志落盘和读回、日志文件轮转、空闲计时的单元测试。
 - **端到端**：三种启动方式都跑过。
   - 在终端里直接运行：SIGHUP 正常关闭并取消运行，不会空闲退出，残留的 socket 被替换，第二个实例被拒绝。
@@ -15,11 +15,11 @@ dry-run 不接触硬件，下面的测试都能在现在的 CI（Ubuntu）上跑
   - 另外还有：`events.jsonl` 和 `attach --json` 一致；kill -9 之后记为失败；`rm`；几个命令共用一个输出文件。
   
   真实的 systemd 没有跑过。这些检查目前是开发时手动跑的脚本，还没有进 CI。
-- **仪器**（已实现）：注册表、`set` 的单元测试；teardown 在任务结束和取消之后都执行，出错的步骤被报告、其余照样执行；预编译检查 teardown；会话在没有 VISA 时返回 `setup_failed`、不存在的会话返回 `session_not_found`（`Server.zig`）；REPL 的命令处理用模拟后端测试；`data` 的 base64 往返。
+- **仪器**（已实现）：注册表、`set` 的单元测试；teardown 在任务结束和取消之后都执行，出错的步骤被报告、其余照样执行；预编译检查 teardown；会话在没有 VISA 时返回 `setup_failed`、不存在的会话返回 `session_not_found`（`session_test.zig`）；REPL 的命令处理用模拟后端测试；`data` 的 base64 往返。
   
   端到端用 NI-VISA 和一个 TCP 上的假 SCPI 仪器（`TCPIP0::127.0.0.1::5025::SOCKET`）手动跑过：REPL 经 operord 收发；REPL 占着仪器时提交运行，报出是哪个会话；kill -9 掉 REPL 之后会话被关闭，运行能开始；运行占着仪器时 REPL 打不开它，报出运行 ID；同时在另一个进程里 `operor run` 被 VISA 锁挡住；operord 关闭后 REPL 报告断开；没有 operord 时 REPL 在本进程打开仪器，用别的写法再打开同一台时报冲突；二进制块经 base64 原样返回；超时和错误的设置在两种方式下输出相同；取消运行后 teardown 的命令确实发到了仪器。这些检查还没有进 CI。
 - **Web UI**（第 5 步）：
-  - 已实现：读 WebSocket 帧的单元测试（分片中间夹着 ping、关闭、超长、不是 UTF-8、二进制、没有掩码，`src/web/websocket.zig`）。网关和真的服务端一起测（`src/web/Gateway.zig`，用 websocket.zig 的客户端）：页面和 `/api/info` 只回应自己的 `Host`，`/api/info` 要 token，返回协议版本和消息的措辞表；token 不对、`Origin` 不对时握手被拒；经网关完成 `hello`；关掉 WebSocket 后 operord 那边的连接也断开（`daemon.status` 的 `clients`）。`runs.subscribe`（`Server.zig`）：先拿到列表，再收到别的客户端启动的运行、取消和删除。前端用 Vitest 测事件的文字（诊断的占位符、位置、摘要）和帧的数值转换。
+  - 已实现：读 WebSocket 帧的单元测试（分片中间夹着 ping、关闭、超长、不是 UTF-8、二进制、没有掩码，`src/web/websocket.zig`）。网关和真的服务端一起测（`src/web/gateway_test.zig`，用 websocket.zig 的客户端）：页面和 `/api/info` 只回应自己的 `Host`，`/api/info` 要 token，返回协议版本和消息的措辞表；token 不对、`Origin` 不对时握手被拒；经网关完成 `hello`；关掉 WebSocket 后 operord 那边的连接也断开（`daemon.status` 的 `clients`）。`runs.subscribe`（`connection_test.zig`）：先拿到列表，再收到别的客户端启动的运行、取消和删除。前端用 Vitest 测事件的文字（诊断的占位符、位置、摘要）和帧的数值转换。
   - 在真实的浏览器里手动跑过（2026-11-23，内置浏览器，临时目录里的 operord）：页面打开后 token 从地址栏消失；命令行 `submit` 的 dry-run 立刻出现在列表里；运行中打开详情，事件从第一条补齐，实时值和曲线跟着更新，结束后状态、时间和按钮随之变化；在页面上停止、删除运行；`daemon stop` 后页面显示原因并重连，operord 再启动后自动恢复，列表从磁盘读回；token 不对时页面说明原因；深色模式；用替身的 `open` 确认浏览器只拿到跳转文件的路径，文件权限 0600，Ctrl-C 后被删掉、以 0 退出；Vite 开发服务器转发的握手成功，直接用别的 `Origin` 连仍被拒。
   - 流程图（第二次合并）：网关列目录和读写文件，别的文件、相对路径、没有 token 时被拒（`gateway_test.zig`）；`adapters.describe` 的顺序、类型、选项、默认值和略过的 adapter 与命令（`adapter_info.zig`），经 operord 的 `adapters.describe` 和带 `source` 的 `recipe.preview`，诊断带着任务和步骤的序号（`connection_test.zig`）。Vitest（`web/src/lib/recipe/recipe.test.ts`）：示例 recipe 读进来再写回内容不变；编辑后注释还在、只改了被编辑的部分；移动、插入和删除；连线时声明变量，对象结果按字段声明；排版不重叠、拖放落在最里层的列表；折叠的组不排里面的步骤、统计它们的问题、拖进去的加在末尾；变量连线只画聚焦的节点和它们里面的步骤的；任务从左到右排、之间有箭头，拖动的任务按横向位置排进其他任务之间。
   - 在浏览器里手动跑过（2026-11-24，`operor web` 和临时目录里的 operord）：打开示例 recipe 的副本，自动找到 adapter 目录；改参数、拖入和移动步骤、连线（含对象结果的字段）、按 Delete 删除；写错变量时节点标红、侧栏列出和 `operor run` 一样的诊断、运行按钮不可用；保存后的文件只多了改动的部分；从编辑器 dry-run 并跳到运行详情；新建 recipe 并从零做出一个能通过检查的 recipe。2026-11-25 又试了变量连线和折叠：悬停或选中的节点才出现它的连线，移开就消失，“全部连线”开关，跨任务的连线横着连到右边的任务；任务从左到右排、标题之间有箭头；折叠 parallel 组和任务后显示步骤数和问题数，删掉前面的步骤后仍然折叠，双击节点库能加进折叠的任务；浅色和深色模式。
@@ -31,5 +31,5 @@ dry-run 不接触硬件，下面的测试都能在现在的 CI（Ubuntu）上跑
 - **运行的产物**（已实现）：`file_path` 的占位符（`src/recipe/data_file.zig`）和预编译对未知占位符的诊断（`pipeline_test.zig`）；文件 sink 独占创建、建好缺的目录、不覆盖已有的文件（`sinks.zig`）；运行按 ID 和 recipe 名给数据文件命名，没有 ID 时用准备运行的时间，数据文件已存在或建不了时报 `setup_error`、不动已有的文件，dry run 不写（`src/executor/data_file_test.zig`）；operord 留存编译用的 recipe 和 adapter，磁盘上的文件改了之后 `run.file` 仍返回原文，只能读 `files` 列出的名字，重启后 `run.get` 的 `data_file`、`files` 和 `run.file` 都还在，dry run 也留存但不写数据，数据文件已存在时 `run.start` 返回 `setup_failed`（`src/daemon/run_files_test.zig`）。Vitest：`plan` 的数据文件一行和 `data_file_exists` 的文字（`events.test.ts`），`Data` 的字节和文本（`files.test.ts`）。
 
   在浏览器里手动跑过（2026-11-25，`operor web` 和加载假 VISA 库的 operord，临时目录）：`submit` 的运行写出 `cross_join_sweep-<ID>.csv`，`[PLAN]` 打印数据文件；文件名固定的 recipe 第二次提交被拒，没有留下记录；运行详情的“Files”一节：复制数据文件的路径；磁盘上的 recipe 改了之后“View”显示的仍是运行当时的内容；“Download”交给浏览器的文件名和字节与原 adapter 相同（下载被截获，没有真的存盘）；dry run 显示没有数据文件；编辑器里写 `{date}` 时实时检查报错，改成 `out/{recipe}-{run}.csv` 运行后 `out/` 自动建好；被拒的运行在编辑器的问题列表里写明原因；浅色和深色模式。
-- **内存**：连续启动、结束几十个运行，用 `std.testing.allocator` 检查泄漏。
+- **内存**（已实现，`src/executor/run_test.zig`）：连续启动、结束 20 个运行，用 `std.testing.allocator` 检查泄漏。
 - **Windows**：CI 现在只在 Ubuntu 上跑测试，Windows 只做交叉编译。socket 相关的代码至少要在 Windows 上实际跑一遍，或者给 CI 加一个 Windows 测试任务。

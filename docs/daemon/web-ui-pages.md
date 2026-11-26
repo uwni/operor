@@ -25,7 +25,7 @@
 
 - 左侧的节点库按 recipe 里的仪器列出各自 adapter 的全部命令（`adapters.describe`，8.3.9），拖到图上就生成命令节点；另外有计算、等待、并行和任务。
 - 从一个节点的结果拖到另一个节点的参数上，就是让那个参数引用结果变量（`${变量}`）；结果还没有变量时，自动在 `vars` 里声明一个。变量的引用关系（从 `assign` 到 `${变量}`）画成虚线。
-- 排版按结构自动完成：任务和步骤自上而下，并行框里的节点横向排开，调整顺序靠拖动。不保存节点的位置：recipe 里没有地方放，另存的话，手改 YAML 之后就对不上了。
+- 排版按结构自动完成：任务从左到右，任务里的步骤自上而下，并行框里的节点横向排开，调整顺序靠拖动。不保存节点的位置：recipe 里没有地方放，另存的话，手改 YAML 之后就对不上了。
 - 表达式（`compute`、`if`、`while`、`stop_when`）仍然是文本，输入时提示变量名。
 - 校验：编辑时把当前内容交给 operord 预编译（`recipe.preview` 的 `source`，8.3.9）。诊断带着任务和步骤的序号（`context`），对应的节点标红。
 - 保存之后可以 dry-run 或运行（`run.start`），然后跳到运行详情。运行用的总是磁盘上的文件，这样运行记录里的路径才有意义。
@@ -77,7 +77,7 @@ REPL 页面（`#/repl`）是 `operor repl`，放在页面上的终端里：命�
 
 - **运行列表**：由 `runs.subscribe`（8.3.9）维持，命令行提交的运行也会出现。显示 ID、recipe、状态、开始和结束时间、是否 dry-run；可以停止、删除，可以在流程图里打开它的 recipe。
 - **运行详情**：先 `run.get`，再 `run.subscribe`（`frames: true`）。事件按顺序列出，警告和错误用颜色区分；`live` 事件单独显示，只保留最新值。断线重连后用 `from_seq` 接着订阅，不重复也不遗漏（5.4）。
-- **曲线**：画 `run.frames` 推送的帧，列名来自 `run.get` 的 `columns`。横轴默认是帧的序号，也可以选某一列；纵轴可以选几列；值按数字解析，不是数字的地方断开。帧不回放（5.4），所以只能画出打开页面之后收到的帧，加上 `run.get` 的最新一帧；每条曲线只保留最近的一部分点（上限待定）。页面打开时运行已经结束的，不画只有一个点的图，而是说明数据在哪个文件里（`run.get` 的 `data_file`；dry run 不写数据文件）。
+- **曲线**：画 `run.frames` 推送的帧，列名来自 `run.get` 的 `columns`。横轴默认是帧的序号，也可以选某一列；纵轴可以选几列；值按数字解析，不是数字的地方断开。帧不回放（5.4），所以只能画出打开页面之后收到的帧，加上 `run.get` 的最新一帧；每条曲线只保留最近的 50,000 帧（`web/src/lib/frames.ts`）。页面打开时运行已经结束的，不画只有一个点的图，而是说明数据在哪个文件里（`run.get` 的 `data_file`；dry run 不写数据文件）。
 - **文件**：`run.get` 的 `data_file` 和 `files`。数据文件的路径可以复制；recipe 和 adapter 是运行当时编译的那一份（5.4），用 `run.file` 取回，可以在页面里查看，也可以下载（`Blob`）。取回的内容按文件名缓存在页面里，只取一次（`src/lib/files.ts`）。在有这两个字段之前记录的运行没有这一节。
 - **状态栏**：和网关的连接状态，operord 的版本和 pid（`daemon.status`）。
 
@@ -105,7 +105,7 @@ REPL 页面（`#/repl`）是 `operor repl`，放在页面上的终端里：命�
 `runs.subscribe`、协议版本 2、`adapters.describe`、`recipe.preview` 的 `source`、`session.open` 的 adapter 和 `session.call` 都已实现，见 5.3。
 
 - `session.call` 和运行共用代码。预编译的命令（`PrecompiledCommand`，由 `compileCommand` 生成，`adapters.describe` 也用它）不再属于某台仪器：运行的步骤自己记着发给哪台（`Step.InstrumentCall.target`），会话发给自己的。参数用 `compileStepArgs` 检查：会话没有变量，所以只能是常量，诊断和 recipe 的一样。响应由 `src/executor/response.zig` 的 `parse` 解析成值，运行再存进变量（`step.zig` 的 `storeResponse`），会话把值交给客户端。
-- 协议版本已经升到 2（随 `runs.subscribe` 一起）。旧的 operord 会把新请求理解错，比如不认识 `source` 时预览的是磁盘上的旧文件，所以不能只靠 `method_not_found`；旧的 operord 还在运行时 `hello` 失败，按第 11 节"版本不一致"的办法提示先 `operor daemon stop`。版本 2 包括第 5 步的全部改动：三次合并之间不发布，后两次就不用再升；中间发布了的话，加上面这些时要再升一次。
+- 协议版本已经升到 2（随 `runs.subscribe` 一起）。旧的 operord 会把新请求理解错，比如不认识 `source` 时预览的是磁盘上的旧文件，所以不能只靠 `method_not_found`；旧的 operord 还在运行时 `hello` 失败，按第 11 节"版本不一致"的办法提示先 `operor daemon stop`。版本 2 包括第 5 步的全部改动。
 
 ## 8.3.10 第一版不做
 

@@ -2,7 +2,7 @@
 
 属于 [operord 设计](../daemon.md)。页面的设计接着在 [Web UI 的页面](web-ui-pages.md) 里。
 
-状态：设计（2026-11-20）。第一部分已实现（2026-11-23）：`operor web`、鉴权、WebSocket 转发、前端的构建和协议类型的生成、协议版本 2 和 `runs.subscribe`、运行列表和运行详情。第二部分已实现（2026-11-24）：流程图（8.3.5）、文件读写（8.3.4）、`adapters.describe` 和 `recipe.preview` 的 `source`（5.3）。第三部分已实现（2026-11-24）：仪器面板（8.3.6）、`session.open` 带 adapter 和 `session.call`（5.3）。第四部分已实现（2026-11-25）：REPL 页面和网关的 `/repl`（8.3.6）。
+状态：已实现（2026-11-23 到 2026-11-25，分四次合并）。
 
 图形界面做成浏览器里的页面，不用原生 GUI（dvui 或 Native SDK）。原因：
 

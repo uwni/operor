@@ -46,7 +46,7 @@ operord 由平台的服务管理器在第一个客户端连接时启动（socket
 
 没有进行中的运行、没有客户端连接、也没有交互会话，持续 `--idle-timeout` 后自动退出；这期间有任何变化，计时都从头开始。默认值取决于谁启动了它：服务管理器启动的（以及 Windows 上 operor 启动的）默认 10 分钟，因为下一个客户端会让它再被启动；在终端里直接运行的默认不退出。`--idle-timeout 0` 表示不自动退出。已结束运行的记录在 `runs/` 里，operord 退出后仍然能查到。
 
-已实现（交互会话属于第 4 步）：`Activity`（`src/daemon/Activity.zig`）在一个锁下记录客户端数和未结束的运行数，变化时广播；`Server` 里有一个等待任务，用 `std.Io.Condition.waitTimeout` 等到空闲满时长后请求关闭，没有轮询。
+已实现：`Activity`（`src/daemon/Activity.zig`）在一个锁下记录客户端数和未结束的运行数，变化时广播；`Server` 里有一个等待任务，用 `std.Io.Condition.waitTimeout` 等到空闲满时长后请求关闭，没有轮询。
 
 ## 6.4 关闭
 
@@ -57,7 +57,7 @@ operord 由平台的服务管理器在第一个客户端连接时启动（socket
 3. 等待运行执行完 teardown 并关闭仪器，最多等 30 秒。
 4. 删除自己创建的 socket（属于服务管理器的不动），释放锁，退出。
 
-现在的实现（`Server.serve`）：信号处理函数、`daemon.shutdown` 和空闲计时都只设置一个 `std.Io.Event`；`serve` 醒来后取消空闲计时和 accept 任务，取消连接所在的 `std.Io.Group`（连接的订阅推送随之停止），再请求所有运行停止，最多等 30 秒（`Activity.waitForRuns`）。每个运行有一个等待任务，运行停下后写好 `run.json` 才算结束。都停下了就删除自己创建的 socket、释放锁、正常退出；30 秒内没停下的，记一条错误后直接以 1 退出，这些运行在下次启动时记为 `OperordExited`（5.4）。teardown 属于第 4 步。
+现在的实现（`Server.serve`）：信号处理函数、`daemon.shutdown` 和空闲计时都只设置一个 `std.Io.Event`；`serve` 醒来后取消空闲计时和 accept 任务，取消连接所在的 `std.Io.Group`（连接的订阅推送随之停止），再请求所有运行停止，最多等 30 秒（`Activity.waitForRuns`）。每个运行有一个等待任务，运行停下后写好 `run.json` 才算结束。都停下了就删除自己创建的 socket、释放锁、正常退出；30 秒内没停下的，记一条错误后直接以 1 退出，这些运行在下次启动时记为 `OperordExited`（5.4）。
 
 `operor daemon stop` 发出 `daemon.shutdown` 后，一直等到 operord 释放锁才返回：它用阻塞的 `File.lock` 等锁，和 35 秒的 `sleep` 一起放进 `std.Io.Select`，谁先完成就用谁，没有轮询。所以 `operor daemon stop && operor daemon start` 不会撞上还没退出的旧进程。operord 由服务管理器启动时，`daemon stop` 会说明下一个客户端连接时它会再被启动。
 

@@ -2,7 +2,7 @@
 
 属于 [operord 设计](../daemon.md)。
 
-这一部分不涉及 operord。`operor run` 的输出和改造前逐字节相同，唯一的有意改动是帧缓冲已满时的 `[WARN]` 标签现在和其他警告一样带颜色；在终端上，实时显示区的重绘次数变少，最终画面不变。原有测试全部通过。
+这一部分不涉及 operord。
 
 ## 4.1 Run 句柄（`src/executor/Run.zig`）
 
@@ -22,7 +22,7 @@ pub fn unsubscribeFrames(run: *Run, subscription: *Subscription) void;
 - `cancel` 只做原子操作，任何线程和信号处理函数都能调用。
 - `wait` 返回运行失败时的错误，被取消的运行正常返回。`deinit` 会先取消仍在进行的运行并等它结束。
 - `Status`：`ready`、`running`、`stopping`、`finished`、`failed`、`cancelled`。
-- `Env`（`src/executor/Env.zig`）放进程级的共享资源：`io`，以及第一次需要时才加载的 VISA 和资源管理器。仪器注册表留到第 4 步。
+- `Env`（`src/executor/Env.zig`）放进程级的共享资源：`io`、第一次需要时才加载的 VISA 和资源管理器，以及仪器注册表（第 7 节）。
 - `RunSpec` 描述"运行什么"；VISA 库的路径在 `Env` 里。
 
 ## 4.2 按运行取消
@@ -50,7 +50,7 @@ pub fn unsubscribeFrames(run: *Run, subscription: *Subscription) void;
 - 事件类型在第 2 步移到了 protocol 模块：operord 把它们原样序列化发给客户端，客户端（包括 `operor attach`）解析回同样的类型。`src/executor/event.zig` 只保留 `EventSink` 和把诊断转成事件的 `DiagnosticEvents`。
 - 事件里的错误是错误名（字符串，如 `"FileNotFound"`），不是 `anyerror`，这样事件转成 JSON 再还原不会丢信息。加载不了 VISA 时，事件只带 `path` 和 `symbol`，由 `symbol` 是否为空区分"找不到库"和"缺少函数"。
 - `EventSink` 的写法和 `std.mem.Allocator` 一样：`ptr` 指向实现，`vtable` 放它的函数。它的调用不会并发；事件只在调用期间有效，要保留就用 `Event.clone` 深拷贝。
-- `TextRenderer`（`src/executor/TextRenderer.zig`）把事件渲染成原来的文本，并管理终端的实时显示区。operord 会有自己的 sink（5.4 的事件日志）。
+- `TextRenderer`（`src/executor/TextRenderer.zig`）把事件渲染成原来的文本，并管理终端的实时显示区。operord 的 sink 是 5.4 的事件日志。
 - 运行中的事件经 `EventQueue` 交给事件线程。改造前的日志队列是单生产者队列，但采样线程、监控线程和 sink 线程都会往里写，是一个数据竞争。`EventQueue` 基于 `std.Io.Queue`（多生产者、多消费者）：生产者用不阻塞的 `put`，队列满时丢弃并计数；事件线程阻塞在 `get` 上，运行结束时关闭队列，不再轮询。
 - `TextRenderer` 每处理一个事件就 flush 一次。改造前运行期间不 flush，输出要攒满 1 KB 的缓冲才会出现在终端上。
 
@@ -64,9 +64,9 @@ pub fn unsubscribeFrames(run: *Run, subscription: *Subscription) void;
 
 ## 4.5 帧订阅（`src/executor/pipeline/hub.zig`）
 
-- `Hub` 从 `src/api/` 移进流水线，不再和 WebSocket 绑在一起。`Run.subscribeFrames` 返回一个 `Subscription`：独立的有界队列，可以用 `waitForFrame` 等待；运行结束、所有帧都送达后自动关闭。
+- `Hub` 从 `src/api/` 移进流水线，不再和 WebSocket 绑在一起。`Run.subscribeFrames` 返回一个 `Subscription`：独立的有界队列，可以用 `receive` 等待；运行结束、所有帧都送达后自动关闭。
 - 只有设置了 `pipeline.api_port` 或 `RunSpec.frame_subscriptions` 的运行才创建 `Hub`，`operor run` 不会多开线程。
-- `Subscription` 基于 `std.Io.Queue`：hub 推送时不阻塞，队列满时新到的帧被丢弃并计数（`droppedCount`），从不拖慢采样；订阅者用 `receive` 等待并一次取走所有已到的帧（可取消），运行结束、帧都取完后返回 `error.Closed`。`docs/api.md` 原来写的是丢弃最旧的帧，和代码不符，已经改正。Hub 内部的转发队列也换成了 `std.Io.Queue`，广播线程不再轮询。
+- `Subscription` 基于 `std.Io.Queue`：hub 推送时不阻塞，队列满时新到的帧被丢弃并计数（`droppedCount`），从不拖慢采样；订阅者用 `receive` 等待并一次取走所有已到的帧（可取消），运行结束、帧都取完后返回 `error.Closed`。Hub 内部的转发队列也换成了 `std.Io.Queue`，广播线程不再轮询。
 - `ApiServer` 改为通过订阅取数据。accept 循环是一个 `io.concurrent` 任务，连接放进 `std.Io.Group`，停止时取消它们并等它们结束，不再需要连自己一次来唤醒 accept，也不再手动记录和回收连接线程。改造前连接线程是 detach 的，服务停止、`Hub` 释放后它们还可能访问已释放的内存；一次性的 CLI 停止后进程马上退出，所以看不出问题，但在 operord 里会出错。
 
 ## 4.6 内存
