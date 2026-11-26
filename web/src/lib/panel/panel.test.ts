@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AdapterInfo, ArgInfo } from "../protocol.gen";
-import { defaultInput, generateLayout, initialInputs, newWidget, panelFileName, parseLayout, printLayout, unplaced, type Reading } from "./layout";
+import { defaultInput, generateLayout, initialInputs, inputsFor, newWidget, panelFileName, parseLayout, printLayout, shownType, stylesFor, unplaced, type Reading } from "./layout";
 import { callArgs, dataText, formatAge, formatNumber, initialInput, isAlarm, partOf, partsOf } from "./values";
 
 function arg(name: string, type: ArgInfo["type"], more: Partial<ArgInfo> = {}): ArgInfo {
@@ -107,6 +107,25 @@ describe("layouts", () => {
     expect(defaultInput(arg("mode", "option", { options: ["A", "B", "C", "D", "E"] }))).toBe("select");
     expect(defaultInput(arg("voltage", "float"))).toBe("number");
     expect(defaultInput(arg("channels", "list"))).toBe("text");
+    expect(inputsFor("float")).toEqual(["number", "slider"]);
+    expect(inputsFor("option")).toEqual(["segments", "select"]);
+    expect(inputsFor("bool")).toEqual(["switch"]);
+  });
+
+  it("start every argument and reading in a way its type allows", () => {
+    for (const type of ["string", "int", "float", "bool", "list", "option"] as const) {
+      for (const options of [["A"], ["A", "B", "C", "D", "E"]]) expect(inputsFor(type)).toContain(defaultInput(arg("x", type, { options })));
+    }
+    for (const command of psu.commands.filter((found) => found.read !== null)) {
+      const reading = newWidget(command) as Reading;
+      expect(stylesFor(shownType(command, null))[0]).toBe(reading.style);
+    }
+    expect(stylesFor("int")).toEqual(["digital", "segments", "gauge", "bar", "trend", "light", "text"]);
+    expect(stylesFor("bool")).toEqual(["light", "text"]);
+    expect(stylesFor("string")).toEqual(["text"]);
+    // All parts of a list or object show as text; one part as its type.
+    expect(stylesFor(shownType(psu.commands[4]!, null))).toEqual(["text"]);
+    expect(shownType(psu.commands[4]!, "code")).toBe("int");
   });
 
   it("leave the commands they do not show unplaced", () => {
@@ -119,16 +138,35 @@ describe("layouts", () => {
     const layout = generateLayout(psu);
     const reading = layout.widgets[3] as Reading;
     Object.assign(reading, { style: "gauge", unit: "V", min: 0, max: 30, high: 25, interval: 500, label: "Output" });
-    expect(parseLayout(printLayout(layout))).toEqual(layout);
+    Object.assign(layout.widgets[0]!, { inputs: { voltage: "slider" }, ranges: { voltage: { min: 0, max: 5, step: 0.1 } } });
+    expect(parseLayout(printLayout(layout), psu)).toEqual(layout);
   });
 
   it("read from files written by hand take the adapter's defaults for what they leave out", () => {
-    const layout = parseLayout('{"widgets": [{"kind": "reading", "command": "get_voltage", "style": "dial", "interval": -5}, {"kind": "control"}, {"kind": "raw"}]}');
+    const layout = parseLayout('{"widgets": [{"kind": "reading", "command": "get_voltage", "style": "dial", "interval": -5}, {"kind": "control"}, {"kind": "raw"}]}', psu);
     expect(layout.widgets).toEqual([
       { kind: "reading", command: "get_voltage", label: "", values: {}, style: "digital", part: null, unit: "", min: null, max: null, low: null, high: null, digits: null, interval: 0 },
       { kind: "raw" },
     ]);
-    expect(() => parseLayout('{"panels": []}')).toThrow("no list of widgets");
-    expect(() => parseLayout("{")).toThrow();
+    expect(() => parseLayout('{"panels": []}', psu)).toThrow("no list of widgets");
+    expect(() => parseLayout("{", psu)).toThrow();
+  });
+
+  it("read from files written by hand fall back to the type's default for styles and inputs it does not allow", () => {
+    const widget = (command: string, more: object) => ({ kind: "reading", command, ...more });
+    const text = JSON.stringify({
+      widgets: [
+        widget("get_output", { style: "dial" }),
+        widget("get_output", { style: "gauge" }),
+        widget("get_error", { style: "gauge" }),
+        widget("get_error", { style: "gauge", part: "code" }),
+        widget("get_status", { style: "gauge" }),
+        { kind: "control", command: "set_output", inputs: { state: "slider" } },
+        { kind: "control", command: "set_mode", inputs: { mode: "select", other: "select" } },
+      ],
+    });
+    const widgets = parseLayout(text, psu).widgets;
+    expect(widgets.map((found) => (found.kind === "reading" ? found.style : null))).toEqual(["light", "light", "text", "gauge", "text", null, null]);
+    expect(widgets.slice(5).map((found) => (found.kind === "control" ? found.inputs : null))).toEqual([{}, { mode: "select" }]);
   });
 });

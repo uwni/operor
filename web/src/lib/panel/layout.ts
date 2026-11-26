@@ -2,7 +2,7 @@
 // the adapter it shows, in which order and how. It is kept next to the
 // adapter in `<adapter>.panel.json`, which instruments of the same model
 // share; without one, the layout comes from the adapter.
-import type { AdapterInfo, ArgInfo, CommandInfo } from "../protocol.gen";
+import type { AdapterInfo, ArgInfo, ArgType, CommandInfo, ValueType } from "../protocol.gen";
 import { initialInput, type ArgInput } from "./values";
 
 /** How a reading shows its value. */
@@ -95,7 +95,7 @@ export function newWidget(command: CommandInfo): Control | Reading {
     command: command.name,
     label: "",
     values: initialInputs(command),
-    style: defaultStyle(command),
+    style: stylesFor(shownType(command, null))[0],
     part: null,
     unit: "",
     min: null,
@@ -107,26 +107,46 @@ export function newWidget(command: CommandInfo): Control | Reading {
   };
 }
 
-function defaultStyle(command: CommandInfo): ReadingStyle {
+/**
+ * The type of what a reading of `command` shows: the value's, or that of
+ * the `part` of a list or object it shows; null when it shows all parts.
+ */
+export function shownType(command: CommandInfo, part: string | null): ValueType | null {
   const read = command.read;
-  if (read === null || !("scalar" in read)) return "text";
-  if (read.scalar === "float" || read.scalar === "int") return "digital";
-  return read.scalar === "bool" ? "light" : "text";
+  if (read === null) return null;
+  if ("scalar" in read) return read.scalar;
+  if (part === null) return null;
+  if ("list" in read) return read.list[Number(part)] ?? null;
+  if ("spread" in read) return read.spread;
+  return read.object.find((field) => field.name === part)?.type ?? null;
 }
 
-/** How an argument is entered unless its control says otherwise. */
-export function defaultInput(arg: ArgInfo): InputStyle {
-  switch (arg.type) {
+/** The styles a reading of a value of `type` can have, the one it starts with first; null: all parts, as text. */
+export function stylesFor(type: ValueType | null): readonly [ReadingStyle, ...ReadingStyle[]] {
+  if (type === "float" || type === "int") return readingStyles;
+  if (type === "bool") return ["light", "text"];
+  return ["text"];
+}
+
+/** The ways an argument of `type` can be entered, the usual one first. */
+export function inputsFor(type: ArgType): readonly [InputStyle, ...InputStyle[]] {
+  switch (type) {
     case "bool":
-      return "switch";
+      return ["switch"];
     case "option":
-      return arg.options.length <= 4 ? "segments" : "select";
+      return ["segments", "select"];
     case "int":
     case "float":
-      return "number";
+      return ["number", "slider"];
     default:
-      return "text";
+      return ["text"];
   }
+}
+
+/** How an argument is entered unless its control says otherwise: the usual way, but options that segments do not fit in a list. */
+export function defaultInput(arg: ArgInfo): InputStyle {
+  if (arg.type === "option" && arg.options.length > 4) return "select";
+  return inputsFor(arg.type)[0];
 }
 
 /** The commands of the adapter that no widget shows, in the adapter's order. */
@@ -141,37 +161,47 @@ export function printLayout(layout: PanelLayout): string {
 }
 
 /**
- * Reads a panel file. Fields it does not have take the generated layout's
- * values, so that files written by hand or by older pages work. Throws
- * when the file is not a layout at all.
+ * Reads a panel file of `adapter`'s instruments. Fields it does not have
+ * take the generated layout's values, so that files written by hand or by
+ * older pages work; a style or input that the type of the value or argument
+ * does not allow, such as one this page does not know, is the type's
+ * default. Throws when the file is not a layout at all.
  */
-export function parseLayout(text: string): PanelLayout {
+export function parseLayout(text: string, adapter: AdapterInfo): PanelLayout {
   const data: unknown = JSON.parse(text);
   if (!isObject(data) || !Array.isArray(data.widgets)) throw new Error("the file has no list of widgets");
-  return { widgets: data.widgets.filter(isObject).map(readWidget).filter((widget) => widget !== null) };
+  return { widgets: data.widgets.filter(isObject).map((widget) => readWidget(widget, adapter)).filter((widget) => widget !== null) };
 }
 
-function readWidget(data: Record<string, unknown>): Widget | null {
+function readWidget(data: Record<string, unknown>, adapter: AdapterInfo): Widget | null {
   if (data.kind === "raw") return { kind: "raw" };
   if (typeof data.command !== "string") return null;
   const label = typeof data.label === "string" ? data.label : "";
+  // A command the adapter does not have any more has no types, so it keeps only the defaults.
+  const command = adapter.commands.find((found) => found.name === data.command);
   if (data.kind === "control") {
+    const allows = (name: string, value: unknown) => {
+      const arg = command?.args.find((found) => found.name === name);
+      return arg !== undefined && inputsFor(arg.type).includes(value as InputStyle);
+    };
     return {
       kind: "control",
       command: data.command,
       label,
-      inputs: isObject(data.inputs) ? filterValues(data.inputs, (value) => inputStyles.includes(value as InputStyle)) : {},
+      inputs: isObject(data.inputs) ? filterValues(data.inputs, (value, name) => allows(name, value)) : {},
       ranges: isObject(data.ranges) ? filterValues(data.ranges, isRange) : {},
     };
   }
   if (data.kind !== "reading") return null;
+  const part = typeof data.part === "string" ? data.part : null;
+  const styles = stylesFor(command ? shownType(command, part) : null);
   return {
     kind: "reading",
     command: data.command,
     label,
     values: isObject(data.values) ? filterValues<ArgInput>(data.values, (value) => typeof value === "string" || typeof value === "boolean") : {},
-    style: readingStyles.includes(data.style as ReadingStyle) ? (data.style as ReadingStyle) : "digital",
-    part: typeof data.part === "string" ? data.part : null,
+    style: styles.includes(data.style as ReadingStyle) ? (data.style as ReadingStyle) : styles[0],
+    part,
     unit: typeof data.unit === "string" ? data.unit : "",
     min: numberOrNull(data.min),
     max: numberOrNull(data.max),
@@ -186,8 +216,8 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function filterValues<T>(record: Record<string, unknown>, keep: (value: unknown) => boolean): Record<string, T> {
-  return Object.fromEntries(Object.entries(record).filter(([, value]) => keep(value))) as Record<string, T>;
+function filterValues<T>(record: Record<string, unknown>, keep: (value: unknown, key: string) => boolean): Record<string, T> {
+  return Object.fromEntries(Object.entries(record).filter(([key, value]) => keep(value, key))) as Record<string, T>;
 }
 
 function isRange(value: unknown): boolean {

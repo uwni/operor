@@ -3,30 +3,11 @@
      decimals, how often it reads and its fixed arguments; for a control
      how each argument is entered. -->
 <script lang="ts">
-  import { defaultInput, defaultInterval, type Control, type InputStyle, type Reading, type ReadingStyle } from "../../lib/panel/layout";
-  import type { ArgInfo, CommandInfo, ValueType } from "../../lib/protocol.gen";
+  import { defaultInput, defaultInterval, inputsFor, shownType, stylesFor, type Control, type InputStyle, type Reading } from "../../lib/panel/layout";
+  import type { ArgInfo, CommandInfo } from "../../lib/protocol.gen";
   import ArgField from "./ArgField.svelte";
 
   let { widget, command }: { widget: Control | Reading; command: CommandInfo } = $props();
-
-  const numberStyles: ReadingStyle[] = ["digital", "segments", "gauge", "bar", "trend", "light", "text"];
-
-  /** The type of what the reading shows; null when it shows all parts of a list or object. */
-  function shownType(reading: Reading): ValueType | null {
-    const read = command.read;
-    if (read === null) return null;
-    if ("scalar" in read) return read.scalar;
-    if (reading.part === null) return null;
-    if ("list" in read) return read.list[Number(reading.part)] ?? null;
-    if ("spread" in read) return read.spread;
-    return read.object.find((field) => field.name === reading.part)?.type ?? null;
-  }
-
-  function stylesFor(type: ValueType | null): ReadingStyle[] {
-    if (type === "float" || type === "int") return numberStyles;
-    if (type === "bool") return ["light", "text"];
-    return ["text"];
-  }
 
   /** The parts a reading can show, for a `read` that has parts. */
   const parts = $derived.by((): string[] | null => {
@@ -36,12 +17,6 @@
     if ("object" in read) return read.object.map((field) => field.name);
     return [];
   });
-
-  function inputsFor(arg: ArgInfo): InputStyle[] {
-    if (arg.type === "option") return ["segments", "select"];
-    if (arg.type === "int" || arg.type === "float") return ["number", "slider"];
-    return [defaultInput(arg)];
-  }
 
   function numberOrNull(text: string): number | null {
     const number = Number(text);
@@ -58,7 +33,7 @@
   <label>Label <input type="text" placeholder={widget.command} bind:value={widget.label} /></label>
   {#if widget.kind === "reading"}
     {@const reading = widget}
-    {@const type = shownType(reading)}
+    {@const type = shownType(command, reading.part)}
     {#if parts !== null}
       <label>
         Shows
@@ -108,7 +83,7 @@
   {:else}
     {@const control = widget}
     {#each command.args as arg (arg.name)}
-      {@const choices = inputsFor(arg)}
+      {@const choices = inputsFor(arg.type)}
       {#if choices.length > 1}
         <label>
           {arg.name} as

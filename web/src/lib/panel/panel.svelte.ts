@@ -161,7 +161,7 @@ export class InstrumentPanel {
     let widgets = generateLayout(adapter).widgets;
     try {
       const text = await readFile(token(), this.layoutPath);
-      widgets = parseLayout(text).widgets;
+      widgets = parseLayout(text, adapter).widgets;
       this.hasFile = true;
     } catch (error) {
       this.hasFile = false;
