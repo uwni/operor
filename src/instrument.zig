@@ -4,31 +4,34 @@ const std = @import("std");
 
 pub const default_chunk_size: usize = 1024;
 
-/// Fixed-size termination character buffer (up to 4 bytes, e.g. "\r\n").
+/// What ends the messages to or from an instrument, e.g. "\r\n": at most
+/// `max_len` bytes. Adapters, runs and sessions all make theirs with `init`,
+/// so that they accept and refuse the same ones.
 pub const Termination = struct {
     pub const max_len = 4;
 
     buf: [max_len]u8 = undefined,
     len: usize = 0,
 
+    /// The termination `bytes`; more than `max_len` of them fail with
+    /// `error.TerminationTooLong`.
+    pub fn init(bytes: []const u8) error{TerminationTooLong}!Termination {
+        if (bytes.len > max_len) return error.TerminationTooLong;
+        var termination: Termination = .{ .len = bytes.len };
+        @memcpy(termination.buf[0..bytes.len], bytes);
+        return termination;
+    }
+
     pub fn constSlice(self: *const Termination) []const u8 {
         return self.buf[0..self.len];
     }
-
-    pub fn fromSlice(s: []const u8) Termination {
-        var t: Termination = .{};
-        const n = @min(s.len, max_len);
-        @memcpy(t.buf[0..n], s[0..n]);
-        t.len = n;
-        return t;
-    }
-
-    pub fn append(self: *Termination, byte: u8) error{Overflow}!void {
-        if (self.len >= max_len) return error.Overflow;
-        self.buf[self.len] = byte;
-        self.len += 1;
-    }
 };
+
+test "a termination has at most max_len bytes" {
+    try std.testing.expectEqualStrings("\r\n", (try Termination.init("\r\n")).constSlice());
+    try std.testing.expectEqualStrings("1234", (try Termination.init("1234")).constSlice());
+    try std.testing.expectError(error.TerminationTooLong, Termination.init("12345"));
+}
 
 /// High-level session configuration applied when opening an instrument.
 pub const InstrumentOptions = struct {

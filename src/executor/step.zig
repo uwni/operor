@@ -99,7 +99,7 @@ pub fn renderInstrumentCall(
         allocator,
         stack_buffer,
         resolved_args,
-        step.target.write_termination,
+        step.target.write_termination.constSlice(),
         float_precision,
     );
 }

@@ -167,6 +167,7 @@ export type DiagnosticMessage =
   | { kind: "nested_parallel_step" }
   | { kind: "duplicate_parallel_instrument"; instrument: string }
   | { kind: "adapter_not_found" }
+  | { kind: "termination_too_long"; setting: string; len: number; max_len: number }
   | { kind: "instrument_not_found"; instrument: string }
   | { kind: "command_not_found"; instrument: string; command: string }
   | { kind: "invalid_call_format"; call: string }

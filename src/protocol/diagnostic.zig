@@ -61,6 +61,13 @@ pub const Message = union(enum) {
     nested_parallel_step,
     duplicate_parallel_instrument: struct { instrument: []const u8 },
     adapter_not_found,
+    /// The adapter's `read_termination` or `write_termination`, `setting`,
+    /// has `len` bytes, more than the `max_len` a termination can have.
+    termination_too_long: struct {
+        setting: []const u8,
+        len: usize,
+        max_len: usize,
+    },
     instrument_not_found: struct { instrument: []const u8 },
     command_not_found: struct {
         instrument: []const u8,

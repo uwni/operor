@@ -14,9 +14,9 @@ meta: schema.AdapterMeta,
 instrument: schema.InstrumentSpec,
 /// In the order the adapter declares them.
 commands: std.array_hash_map.String(Command),
-/// Suffix appended to every write command (e.g. "\n", "\r\n").
-/// Empty string means no write termination. Owned by the adapter arena.
-write_termination: []const u8,
+/// Suffix appended to every write command (e.g. "\n", "\r\n"); empty for
+/// none.
+write_termination: instrument_types.Termination,
 /// Resolved session options derived from adapter metadata, excluding write termination.
 options: instrument_types.InstrumentOptions,
 

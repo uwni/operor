@@ -34,6 +34,60 @@ test "sessions need VISA, and only their own connection can use them" {
     try std.testing.expectEqual(not_found, (try client.call(arena, .@"session.close", .{ .session = 1 })).failure.code);
 }
 
+test "sessions and runs refuse the same adapters and paths" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var t: TestServer = undefined;
+    try t.init();
+    defer t.deinit();
+    t.visa = .{ .library = "/nonexistent/visa" };
+    try t.workspace.writeFile("adapters/long.yaml",
+        \\instrument:
+        \\  write_termination: "\r\n\r\n\r"
+        \\commands:
+        \\  reset:
+        \\    write: "*RST"
+    );
+    try t.workspace.writeFile("recipes/long.yaml",
+        \\instruments:
+        \\  psu:
+        \\    adapter: long.yaml
+        \\    resource: "GPIB0::1::INSTR"
+        \\pipeline:
+        \\  record: all
+        \\tasks:
+        \\  - name: reset
+        \\    steps:
+        \\      - call: psu.reset
+    );
+    try t.start(null);
+    defer t.stop() catch |err| std.debug.panic("server failed: {s}", .{@errorName(err)});
+
+    var client = try t.connect();
+    defer client.deinit();
+    const adapters = try t.path(arena, "adapters");
+    const recipe = try t.path(arena, "recipes/long.yaml");
+
+    // A write termination longer than a termination can be.
+    const opened = (try client.call(arena, .@"session.open", .{ .resource = "GPIB0::1::INSTR", .adapter_dir = adapters, .adapter = "long.yaml" })).failure;
+    const started = (try client.call(arena, .@"run.start", .{ .adapter_dir = adapters, .recipe = recipe, .dry_run = true })).failure;
+    for ([_]protocol.rpc.Error(protocol.api.ErrorData){ opened, started }) |failure| {
+        try std.testing.expectEqual(Code.setup_failed, failure.code);
+        const too_long = failure.data.?.events[0].diagnostic.item.message.termination_too_long;
+        try std.testing.expectEqualStrings("write_termination", too_long.setting);
+        try std.testing.expectEqual(@as(usize, 5), too_long.len);
+    }
+
+    // A relative adapter directory.
+    const relative_session = (try client.call(arena, .@"session.open", .{ .resource = "GPIB0::1::INSTR", .adapter_dir = "adapters", .adapter = "long.yaml" })).failure;
+    const relative_run = (try client.call(arena, .@"run.start", .{ .adapter_dir = "adapters", .recipe = recipe })).failure;
+    try std.testing.expectEqual(Code.invalid_params, relative_session.code);
+    try std.testing.expectEqual(relative_run.code, relative_session.code);
+    try std.testing.expectEqualStrings(relative_run.message, relative_session.message);
+}
+
 test "a session opened with an adapter calls the adapter's commands" {
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();

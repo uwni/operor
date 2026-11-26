@@ -66,3 +66,4 @@ Notes:
 - `float_precision` sets the default number of decimal places for all `float` arguments in this adapter.
 - `write_termination` is appended automatically to every command sent through that adapter.
 - `read_termination`, `timeout_ms`, `query_delay_ms`, and `chunk_size` tune the VISA session used for instruments that reference the adapter.
+- `write_termination` and `read_termination` have at most 4 bytes. A longer one is an error in the adapter (`termination_too_long`), so runs and the web UI's instrument panels refuse the adapter alike.

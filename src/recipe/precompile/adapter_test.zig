@@ -193,7 +193,7 @@ test "adapter arg precision overrides recipe global float precision" {
     args[call.command.argIndex("current").?] = .{ .float = 12.7 };
 
     var stack_buf: [64]u8 = undefined;
-    var rendered = try call.command.render(gpa, stack_buf[0..], args[0..], call.target.write_termination, compiled.float_precision);
+    var rendered = try call.command.render(gpa, stack_buf[0..], args[0..], call.target.write_termination.constSlice(), compiled.float_precision);
     defer rendered.deinit(gpa);
 
     try std.testing.expectEqualStrings("WA1550.13;CU13", rendered.bytes);
@@ -278,7 +278,7 @@ test "precompiled command applies list separators and element formats" {
     args[call.command.argIndex("voltages").?] = .{ .list = recipe_ir.Value.List.borrow(voltage_items[0..]) };
 
     var stack_buf: [64]u8 = undefined;
-    var rendered = try call.command.render(gpa, stack_buf[0..], args[0..], call.target.write_termination, 1);
+    var rendered = try call.command.render(gpa, stack_buf[0..], args[0..], call.target.write_termination.constSlice(), 1);
     defer rendered.deinit(gpa);
 
     try std.testing.expectEqualStrings("OUTP ON|OFF;VOLT 1.0;2.5", rendered.bytes);

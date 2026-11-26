@@ -85,7 +85,9 @@ fn buildAdapter(
     }
 
     const inst = parsed.instrument;
-    const write_termination = inst.write_termination orelse "";
+    // Both are checked before either fails, so that both are reported.
+    const write_termination = termination(reporter, inst, .write_termination);
+    const read_termination = termination(reporter, inst, .read_termination);
 
     return Adapter{
         .arena = adapter_arena.*,
@@ -94,14 +96,29 @@ fn buildAdapter(
         .meta = parsed.metadata,
         .instrument = inst,
         .commands = commands,
-        .write_termination = write_termination,
+        .write_termination = try write_termination,
         .options = .{
             .timeout_ms = inst.timeout_ms,
-            .read_termination = instrument.Termination.fromSlice(inst.read_termination orelse ""),
+            .read_termination = try read_termination,
             .query_delay_ms = inst.query_delay_ms orelse 0,
             .chunk_size = inst.chunk_size orelse instrument.default_chunk_size,
         },
     };
+}
+
+/// The termination `inst` sets as `setting`, or none; one that is too long
+/// is reported.
+fn termination(
+    reporter: diagnostic.Reporter,
+    inst: schema.InstrumentSpec,
+    comptime setting: std.meta.FieldEnum(schema.InstrumentSpec),
+) diagnostic.Error!instrument.Termination {
+    const bytes = @field(inst, @tagName(setting)) orelse "";
+    return instrument.Termination.init(bytes) catch return reporter.withSourceKind(.adapter_document).fail(null, .{ .termination_too_long = .{
+        .setting = @tagName(setting),
+        .len = bytes.len,
+        .max_len = instrument.Termination.max_len,
+    } });
 }
 
 test "parse adapter templates and placeholders" {
@@ -216,7 +233,7 @@ test "parse adapter with write termination" {
     );
     defer adapter.deinit();
 
-    try std.testing.expectEqualStrings("\n", adapter.write_termination);
+    try std.testing.expectEqualStrings("\n", adapter.write_termination.constSlice());
 }
 
 test "parse adapter without write termination defaults to none" {
@@ -230,7 +247,7 @@ test "parse adapter without write termination defaults to none" {
     );
     defer adapter.deinit();
 
-    try std.testing.expectEqualStrings("", adapter.write_termination);
+    try std.testing.expectEqualStrings("", adapter.write_termination.constSlice());
 }
 
 test "parse adapter instrument options" {
@@ -255,21 +272,51 @@ test "parse adapter instrument options" {
 
     try std.testing.expectEqual(@as(?u32, 2500), adapter.options.timeout_ms);
     try std.testing.expectEqualStrings("\n", adapter.options.read_termination.constSlice());
-    try std.testing.expectEqualStrings("\r\n", adapter.write_termination);
+    try std.testing.expectEqualStrings("\r\n", adapter.write_termination.constSlice());
     try std.testing.expectEqual(@as(u32, 25), adapter.options.query_delay_ms);
     try std.testing.expectEqual(@as(usize, 4096), adapter.options.chunk_size);
 }
 
+test "terminations longer than a termination can be are reported, both of them" {
+    const gpa = std.testing.allocator;
+
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var diagnostics = diagnostic.Diagnostics.init(&out.writer, "psu.yaml");
+    try std.testing.expectError(error.AnalysisFail, parseTestYamlTo(gpa, diagnostics.reporter(),
+        \\instrument:
+        \\  write_termination: "\r\n\r\n\r"
+        \\  read_termination: "\n\n\n\n\n\n"
+        \\commands: {}
+    ));
+    try std.testing.expectEqual(@as(usize, 2), diagnostics.count);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "adapter=<test>: \x1b[4mwrite_termination\x1b[0m has \x1b[4m5\x1b[0m bytes, but a termination has at most \x1b[4m4\x1b[0m\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.written(), "adapter=<test>: \x1b[4mread_termination\x1b[0m has \x1b[4m6\x1b[0m bytes, but a termination has at most \x1b[4m4\x1b[0m\n") != null);
+
+    // As long as one can be is fine.
+    var adapter = try parseTestYaml(gpa,
+        \\instrument:
+        \\  write_termination: "\r\n\r\n"
+        \\commands: {}
+    );
+    defer adapter.deinit();
+    try std.testing.expectEqualStrings("\r\n\r\n", adapter.write_termination.constSlice());
+}
+
 fn parseTestYaml(allocator: std.mem.Allocator, content: []const u8) !Adapter {
+    var diagnostics = diagnostic.Diagnostics.init(null, "<test>");
+    return parseTestYamlTo(allocator, diagnostics.reporter(), content);
+}
+
+fn parseTestYamlTo(allocator: std.mem.Allocator, reporter: diagnostic.Reporter, content: []const u8) !Adapter {
     var adapter_arena: std.heap.ArenaAllocator = .init(allocator);
     errdefer adapter_arena.deinit();
     const alloc = adapter_arena.allocator();
-    var diagnostics = diagnostic.Diagnostics.init(null, "<test>");
 
     const source = try alloc.dupe(u8, content);
     const document: doc_parse.Document(AdapterDoc) = .{ .source = source, .value = try doc_parse.parseByFormat(AdapterDoc, .yaml, alloc, source) };
 
-    return buildAdapter(&adapter_arena, document, try alloc.dupe(u8, "<test>"), diagnostics.reporter().withContext(.{ .adapter_name = "<test>" }));
+    return buildAdapter(&adapter_arena, document, try alloc.dupe(u8, "<test>"), reporter.withContext(.{ .adapter_name = "<test>" }));
 }
 
 test "parse adapter result owns document data independent of diagnostics" {

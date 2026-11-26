@@ -328,7 +328,7 @@ test "an instrument answers what it was set to, and takes one exclusive session"
     try std.testing.expectEqual(resources.len, found.items.len);
 
     var instrument: VisaInstrument = .init(rm.session, &vtable);
-    try instrument.open(gpa_test, "tcpip0::fake-psu::INSTR", .{ .read_termination = .fromSlice("\n") });
+    try instrument.open(gpa_test, "tcpip0::fake-psu::INSTR", .{ .read_termination = try .init("\n") });
     defer instrument.deinit();
     try instrument.write("VOLT 2.5;OUTP ON\n");
     const answers = try instrument.queryToOwned(gpa_test, "VOLT?;OUTP?;CURR?\n");

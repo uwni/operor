@@ -204,13 +204,12 @@ fn precompileInstruments(
 fn precompileOwnedInstrument(arena: std.mem.Allocator, instrument_cfg: *const config.InstrumentConfig, adapter: *const Adapter) !recipe_ir.PrecompiledInstrument {
     const adapter_copy = try arena.dupe(u8, instrument_cfg.adapter);
     const resource_copy = try arena.dupe(u8, instrument_cfg.resource);
-    const write_termination = try adapter_mod.cloneOptionalBytes(arena, adapter.write_termination);
     const bool_map = try adapter_mod.cloneBoolTextMap(arena, adapter.instrument.bool_format);
     return .{
         .adapter_name = adapter_copy,
         .resource = resource_copy,
         .commands = std.StringHashMap(*const command_mod.PrecompiledCommand).init(arena),
-        .write_termination = write_termination,
+        .write_termination = adapter.write_termination,
         .bool_map = bool_map,
         .options = .{
             .timeout_ms = adapter.options.timeout_ms,

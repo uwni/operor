@@ -146,9 +146,9 @@ pub const PrecompiledInstrument = struct {
     resource: []const u8,
     /// Stable store of precompiled command pointers referenced by this recipe instrument.
     commands: std.StringHashMap(*const command_mod.PrecompiledCommand),
-    /// Suffix appended to every write command (e.g. "\n", "\r\n").
-    /// Empty string means no write termination. Owned by the recipe arena.
-    write_termination: []const u8,
+    /// Suffix appended to every write command (e.g. "\n", "\r\n"); empty for
+    /// none.
+    write_termination: instrument.Termination,
     /// Optional adapter-level bool read/write mappings.
     bool_map: ?command_mod.BoolTextMap = null,
     /// Session options applied when the runtime opens the instrument.

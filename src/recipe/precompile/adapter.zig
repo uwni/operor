@@ -220,11 +220,6 @@ pub fn cloneBoolTextMap(
     };
 }
 
-pub fn cloneOptionalBytes(arena: std.mem.Allocator, bytes: []const u8) ![]const u8 {
-    if (bytes.len == 0) return "";
-    return arena.dupe(u8, bytes);
-}
-
 pub fn compileOptionEntries(
     arena: std.mem.Allocator,
     options: std.array_hash_map.String([]const u8),

@@ -36,7 +36,7 @@ adapter: ?Adapter = null,
 
 pub const Settings = protocol.api.SessionSettings;
 
-pub const OpenError = error{ InUse, TerminationTooLong } || visa.Error;
+pub const OpenError = error{InUse} || visa.Error;
 
 /// Opens the instrument at `resource` for `owner`, which names the session to
 /// the runs and sessions that want the instrument as well. Fails with
@@ -56,7 +56,6 @@ pub fn open(
     arena: std.mem.Allocator,
     conflict: *InstrumentRegistry.Conflict,
 ) OpenError!InstrumentSession {
-    const write_termination: visa.Termination = if (adapter) |a| try termination(a.write_termination) else .{};
     const claim = try rm.canonicalName(allocator, resource);
     errdefer allocator.free(claim);
     try registry.claim(&.{claim}, owner, arena, conflict);
@@ -68,7 +67,7 @@ pub fn open(
         .registry = registry,
         .claim = claim,
         .instrument = instrument,
-        .write_termination = write_termination,
+        .write_termination = if (adapter) |a| a.write_termination else .{},
         .adapter = adapter,
     };
 }
@@ -87,11 +86,11 @@ pub const SetError = error{TerminationTooLong} || visa.Error;
 /// Changes the settings that `settings` sets, all of them or, when it fails,
 /// none.
 pub fn set(session: *InstrumentSession, settings: Settings) SetError!void {
-    const write_termination = if (settings.write_termination) |bytes| try termination(bytes) else null;
+    const write_termination = if (settings.write_termination) |bytes| try visa.Termination.init(bytes) else null;
     const old = session.instrument.options;
     var options = old;
     if (settings.timeout_ms) |timeout_ms| options.timeout_ms = timeout_ms;
-    if (settings.read_termination) |bytes| options.read_termination = try termination(bytes);
+    if (settings.read_termination) |bytes| options.read_termination = try .init(bytes);
     if (settings.query_delay_ms) |query_delay_ms| options.query_delay_ms = query_delay_ms;
     if (settings.chunk_size) |chunk_size| options.chunk_size = chunk_size;
 
@@ -102,11 +101,6 @@ pub fn set(session: *InstrumentSession, settings: Settings) SetError!void {
         return err;
     };
     if (write_termination) |bytes| session.write_termination = bytes;
-}
-
-fn termination(bytes: []const u8) error{TerminationTooLong}!visa.Termination {
-    if (bytes.len > visa.Termination.max_len) return error.TerminationTooLong;
-    return .fromSlice(bytes);
 }
 
 /// Sends `data`, followed by the write termination.
