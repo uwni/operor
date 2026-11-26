@@ -15,11 +15,11 @@ const api = protocol.api;
 const Failure = Connection.Failure;
 
 pub fn openSession(conn: *Connection, arena: std.mem.Allocator, params: api.session_open.Params) !api.Reply(.@"session.open") {
+    if (params.adapter_dir) |dir| if (try Connection.relativePath(arena, &.{dir})) |failure| return .{ .failure = failure };
     const server = conn.server;
     var log: EventLog = .init(arena, server.io);
     var adapter = loadAdapter(conn, arena, params, log.sink()) catch |err| switch (err) {
         error.NoAdapterDir => return .{ .failure = .{ .code = .invalid_params, .message = "an adapter needs adapter_dir" } },
-        error.RelativePath => return .{ .failure = (try Connection.relativePath(arena, &.{params.adapter_dir.?})).? },
         error.Diagnosed => return .{ .failure = Connection.setupFailure("the adapter could not be loaded", log.pending.items) },
         else => |e| return e,
     };
@@ -84,13 +84,13 @@ pub fn querySession(conn: *Connection, arena: std.mem.Allocator, params: api.ses
     return .{ .result = .{ .data = try .encode(arena, response) } };
 }
 
-/// The adapter that `params` names, if it names one. A directory that cannot
-/// be opened is reported to `sink` as a `setup_error` event and problems in
-/// the adapter as `diagnostic` events, followed by `error.Diagnosed`.
+/// The adapter that `params` names, if it names one, in `adapter_dir`, which
+/// `openSession` found absolute. A directory that cannot be opened is
+/// reported to `sink` as a `setup_error` event and problems in the adapter
+/// as `diagnostic` events, followed by `error.Diagnosed`.
 fn loadAdapter(conn: *Connection, arena: std.mem.Allocator, params: api.session_open.Params, sink: event.EventSink) !?Adapter {
     const name = params.adapter orelse return null;
     const dir_path = params.adapter_dir orelse return error.NoAdapterDir;
-    if (!std.fs.path.isAbsolute(dir_path)) return error.RelativePath;
     const io = conn.server.io;
     var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch |err| {
         sink.emit(&.{ .setup_error = .{ .adapter_dir = .{ .path = dir_path, .err = @errorName(err) } } });
