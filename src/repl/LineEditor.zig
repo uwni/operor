@@ -263,11 +263,7 @@ pub fn refreshLine(self: *LineEditor, prompt: []const u8) !void {
     if (tail_cols > 0) try cursorctl.goLeft(self.out, tail_cols);
 }
 
-/// Count the display width (columns) of a UTF-8 string.
-/// CJK characters (U+1100..U+115F, U+2E80..U+A4CF, U+AC00..U+D7AF,
-/// U+F900..U+FAFF, U+FE10..U+FE6F, U+FF01..U+FF60, U+FFE0..U+FFE6,
-/// U+1F000..U+1FAFF, U+20000..U+2FA1F) are counted as 2 columns;
-/// other printable codepoints are 1 column.
+/// The columns `s` takes on a terminal: the sum of `charWidth` over its code points.
 pub fn displayWidth(s: []const u8) usize {
     var cols: usize = 0;
     var i: usize = 0;

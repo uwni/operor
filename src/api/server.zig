@@ -150,7 +150,6 @@ pub const ApiServer = struct {
     });
 
     fn handleHttp(self: *ApiServer, request: *std.http.Server.Request) !void {
-        // Strip query string for routing.
         const target = request.head.target;
         const path = if (std.mem.indexOfScalar(u8, target, '?')) |q| target[0..q] else target;
 

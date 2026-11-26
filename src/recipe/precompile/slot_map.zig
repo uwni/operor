@@ -33,13 +33,13 @@ pub const SlotMap = struct {
         self.* = undefined;
     }
 
-    /// Look up a name and return the runtime binding (var slot remapped)
-    /// or the const value if the name refers to a const.
     pub const ResolvedName = union(enum) {
         binding: expr.VariableBinding,
         const_value: recipe_ir.Value,
     };
 
+    /// Look up a name and return the runtime binding (var slot remapped)
+    /// or the const value if the name refers to a const.
     pub fn resolveName(self: *const SlotMap, name: []const u8) ?ResolvedName {
         if (expr.resolveBuiltin(name)) |b| return .{ .binding = b };
         const slot = self.slots.getIndex(name) orelse return null;
@@ -133,8 +133,9 @@ pub const SlotBindingRemapper = struct {
     }
 };
 
-/// Validate consts/vars, build the merged slot map (consts first, then vars),
-/// compile initial values, and create the compile-time const resolver.
+/// Checks that consts and vars clash neither with built-ins nor with each
+/// other, then builds the slot map (consts first, then vars) and compiles the
+/// initial values.
 /// `scratch_alloc` owns the compile-time slot table backing; `arena` owns
 /// initial values that are returned as part of `PrecompiledRecipe`.
 pub fn buildSlotMap(

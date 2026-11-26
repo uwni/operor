@@ -4,7 +4,7 @@ const builtin = @import("builtin");
 const c = @import("bindings.zig").c;
 
 // ---------------------------------------------------------------------------
-// Vtable — resolved once at startup by `load()`.
+// Vtable — resolved by `load()` at run time; `Env` does so on first use.
 // ---------------------------------------------------------------------------
 
 pub const Vtable = struct {

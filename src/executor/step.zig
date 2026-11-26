@@ -8,7 +8,7 @@ const response = @import("response.zig");
 
 pub const command_stack_bytes: usize = 512;
 
-/// Reusable scratch space for step argument resolution, avoiding per-step HashMap allocation.
+/// An arena for rendering a step's arguments, reset before each step so that its memory is reused.
 pub const StepScratch = struct {
     temp_arena: std.heap.ArenaAllocator,
 
@@ -26,7 +26,7 @@ pub const StepScratch = struct {
         return self.temp_arena.allocator();
     }
 
-    /// Clears resolved values and reuses retained arena capacity for temporary buffers.
+    /// Frees what the last step allocated, keeping the arena's memory.
     pub fn reset(self: *StepScratch) void {
         _ = self.temp_arena.reset(.retain_capacity);
     }

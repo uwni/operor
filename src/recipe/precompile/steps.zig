@@ -309,7 +309,6 @@ pub fn precompileParallelStep(
     step_context: DiagnosticContext,
     diag: diagnostic.Reporter,
 ) anyerror!recipe_ir.Step {
-    // Reject nested parallel steps.
     for (cfg.parallel) |*inner| {
         if (inner.* == .parallel) {
             return diag.withContext(step_context).fail(null, .{ .nested_parallel_step = {} });

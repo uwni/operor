@@ -8,9 +8,9 @@ pub const CompileError = error{
     OutOfMemory,
 };
 
-/// Expression result: can be a 64-bit integer, a 64-bit float, or a string.
+/// Expression result: an `int` (i64), a `float` (f64), a `bool` or a string.
 ///
-/// Promotion rule: `int` → `float` is implicit (lossless widening);
+/// Promotion rule: `int` → `float` is implicit (exact up to 2^53);
 /// `float` → `int` is forbidden (precision loss).
 pub const Value = union(enum) {
     int: i64,
@@ -18,7 +18,7 @@ pub const Value = union(enum) {
     bool: bool,
     string: []const u8,
 
-    /// Promote to `f64`. Integer values are widened losslessly.
+    /// Promote to `f64`. Integer values are exact up to 2^53.
     /// Caller must ensure this is not called on `.string`.
     pub fn toFloat(self: Value) f64 {
         return switch (self) {

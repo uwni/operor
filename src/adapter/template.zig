@@ -32,7 +32,7 @@ pub const Segment = union(enum) {
     /// A literal string segment that should be included as-is in the rendered command.
     literal: []const u8,
 
-    /// A placeholder name and optional type annotation to be replaced when rendering.
+    /// A placeholder, `{name:type}`, replaced by the argument's value when rendering.
     placeholder: Placeholder,
 
     /// An optional group: rendered only when at least one inner placeholder is non-empty.
@@ -66,9 +66,9 @@ fn parseTemplateInner(
     in_optional: bool,
     reporter: diagnostic.Reporter,
 ) diagnostic.Error![]Segment {
-    // Conservative upper bound: typed placeholders are longer than the old
-    // `{x}` form, so this overestimates segment count for modern templates.
-    // so the maximum number of segments is ⌈len / 2⌉ = (len + 1) / 2.
+    // Room for (len + 1) / 2 segments, the most there can be when a literal
+    // takes at least 1 byte and a placeholder or optional group at least 3
+    // (`[a]`); `append` grows the list when empty groups (`[]`) make more.
     const max_segments = (tem_str.len + 1) / 2;
     var segments: std.ArrayList(Segment) = try .initCapacity(allocator, max_segments);
     errdefer {

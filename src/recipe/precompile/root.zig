@@ -105,15 +105,12 @@ fn precompileInternal(
     errdefer result_arena.deinit();
     const arena = result_arena.allocator();
 
-    // 1. Assign the variables to slots.
     var slot_map = try buildSlotMap(scratch_alloc, arena, recipe, reporter);
     defer slot_map.deinit();
 
-    // 2. Compile instrument metadata from loaded adapters.
     var precompiled_instruments = try precompileInstruments(arena, recipe, loaded_adapters);
 
-    // 3. Normalize tasks and steps, resolving commands and validating
-    // arguments; the teardown's steps too, so that both are diagnosed.
+    // The teardown's steps are checked even when the tasks' fail, so that both are diagnosed.
     const tasks = steps_mod.precompileTasks(scratch_alloc, arena, recipe, &slot_map, loaded_adapters, &precompiled_instruments, reporter) catch |err| switch (err) {
         error.AnalysisFail => null,
         else => return err,
@@ -124,10 +121,8 @@ fn precompileInternal(
     };
     if (tasks == null or teardown == null) return error.AnalysisFail;
 
-    // 4. Validate and resolve pipeline record and echo configuration.
     const record_resolution = try pipeline_mod.resolvePipelineConfig(scratch_alloc, arena, recipe, &slot_map, reporter);
 
-    // 5. Parse optional stop_when expression.
     var stop_when: ?expr.Expression = null;
     var stop_when_failed = false;
     if (recipe.stop_when) |src|

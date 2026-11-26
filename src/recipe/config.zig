@@ -82,7 +82,7 @@ pub const CallStepConfig = struct {
     args: ?std.StringHashMap(ArgValueDoc) = null,
     /// Context key that receives the step result (response or computed value).
     assign: ?[]const u8 = null,
-    /// Guard expression; step is skipped when the result is falsy (0.0).
+    /// Guard expression; step is skipped when the result is false, zero or an empty string.
     @"if": ?BooleanExpr = null,
 };
 
@@ -91,14 +91,14 @@ pub const ComputeStepConfig = struct {
     compute: []const u8,
     /// Context key that receives the step result.
     assign: []const u8,
-    /// Guard expression; step is skipped when the result is falsy (0.0).
+    /// Guard expression; step is skipped when the result is false, zero or an empty string.
     @"if": ?BooleanExpr = null,
 };
 
 pub const SleepStepConfig = struct {
     /// Duration in milliseconds.
     sleep_ms: u64,
-    /// Guard expression; step is skipped when the result is falsy (0.0).
+    /// Guard expression; step is skipped when the result is false, zero or an empty string.
     @"if": ?BooleanExpr = null,
 };
 
@@ -107,11 +107,11 @@ pub const SleepStepConfig = struct {
 pub const ParallelStepConfig = struct {
     /// Steps that may be executed concurrently.
     parallel: []StepConfig,
-    /// Guard expression; the entire group is skipped when the result is falsy (0.0).
+    /// Guard expression; the entire group is skipped when the result is false, zero or an empty string.
     @"if": ?BooleanExpr = null,
 };
 
-/// Parsed task object supporting loop, sequential, and conditional variants.
+/// Parsed task object supporting sequential, `while`, `if` or `cross_join` variants.
 pub const TaskConfig = struct {
     /// Display name for this task.
     name: []const u8,

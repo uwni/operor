@@ -179,7 +179,7 @@ fn setAttribute(self: *const Instrument, attr: c.ViAttr, value: ViAttrState) bin
     try bindings.checkStatus(self.vtable.viSetAttribute(self.instrument, attr, value));
 }
 
-/// Submits an asynchronous write. Returns the job ID for later polling.
+/// Submits an asynchronous write. Returns the job ID, which `terminate` cancels.
 pub fn writeAsync(self: *const Instrument, buf: []const u8) bindings.Error!bindings.ViJobId {
     var job_id: bindings.ViJobId = undefined;
     try bindings.checkStatus(self.vtable.viWriteAsync(self.instrument, buf.ptr, @intCast(buf.len), &job_id));
