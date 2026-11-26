@@ -36,6 +36,33 @@ pub fn loadAdapters(
     return map;
 }
 
+/// Loads every adapter the recipe's instruments reference. When an adapter
+/// fails to load, reports the first failure to `diag` and keeps loading the
+/// remaining valid adapters quietly so preview outlines still describe them.
+pub fn loadAdaptersBestEffort(
+    cache_alloc: std.mem.Allocator,
+    io: std.Io,
+    recipe: *const config.RecipeConfig,
+    adapter_dir: std.Io.Dir,
+    diag: diagnostic.Reporter,
+) !struct { adapters: std.StringHashMap(Adapter), failed: bool } {
+    var map: std.StringHashMap(Adapter) = .init(cache_alloc);
+    var failed = false;
+    var instrument_it = recipe.instruments.iterator();
+    while (instrument_it.next()) |entry| {
+        const cfg = entry.value_ptr.*;
+        const reporter = if (failed) diagnostic.Reporter.discard else diag;
+        _ = getOrParseAdapter(cache_alloc, io, &map, adapter_dir, entry.key_ptr.*, cfg.adapter, reporter) catch |err| switch (err) {
+            error.AnalysisFail => {
+                failed = true;
+                continue;
+            },
+            else => return err,
+        };
+    }
+    return .{ .adapters = map, .failed = failed };
+}
+
 pub fn getOrParseAdapter(
     cache_alloc: std.mem.Allocator,
     io: std.Io,

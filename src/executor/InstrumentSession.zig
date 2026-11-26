@@ -155,9 +155,9 @@ pub fn call(
     context.command_name = name;
     const command = try precompile_adapter.compileCommand(arena, arena, source, adapter.instrument.bool_format, adapter.instrument.float_precision, reporter, context);
 
-    var given: std.StringHashMap(config.ArgValueDoc) = .init(arena);
+    var given: std.array_hash_map.String(config.ArgValueDoc) = .empty;
     for (args) |arg| {
-        const entry = try given.getOrPut(arg.name);
+        const entry = try given.getOrPut(arena, arg.name);
         if (entry.found_existing) return error.DuplicateArgument;
         entry.value_ptr.* = try argValueDoc(arena, arg.value);
     }

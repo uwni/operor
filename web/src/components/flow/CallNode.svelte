@@ -19,6 +19,7 @@
     const read = data.command?.read;
     return read && "object" in read ? new Map(read.object.map((field) => [field.name, field.type])) : new Map<string, string>();
   });
+  const assignedByField = $derived(new Map((data.outline?.assigns ?? []).filter((output) => output.field !== null).map((output) => [output.field!, output.reference])));
   const rowTop = (index: number) => sizes.header + (data.args.length + index) * sizes.row + sizes.row / 2;
 </script>
 
@@ -49,7 +50,7 @@
     {:else}
       <div class="flow-row flow-field">
         <span class="flow-label" title={fieldTypes.get(field)}>.{field}</span>
-        <span class="flow-note">{step.assign ? `\${${step.assign}.${field}}` : fieldTypes.get(field)}</span>
+        <span class="flow-note">{step.assign ? (assignedByField.get(field) ?? fieldTypes.get(field)) : fieldTypes.get(field)}</span>
         <Handle type="source" position={Position.Right} id={`result:${field}`} class="flow-result" style={`top: ${rowTop(index)}px`} />
       </div>
     {/if}

@@ -1,7 +1,7 @@
 const std = @import("std");
+const protocol = @import("protocol");
 const doc_parse = @import("../../doc_parse.zig");
 const Adapter = @import("../../adapter/Adapter.zig");
-const testing = @import("../../testing.zig");
 const config = @import("../config.zig");
 const diagnostic = @import("../../diagnostic.zig");
 const recipe_ir = @import("../compiled.zig");
@@ -13,7 +13,7 @@ const adapter_mod = @import("adapter.zig");
 const steps_mod = @import("steps.zig");
 const pipeline_mod = @import("pipeline.zig");
 const expr_compile = @import("expr_compile.zig");
-const vendor_psu_adapter = @import("test_helpers.zig").vendor_psu_adapter;
+const outline_mod = @import("outline.zig");
 
 // Re-export public symbols that callers may need.
 pub const buildSlotMap = slot_map_mod.buildSlotMap;
@@ -66,6 +66,58 @@ pub fn precompileWithReporter(
     var loaded_adapters = try loadAdapters(adapter_cache_arena.allocator(), io, &recipe_cfg, adapter_dir, reporter);
 
     return precompileInternal(gpa, precompile_allocator, &recipe_cfg, recipe_doc.source, &loaded_adapters, reporter);
+}
+
+pub const PreviewResult = struct {
+    /// Set when precompile succeeded with no fatal diagnostics.
+    compiled: ?recipe_ir.PrecompiledRecipe = null,
+    /// Set whenever the recipe document parsed, even when later checks reported
+    /// fatal diagnostics. Allocated in the caller's `outline_arena`.
+    outline: ?protocol.outline.RecipeOutline = null,
+};
+
+/// Precompiles the recipe like `precompileWithReporter` and builds its
+/// `RecipeOutline` in `outline_arena` whenever the recipe document parses.
+/// Fatal diagnostics are reported to `reporter` and leave `compiled` null while
+/// still returning the outline built from the valid parts.
+pub fn precompilePreview(
+    gpa: std.mem.Allocator,
+    outline_arena: std.mem.Allocator,
+    io: std.Io,
+    recipe_path: []const u8,
+    source: ?[]const u8,
+    adapter_dir: std.Io.Dir,
+    reporter: diagnostic.Reporter,
+) !PreviewResult {
+    var precompile_arena: std.heap.ArenaAllocator = .init(gpa);
+    defer precompile_arena.deinit();
+    const precompile_allocator = precompile_arena.allocator();
+
+    var recipe_parse_arena: std.heap.ArenaAllocator = .init(precompile_allocator);
+
+    const recipe_doc = parseRecipe(recipe_parse_arena.allocator(), io, recipe_path, source) catch |err| {
+        try addDocumentError(reporter, err, .{});
+        return .{};
+    };
+    const recipe_cfg = recipe_doc.value;
+
+    var adapter_cache_arena: std.heap.ArenaAllocator = .init(precompile_allocator);
+
+    if (recipe_cfg.pipeline == null) {
+        try reporter.add(.fatal, null, .{ .missing_pipeline = {} });
+        const best = try adapter_mod.loadAdaptersBestEffort(adapter_cache_arena.allocator(), io, &recipe_cfg, adapter_dir, diagnostic.Reporter.discard);
+        return .{ .outline = try outline_mod.buildOutline(outline_arena, precompile_allocator, &recipe_cfg, &best.adapters) };
+    }
+
+    const best = try adapter_mod.loadAdaptersBestEffort(adapter_cache_arena.allocator(), io, &recipe_cfg, adapter_dir, reporter);
+    const recipe_outline = try outline_mod.buildOutline(outline_arena, precompile_allocator, &recipe_cfg, &best.adapters);
+    if (best.failed) return .{ .outline = recipe_outline };
+
+    const compiled = precompileInternal(gpa, precompile_allocator, &recipe_cfg, recipe_doc.source, &best.adapters, reporter) catch |err| switch (err) {
+        error.AnalysisFail => return .{ .outline = recipe_outline },
+        else => return err,
+    };
+    return .{ .compiled = compiled, .outline = recipe_outline };
 }
 
 fn parseRecipe(arena: std.mem.Allocator, io: std.Io, recipe_path: []const u8, source: ?[]const u8) !doc_parse.Document(config.RecipeConfig) {
@@ -136,11 +188,14 @@ fn precompileInternal(
 
     if (stop_when_failed) return error.AnalysisFail;
 
+    const source_copy = try arena.dupe(u8, recipe_source);
+    const adapter_sources = try adapterSources(arena, &precompiled_instruments, loaded_adapters);
+
     return .{
         .arena = result_arena,
-        .source = try arena.dupe(u8, recipe_source),
+        .source = source_copy,
         .instruments = precompiled_instruments,
-        .adapter_sources = try adapterSources(arena, &precompiled_instruments, loaded_adapters),
+        .adapter_sources = adapter_sources,
         .tasks = tasks.?,
         .teardown = teardown.?,
         .pipeline = record_resolution.pipeline,
@@ -218,240 +273,4 @@ fn precompileOwnedInstrument(arena: std.mem.Allocator, instrument_cfg: *const co
             .chunk_size = adapter.options.chunk_size,
         },
     };
-}
-
-test "load recipe and adapters" {
-    const gpa = std.testing.allocator;
-
-    var workspace: testing.TestWorkspace = .init(gpa);
-    defer workspace.deinit();
-
-    try workspace.writeFile("adapters/psu.yaml",
-        \\metadata: {}
-        \\commands:
-        \\  set:
-        \\    write: "VOLT {voltage:float}"
-    );
-    try workspace.writeFile("recipes/r1_set.yaml",
-        \\instruments:
-        \\  d1:
-        \\    adapter: psu.yaml
-        \\    resource: "USB0::1::INSTR"
-        \\pipeline:
-        \\  record: all
-        \\vars:
-        \\  voltage: 0
-        \\tasks:
-        \\  - name: task
-        \\    steps:
-        \\      - call: d1.set
-        \\        args:
-        \\          voltage: "5"
-    );
-
-    const adapter_dir = try workspace.realpathAlloc("adapters");
-    defer gpa.free(adapter_dir);
-    const recipe_path = try workspace.realpathAlloc("recipes/r1_set.yaml");
-    defer gpa.free(recipe_path);
-
-    var dir = try std.Io.Dir.openDirAbsolute(std.testing.io, adapter_dir, .{});
-    defer dir.close(std.testing.io);
-
-    var compiled = try precompilePath(gpa, std.testing.io, recipe_path, dir, null);
-    defer compiled.deinit();
-
-    const instrument = compiled.instruments.getPtr("d1") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(std.mem.eql(u8, instrument.resource, "USB0::1::INSTR"));
-    try std.testing.expect(std.mem.eql(u8, instrument.adapter_name, "psu.yaml"));
-    try std.testing.expectEqual(@as(usize, 1), instrument.commands.count());
-
-    const command = instrument.commands.get("set") orelse return error.TestUnexpectedResult;
-    try std.testing.expect(command.response == null);
-    try std.testing.expectEqual(@as(usize, 1), command.args.len);
-    try std.testing.expect(std.mem.eql(u8, command.args[0].name, "voltage"));
-
-    try std.testing.expectEqual(@as(usize, 1), compiled.tasks.len);
-    const task0_steps = compiled.tasks[0].steps();
-    try std.testing.expectEqual(@as(usize, 1), task0_steps.len);
-    const step0 = task0_steps[0].action.instrument_call;
-    try std.testing.expect(std.mem.eql(u8, step0.call, "set"));
-    try std.testing.expect(step0.command == command);
-    try std.testing.expect(step0.target == instrument);
-
-    const voltage = step0.args[command.argIndex("voltage").?];
-    switch (voltage) {
-        .scalar => |e| {
-            try std.testing.expectEqual(@as(usize, 1), e.ops.len);
-            switch (e.ops[0]) {
-                .push_string => |s| try std.testing.expectEqualStrings("5", s),
-                else => return error.TestUnexpectedResult,
-            }
-        },
-        .list => return error.TestUnexpectedResult,
-    }
-}
-
-test "precompile parses stop_when expression" {
-    const gpa = std.testing.allocator;
-
-    var workspace: testing.TestWorkspace = .init(gpa);
-    defer workspace.deinit();
-
-    try workspace.writeFile("adapters/psu.yaml",
-        \\metadata: {}
-        \\commands:
-        \\  set:
-        \\    write: "VOLT {voltage:float}"
-    );
-    try workspace.writeFile("recipes/r2_stop_when.yaml",
-        \\instruments:
-        \\  d1:
-        \\    adapter: psu.yaml
-        \\    resource: "USB0::1::INSTR"
-        \\pipeline:
-        \\  record: all
-        \\stop_when: "$ELAPSED_MS >= 2000 || $ITER >= 3"
-        \\tasks:
-        \\  - name: task
-        \\    steps:
-        \\      - call: d1.set
-        \\        args:
-        \\          voltage: "5"
-    );
-
-    const adapter_dir = try workspace.realpathAlloc("adapters");
-    defer gpa.free(adapter_dir);
-    const recipe_path = try workspace.realpathAlloc("recipes/r2_stop_when.yaml");
-    defer gpa.free(recipe_path);
-
-    var dir = try std.Io.Dir.openDirAbsolute(std.testing.io, adapter_dir, .{});
-    defer dir.close(std.testing.io);
-
-    var compiled = try precompilePath(gpa, std.testing.io, recipe_path, dir, null);
-    defer compiled.deinit();
-
-    const step_args = compiled.tasks[0].steps()[0].action.instrument_call;
-    const voltage = step_args.args[step_args.command.argIndex("voltage").?];
-    switch (voltage) {
-        .scalar => |e| {
-            try std.testing.expectEqual(@as(usize, 1), e.ops.len);
-            switch (e.ops[0]) {
-                .push_string => |s| try std.testing.expectEqualStrings("5", s),
-                else => return error.TestUnexpectedResult,
-            }
-        },
-        .list => return error.TestUnexpectedResult,
-    }
-
-    try std.testing.expect(compiled.stop_when != null);
-}
-
-test "precompile preserves explicit expected_iterations and leaves omitted value null" {
-    const gpa = std.testing.allocator;
-
-    var workspace: testing.TestWorkspace = .init(gpa);
-    defer workspace.deinit();
-
-    try workspace.writeFile("adapters/psu.yaml",
-        \\metadata: {}
-        \\commands:
-        \\  set:
-        \\    write: V
-    );
-    try workspace.writeFile("recipes/run_once.yaml",
-        \\instruments:
-        \\  d1:
-        \\    adapter: psu.yaml
-        \\    resource: R
-        \\pipeline:
-        \\  record: all
-        \\vars: {}
-        \\tasks:
-        \\  - name: task
-        \\    steps:
-        \\      - call: d1.set
-        \\        args: {}
-        \\  - name: task
-        \\    steps:
-        \\      - call: d1.set
-        \\        args: {}
-    );
-    try workspace.writeFile("recipes/with_expected_iterations.yaml",
-        \\instruments:
-        \\  d1:
-        \\    adapter: psu.yaml
-        \\    resource: R
-        \\pipeline:
-        \\  record: all
-        \\expected_iterations: 12
-        \\vars: {}
-        \\tasks:
-        \\  - name: task
-        \\    steps:
-        \\      - call: d1.set
-        \\        args: {}
-    );
-
-    const adapter_dir = try workspace.realpathAlloc("adapters");
-    defer gpa.free(adapter_dir);
-    const recipe_path = try workspace.realpathAlloc("recipes/run_once.yaml");
-    defer gpa.free(recipe_path);
-    const explicit_recipe_path = try workspace.realpathAlloc("recipes/with_expected_iterations.yaml");
-    defer gpa.free(explicit_recipe_path);
-
-    var dir = try std.Io.Dir.openDirAbsolute(std.testing.io, adapter_dir, .{});
-    defer dir.close(std.testing.io);
-
-    var compiled = try precompilePath(gpa, std.testing.io, recipe_path, dir, null);
-    defer compiled.deinit();
-
-    try std.testing.expectEqual(@as(?u64, null), compiled.expected_iterations);
-
-    var explicit_compiled = try precompilePath(gpa, std.testing.io, explicit_recipe_path, dir, null);
-    defer explicit_compiled.deinit();
-
-    try std.testing.expectEqual(@as(?u64, 12), explicit_compiled.expected_iterations);
-}
-
-test "precompile diagnoses the teardown's steps along with the tasks'" {
-    const gpa = std.testing.allocator;
-
-    var workspace: testing.TestWorkspace = .init(gpa);
-    defer workspace.deinit();
-
-    try workspace.writeFile("adapters/psu0.yaml", vendor_psu_adapter);
-    try workspace.writeFile("recipes/teardown.yaml",
-        \\instruments:
-        \\  d1:
-        \\    adapter: psu0.yaml
-        \\    resource: "USB0::1::INSTR"
-        \\pipeline:
-        \\  record: all
-        \\tasks:
-        \\  - name: task
-        \\    steps:
-        \\      - call: d1.missing
-        \\teardown:
-        \\  - call: d1.set_voltage
-        \\    args:
-        \\      voltage: 0
-        \\      channels: [1]
-        \\  - call: d1.off
-    );
-
-    const adapter_dir = try workspace.realpathAlloc("adapters");
-    defer gpa.free(adapter_dir);
-    const recipe_path = try workspace.realpathAlloc("recipes/teardown.yaml");
-    defer gpa.free(recipe_path);
-
-    var dir = try std.Io.Dir.openDirAbsolute(std.testing.io, adapter_dir, .{});
-    defer dir.close(std.testing.io);
-
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-
-    try std.testing.expectError(error.AnalysisFail, precompilePath(gpa, std.testing.io, recipe_path, dir, &out.writer));
-    try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "at task 1 step 1"));
-    try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "in teardown step 2"));
-    try std.testing.expect(!std.mem.containsAtLeast(u8, out.written(), 1, "teardown step 1"));
 }

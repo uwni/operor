@@ -79,7 +79,7 @@ pub const CallStepConfig = struct {
     /// Qualified command reference in `instrument.command` format.
     call: []const u8,
     /// Arguments forwarded to the adapter command template.
-    args: ?std.StringHashMap(ArgValueDoc) = null,
+    args: ?std.array_hash_map.String(ArgValueDoc) = null,
     /// Context key that receives the step result (response or computed value).
     assign: ?[]const u8 = null,
     /// Guard expression; step is skipped when the result is false, zero or an empty string.
@@ -158,7 +158,7 @@ pub const RecipeConfig = struct {
 
 test "parse recipe arg object values" {
     const Parsed = struct {
-        args: std.StringHashMap(ArgValueDoc),
+        args: std.array_hash_map.String(ArgValueDoc),
     };
 
     const gpa = std.testing.allocator;

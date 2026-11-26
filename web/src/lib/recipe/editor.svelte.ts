@@ -8,18 +8,15 @@ import { parseValue } from "../args";
 import { messageText } from "../events";
 import { dirName, joinPath, ordinal } from "../format";
 import { readFile, writeFile } from "../gateway";
-import type { AdapterInfo, ArgValue, CommandInfo, Event } from "../protocol.gen";
+import type { AdapterInfo, ArgValue, CommandInfo, Event, RecipeOutline, StepOutline } from "../protocol.gen";
 import { RpcFailure, errorText } from "../rpc";
 import { href } from "../route.svelte";
 import { conditionValue, connectResult, insertStep, insertTask, moveStep, moveTask, remove, setValue, uniqueName, valueNode, type NewStep } from "./edit";
 import { dropTarget, layoutRecipe, taskIndexAt } from "./layout";
 import { allSteps, diagnosticNode, nodeId, parseRecipe, printRecipe, readRecipe, type Path } from "./model";
 
-/** How long the editor waits after an edit before asking operord to check the recipe. */
-const checkDelay = 400;
-
-/** The variables every expression can use. */
-const builtinVariables = ["$ITER", "$TASK_IDX", "$ELAPSED_MS"];
+/** Coalesces synchronous edits within one tick before asking operord to check and outline the recipe. */
+const checkDelay = 0;
 
 export class RecipeEditor {
   readonly path: string;
@@ -48,6 +45,8 @@ export class RecipeEditor {
 
   /** What the last check of the edited recipe found. */
   events = $state.raw<Event[]>([]);
+  /** The recipe's structure as precompile sees it; null before the first check or when unparseable. */
+  outline = $state.raw<RecipeOutline | null>(null);
   checking = $state(false);
   /** Why the recipe could not be checked at all, e.g. operord is not reachable. */
   checkProblem = $state<string | null>(null);
@@ -63,11 +62,15 @@ export class RecipeEditor {
   dirty = $derived(this.text !== this.savedText);
   /** The problems of each node, by node ID. */
   problems = $derived(problemsByNode(this.events));
-  layout = $derived(this.recipe ? layoutRecipe(this.recipe, (call) => this.command(call), this.problems, (path) => this.isFolded(path)) : null);
+  layout = $derived(
+    this.recipe
+      ? layoutRecipe(this.recipe, this.outline, (instrument, command) => this.command(instrument, command), this.problems, (path) => this.isFolded(path))
+      : null,
+  );
   /** Whether the last check found nothing that stops a run. */
   valid = $derived(this.checkProblem === null && !this.events.some(isFatal));
-  /** The names an expression can use, for hints. */
-  variables = $derived(this.recipe ? [...this.recipe.vars.map((v) => `\${${v.name}}`), ...this.recipe.consts.map((c) => `\${${c.name}}`), ...builtinVariables] : builtinVariables);
+  /** The names an expression can use, for hints, straight from precompile's outline. */
+  variables = $derived(this.outline?.variables ?? []);
 
   constructor(path: string) {
     this.path = path;
@@ -137,11 +140,19 @@ export class RecipeEditor {
     }
   }
 
-  /** The command `call` (`instrument.command`) calls, through the instrument's adapter. */
-  command(call: string): CommandInfo | null {
-    const dot = call.indexOf(".");
-    if (dot < 0) return null;
-    return this.commands(call.slice(0, dot)).find((command) => command.name === call.slice(dot + 1)) ?? null;
+  /** The adapter's command `command` on the recipe's instrument `instrument`. */
+  command(instrument: string, command: string): CommandInfo | null {
+    return this.commands(instrument).find((candidate) => candidate.name === command) ?? null;
+  }
+
+  /** The `call` string for `command` on `instrument`, as precompile formats it. */
+  callName(instrument: string, command: string): string | null {
+    return this.outline?.instruments.find((entry) => entry.name === instrument)?.commands.find((entry) => entry.name === command)?.call ?? null;
+  }
+
+  /** Precompile's outline for the step at node `id`. */
+  stepOutline(id: string): StepOutline | null {
+    return this.outline?.steps.find((step) => diagnosticNode(step.path) === id) ?? null;
   }
 
   /** The commands of the recipe's instrument `name`. */
@@ -178,13 +189,16 @@ export class RecipeEditor {
       const result = await rpc().call("recipe.preview", { adapter_dir: this.adapterDir, recipe: this.path, source: this.text });
       if (count !== this.#checkCount) return;
       this.events = result.events;
+      this.outline = result.outline;
       this.checkProblem = null;
     } catch (error) {
       if (count !== this.#checkCount) return;
-      // A recipe with problems comes back as a failure that lists them.
-      const events = error instanceof RpcFailure ? error.error.data?.events : undefined;
-      this.events = events ?? [];
-      this.checkProblem = events ? null : errorText(error);
+      // A recipe with problems comes back as a failure that lists them, along
+      // with whatever outline precompile could inspect.
+      const data = error instanceof RpcFailure ? error.error.data : undefined;
+      this.events = data?.events ?? [];
+      this.outline = data?.outline ?? null;
+      this.checkProblem = data?.events ? null : errorText(error);
     } finally {
       if (count === this.#checkCount) this.checking = false;
     }
@@ -253,7 +267,7 @@ export class RecipeEditor {
   dropStep(step: NewStep, point: { x: number; y: number }): void {
     const target = this.layout ? dropTarget(this.layout, point) : null;
     if (target) {
-      if (step.kind === "parallel" && target.list.includes("parallel")) return;
+      if (step.kind === "parallel" && !target.allowsParallel) return;
       this.change((doc) => insertStep(doc, target.list, target.index, step));
       return;
     }
@@ -301,7 +315,7 @@ export class RecipeEditor {
     if (!step) return false;
     const target = dropTarget(layout, point, step.kind === "parallel" ? step.path : undefined);
     if (!target) return false;
-    if (step.kind === "parallel" && target.list.includes("parallel")) return false;
+    if (step.kind === "parallel" && !target.allowsParallel) return false;
     const list = path.slice(0, -1);
     const index = path.at(-1) as number;
     const same = list.length === target.list.length && list.every((key, i) => key === target.list[i]);
@@ -324,9 +338,11 @@ export class RecipeEditor {
   connect(source: string, target: string, arg: string, field: string | null): void {
     const recipe = this.recipe;
     const step = recipe ? allSteps(recipe).find((candidate) => nodeId(candidate.path) === source) : undefined;
-    if (!recipe || !step) return;
-    const read = step.kind === "call" ? (this.command(step.call)?.read ?? null) : null;
-    this.change((doc) => connectResult(doc, recipe, step, read, field, pathOf(target), arg));
+    const outline = this.stepOutline(source);
+    if (!recipe || !step || !outline?.connect) return;
+    const read =
+      step.kind === "call" && outline.instrument !== null && outline.command !== null ? (this.command(outline.instrument, outline.command)?.read ?? null) : null;
+    this.change((doc) => connectResult(doc, recipe, step, outline.connect, read, field, pathOf(target), arg));
   }
 
   async save(): Promise<boolean> {

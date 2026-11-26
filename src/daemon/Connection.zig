@@ -212,15 +212,17 @@ fn previewRecipe(conn: *Connection, arena: std.mem.Allocator, params: api.recipe
     if (try relativePath(arena, &.{ params.adapter_dir, params.recipe })) |failure| return .{ .failure = failure };
     // Collects the warnings, or the problems that stop the preview.
     var log: EventLog = .init(arena, conn.server.io);
-    var compiled = Run.precompile(conn.server.gpa, conn.server.io, params.adapter_dir, params.recipe, params.source, log.sink()) catch |err| switch (err) {
-        error.Diagnosed => return .{ .failure = setupFailure("the recipe could not be precompiled", log.pending.items) },
-        else => |e| return e,
-    };
+    const preview = try Run.precompilePreview(conn.server.gpa, arena, conn.server.io, params.adapter_dir, params.recipe, params.source, log.sink());
+    var compiled = preview.compiled orelse return .{ .failure = .{
+        .code = .setup_failed,
+        .message = "the recipe could not be precompiled",
+        .data = .{ .events = log.pending.items, .outline = preview.outline },
+    } };
     defer compiled.deinit();
 
     var text: std.Io.Writer.Allocating = .init(arena);
     try recipe.writePreview(&compiled, &text.writer);
-    return .{ .result = .{ .text = text.written(), .events = log.pending.items } };
+    return .{ .result = .{ .text = text.written(), .events = log.pending.items, .outline = preview.outline.? } };
 }
 
 fn startRun(conn: *Connection, arena: std.mem.Allocator, params: api.run_start.Params) !api.Reply(.@"run.start") {

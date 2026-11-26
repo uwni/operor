@@ -27,7 +27,7 @@
 - 从一个节点的结果拖到另一个节点的参数上，就是让那个参数引用结果变量（`${变量}`）；结果还没有变量时，自动在 `vars` 里声明一个。变量的引用关系（从 `assign` 到 `${变量}`）画成虚线。
 - 排版按结构自动完成：任务从左到右，任务里的步骤自上而下，并行框里的节点横向排开，调整顺序靠拖动。不保存节点的位置：recipe 里没有地方放，另存的话，手改 YAML 之后就对不上了。
 - 表达式（`compute`、`if`、`while`、`stop_when`）仍然是文本，输入时提示变量名。
-- 校验：编辑时把当前内容交给 operord 预编译（`recipe.preview` 的 `source`，8.3.9）。诊断带着任务和步骤的序号（`context`），parallel 步骤里的步骤还带着它所在的 parallel 步骤的序号（`group_idx`），对应的节点标红（`model.ts` 的 `diagnosticNode`）。
+- 校验与结构：编辑时把当前内容交给 operord 预编译（`recipe.preview` 的 `source`，8.3.9）。诊断带着任务和步骤的序号（`context`），parallel 步骤里的步骤还带着它所在的 parallel 步骤的序号（`group_idx`），对应的节点标红（`model.ts` 的 `diagnosticNode`）。同时 `recipe.preview` 返回预编译看到的结构 `outline`（失败但文档已解析时在 `error.data.outline` 里）：`call` 按首个 `.` 拆分与拼接、对象结果的 `<assign>.<字段>` 变量名、`${name}` 表达式读取、并行组不可嵌套、`iter` 默认 `true`、`cross_join` 组合数以及表达式变量提示全部只由 Zig 预编译定义，页面直接消费 `outline` 不再在前端重复规则；两边共用夹具 `src/recipe/precompile/outline_fixture.json` 互相校验。
 - 保存之后可以 dry-run 或运行（`run.start`），然后跳到运行详情。运行用的总是磁盘上的文件，这样运行记录里的路径才有意义。
 
 实现（2026-11-24）：
@@ -35,8 +35,8 @@
 - 页面：`#/recipes?dir=` 选 recipe，也可以在那里新建（先写一个最小的 recipe 再打开）；`#/recipe?path=&adapters=` 编辑。运行列表和运行详情里可以在流程图中打开运行的 recipe，带着它用的 adapter 目录。
 - 代码：`web/src/lib/recipe/` 里，`model.ts` 从 YAML 文档读出任务和步骤，`edit.ts` 改文档，`layout.ts` 排版并算出拖放的位置，`editor.svelte.ts` 是编辑器的状态；节点在 `web/src/components/flow/`，节点库和侧栏在 `web/src/components/editor/`。
 - adapter 目录：依次试地址里给的、上次给这个 recipe 用的（`localStorage`）、它最近一次运行用的、recipe 旁边的 `adapters`、上一级的 `adapters`、`operor web` 工作目录下的 `adapters`，用第一个 `adapters.describe` 成功的；侧栏里可以改。
-- 结果是对象的命令（`read: "{code:int},{message:string}"`）每个字段一个输出。连到参数时声明 `<assign>.<字段>` 这些变量（预编译要求这样，不能声明 `<assign>` 本身），参数引用连的那个字段。
-- 输入框在离开时写回；新写的列表写成 `[1, 2]`，变量引用写成 `"${v}"`，空的 `{}`、`[]` 有了第一项后改成块的写法，和手写的一样。改动后 400 ms 交给 operord 检查。
+- 结果是对象的命令（`read: "{code:int},{message:string}"`）每个字段一个输出。字段变量名（`<assign>.<字段>`）与 `${...}` 引用都取自 `outline` 的 `assigns`/`connect`；连到参数时声明 `connect.outputs` 里的变量（预编译要求声明各字段变量，不能声明 `<assign>` 本身），参数写入对应的引用。
+- 输入框在离开时写回；新写的列表写成 `[1, 2]`，变量引用写成 `"${v}"`，空的 `{}`、`[]` 有了第一项后改成块的写法，和手写的一样。改动在当前 tick 合并后立即交给 operord 预编译并刷新 `outline`；首次 `outline` 到达前画布按 YAML 降级显示。
 - 参数的文字：流程图和仪器面板把输入的文字读成值、把值写成文字只用 `web/src/lib/args.ts`，所以同样的文字发给仪器的命令一样。按参数声明的类型（`ArgInfo.type`）读：`float` 参数输入 `1` 也是浮点数（整数不按 `precision` 格式化），`int` 只收整数，`bool` 只收 `true`、`false`，不合类型的文字不写回，输入框标红并说明；含 `${` 的是表达式。列表的项没有声明的类型，按 YAML 读：`true`、`1`、`1.0` 或文字，双引号里的是文字，可以有逗号。变量和常量也按 YAML 读。编辑器按值的类型写 YAML（浮点数带小数点，会被读成别的类型的文字加双引号），读回时也分整数和浮点数（`model.ts`），所以输入框显示的文字读回来还是同一个值。`adapters.describe` 的默认值带着类型（5.3），页面不从文字猜。
 - 节点库里的项拖进任务，或者双击加到最后一个任务的末尾；拖到任务外面就新建一个任务。选中节点按 Delete 或 Backspace 删除。
 - 任务从左到右排成几列，teardown 在最右边，任务之间的箭头连着它们的标题；拖动任务按它的横向位置换顺序。（2026-11-25）

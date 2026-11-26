@@ -234,6 +234,9 @@ test "a client describes the adapters and checks a recipe it has not saved" {
     ;
     const preview = (try client.call(arena, .@"recipe.preview", .{ .adapter_dir = adapters, .recipe = recipe, .source = edited })).result;
     try std.testing.expect(std.mem.indexOf(u8, preview.text, "Instruments: 0") != null);
+    try std.testing.expectEqual(@as(usize, 1), preview.outline.tasks.len);
+    try std.testing.expect(preview.outline.tasks[0].iter);
+    try std.testing.expect(!preview.outline.allows_nested_parallel);
     const broken =
         \\instruments: {}
         \\pipeline:
@@ -253,4 +256,9 @@ test "a client describes the adapters and checks a recipe it has not saved" {
     try std.testing.expectEqualStrings(recipe, diagnostic.file_path);
     try std.testing.expectEqual(@as(?usize, 0), diagnostic.item.context.task_idx);
     try std.testing.expectEqual(@as(?usize, 1), diagnostic.item.context.step_idx);
+    // Even when precompile reports fatal diagnostics, the outline is returned for the editor.
+    const partial = failure.data.?.outline orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 2), partial.steps.len);
+    try std.testing.expectEqualStrings("missing", partial.steps[1].reads[0].variable);
+    try std.testing.expectEqualStrings("v", partial.steps[1].assigns[0].variable);
 }

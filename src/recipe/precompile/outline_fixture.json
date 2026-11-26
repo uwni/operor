@@ -1,0 +1,258 @@
+{
+  "adapters": {
+    "psu.yaml": "metadata: {}\ncommands:\n  set_voltage:\n    write: \"VOLT {voltage:float},(@{channels:list})\"\n    args:\n      channels:\n        separator: \",\"\n  off:\n    write: \"OUTP OFF\"\n",
+    "dmm.yaml": "metadata: {}\ncommands:\n  meas.volt:\n    write: \"MEAS:VOLT?\"\n    read: float\n  get_error:\n    write: \"SYST:ERR?\"\n    read: \"{code:int},{message:string}\"\n"
+  },
+  "recipes": [
+    {
+      "name": "all_rules",
+      "valid": true,
+      "recipe": "instruments:\n  psu:\n    adapter: psu.yaml\n    resource: \"USB0::1::INSTR\"\n  dmm:\n    adapter: dmm.yaml\n    resource: \"USB0::2::INSTR\"\nconsts:\n  scale: 2.0\nvars:\n  voltage: 0.0\n  channel: 1\n  reading: 0.0\n  err.code: 0\n  err.message: \"\"\npipeline:\n  record: all\ntasks:\n  - name: Setup\n    iter: false\n    steps:\n      - call: dmm.meas.volt\n  - name: Sweep\n    cross_join:\n      voltage: [1.0, 2.0, 3.0]\n      channel: [1, 2]\n    steps:\n      - call: dmm.get_error\n        assign: err\n      - call: dmm.get_error\n      - parallel:\n          - compute: \"${err.code} * ${scale} + $ITER\"\n            assign: reading\n            if: \"${err.message} != \\\"${not_a_var}\\\"\"\n          - call: psu.set_voltage\n            args:\n              voltage: \"${voltage}\"\n              channels: [\"${channel}\", 2]\n            if: \"${err.code} == 0\"\nteardown:\n  - call: psu.off\n",
+      "outline": {
+        "default_iter": true,
+        "allows_nested_parallel": false,
+        "teardown_allows_parallel": true,
+        "variables": [
+          "${voltage}",
+          "${channel}",
+          "${reading}",
+          "${err.code}",
+          "${err.message}",
+          "${scale}",
+          "$ITER",
+          "$TASK_IDX",
+          "$ELAPSED_MS"
+        ],
+        "instruments": [
+          {
+            "name": "psu",
+            "commands": [
+              { "name": "set_voltage", "call": "psu.set_voltage" },
+              { "name": "off", "call": "psu.off" }
+            ]
+          },
+          {
+            "name": "dmm",
+            "commands": [
+              { "name": "meas.volt", "call": "dmm.meas.volt" },
+              { "name": "get_error", "call": "dmm.get_error" }
+            ]
+          }
+        ],
+        "tasks": [
+          { "index": 0, "iter": false, "allows_parallel": true, "cross_join": null },
+          {
+            "index": 1,
+            "iter": true,
+            "allows_parallel": true,
+            "cross_join": {
+              "axes": [
+                { "name": "voltage", "count": 3 },
+                { "name": "channel", "count": 2 }
+              ],
+              "combinations": 6
+            }
+          }
+        ],
+        "steps": [
+          {
+            "path": { "task_idx": 0, "step_idx": 0, "group_idx": null, "teardown": false },
+            "kind": "call",
+            "instrument": "dmm",
+            "command": "meas.volt",
+            "allows_parallel": false,
+            "assigns": [],
+            "connect": {
+              "assign": "meas.volt",
+              "outputs": [{ "field": null, "variable": "meas.volt", "reference": "${meas.volt}" }]
+            },
+            "reads": []
+          },
+          {
+            "path": { "task_idx": 1, "step_idx": 0, "group_idx": null, "teardown": false },
+            "kind": "call",
+            "instrument": "dmm",
+            "command": "get_error",
+            "allows_parallel": false,
+            "assigns": [
+              { "field": "code", "variable": "err.code", "reference": "${err.code}" },
+              { "field": "message", "variable": "err.message", "reference": "${err.message}" }
+            ],
+            "connect": {
+              "assign": "err",
+              "outputs": [
+                { "field": "code", "variable": "err.code", "reference": "${err.code}" },
+                { "field": "message", "variable": "err.message", "reference": "${err.message}" }
+              ]
+            },
+            "reads": []
+          },
+          {
+            "path": { "task_idx": 1, "step_idx": 1, "group_idx": null, "teardown": false },
+            "kind": "call",
+            "instrument": "dmm",
+            "command": "get_error",
+            "allows_parallel": false,
+            "assigns": [],
+            "connect": {
+              "assign": "get_error",
+              "outputs": [
+                { "field": "code", "variable": "get_error.code", "reference": "${get_error.code}" },
+                { "field": "message", "variable": "get_error.message", "reference": "${get_error.message}" }
+              ]
+            },
+            "reads": []
+          },
+          {
+            "path": { "task_idx": 1, "step_idx": 2, "group_idx": null, "teardown": false },
+            "kind": "parallel",
+            "instrument": null,
+            "command": null,
+            "allows_parallel": false,
+            "assigns": [],
+            "connect": null,
+            "reads": []
+          },
+          {
+            "path": { "task_idx": 1, "step_idx": 0, "group_idx": 2, "teardown": false },
+            "kind": "compute",
+            "instrument": null,
+            "command": null,
+            "allows_parallel": false,
+            "assigns": [{ "field": null, "variable": "reading", "reference": "${reading}" }],
+            "connect": {
+              "assign": "reading",
+              "outputs": [{ "field": null, "variable": "reading", "reference": "${reading}" }]
+            },
+            "reads": [
+              { "arg": null, "variable": "err.code" },
+              { "arg": null, "variable": "scale" },
+              { "arg": null, "variable": "err.message" }
+            ]
+          },
+          {
+            "path": { "task_idx": 1, "step_idx": 1, "group_idx": 2, "teardown": false },
+            "kind": "call",
+            "instrument": "psu",
+            "command": "set_voltage",
+            "allows_parallel": false,
+            "assigns": [],
+            "connect": null,
+            "reads": [
+              { "arg": "voltage", "variable": "voltage" },
+              { "arg": "channels", "variable": "channel" },
+              { "arg": null, "variable": "err.code" }
+            ]
+          },
+          {
+            "path": { "task_idx": null, "step_idx": 0, "group_idx": null, "teardown": true },
+            "kind": "call",
+            "instrument": "psu",
+            "command": "off",
+            "allows_parallel": false,
+            "assigns": [],
+            "connect": null,
+            "reads": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "partial_with_diagnostics",
+      "valid": false,
+      "recipe": "instruments:\n  psu:\n    adapter: psu.yaml\n    resource: \"USB0::1::INSTR\"\n  dmm:\n    adapter: dmm.yaml\n    resource: \"USB0::2::INSTR\"\npipeline:\n  record: all\ntasks:\n  - name: Broken\n    steps:\n      - call: dmm.get_error\n        assign: err\n      - call: psu.set_voltage\n      - parallel:\n          - parallel: []\n          - compute: \"${err.code} + ${missing}\"\n            assign: \"\"\n",
+      "outline": {
+        "default_iter": true,
+        "allows_nested_parallel": false,
+        "teardown_allows_parallel": true,
+        "variables": ["$ITER", "$TASK_IDX", "$ELAPSED_MS"],
+        "instruments": [
+          {
+            "name": "psu",
+            "commands": [
+              { "name": "set_voltage", "call": "psu.set_voltage" },
+              { "name": "off", "call": "psu.off" }
+            ]
+          },
+          {
+            "name": "dmm",
+            "commands": [
+              { "name": "meas.volt", "call": "dmm.meas.volt" },
+              { "name": "get_error", "call": "dmm.get_error" }
+            ]
+          }
+        ],
+        "tasks": [
+          { "index": 0, "iter": true, "allows_parallel": true, "cross_join": null }
+        ],
+        "steps": [
+          {
+            "path": { "task_idx": 0, "step_idx": 0, "group_idx": null, "teardown": false },
+            "kind": "call",
+            "instrument": "dmm",
+            "command": "get_error",
+            "allows_parallel": false,
+            "assigns": [
+              { "field": "code", "variable": "err.code", "reference": "${err.code}" },
+              { "field": "message", "variable": "err.message", "reference": "${err.message}" }
+            ],
+            "connect": {
+              "assign": "err",
+              "outputs": [
+                { "field": "code", "variable": "err.code", "reference": "${err.code}" },
+                { "field": "message", "variable": "err.message", "reference": "${err.message}" }
+              ]
+            },
+            "reads": []
+          },
+          {
+            "path": { "task_idx": 0, "step_idx": 1, "group_idx": null, "teardown": false },
+            "kind": "call",
+            "instrument": "psu",
+            "command": "set_voltage",
+            "allows_parallel": false,
+            "assigns": [],
+            "connect": null,
+            "reads": []
+          },
+          {
+            "path": { "task_idx": 0, "step_idx": 2, "group_idx": null, "teardown": false },
+            "kind": "parallel",
+            "instrument": null,
+            "command": null,
+            "allows_parallel": false,
+            "assigns": [],
+            "connect": null,
+            "reads": []
+          },
+          {
+            "path": { "task_idx": 0, "step_idx": 0, "group_idx": 2, "teardown": false },
+            "kind": "parallel",
+            "instrument": null,
+            "command": null,
+            "allows_parallel": false,
+            "assigns": [],
+            "connect": null,
+            "reads": []
+          },
+          {
+            "path": { "task_idx": 0, "step_idx": 1, "group_idx": 2, "teardown": false },
+            "kind": "compute",
+            "instrument": null,
+            "command": null,
+            "allows_parallel": false,
+            "assigns": [],
+            "connect": {
+              "assign": "result",
+              "outputs": [{ "field": null, "variable": "result", "reference": "${result}" }]
+            },
+            "reads": [
+              { "arg": null, "variable": "err.code" },
+              { "arg": null, "variable": "missing" }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

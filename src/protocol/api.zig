@@ -3,6 +3,7 @@
 const std = @import("std");
 const serde = @import("serde");
 const event = @import("event.zig");
+const outline_mod = @import("outline.zig");
 const rpc = @import("rpc.zig");
 
 /// Version of the protocol. It changes only when a change would break
@@ -96,6 +97,8 @@ pub fn Reply(comptime method: Method) type {
 pub const ErrorData = struct {
     /// The `setup_error` and `diagnostic` events that explain the failure.
     events: []const event.Event,
+    /// For `recipe.preview`, the recipe's structure when the document parsed.
+    outline: ?outline_mod.RecipeOutline = null,
 };
 
 /// The first request on every connection.
@@ -247,6 +250,8 @@ pub const recipe_preview = struct {
         text: []const u8,
         /// Warnings found while precompiling.
         events: []const event.Event,
+        /// The recipe's structure as precompile sees it.
+        outline: outline_mod.RecipeOutline,
     };
 };
 

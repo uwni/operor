@@ -2,7 +2,7 @@
 // the nodes it is about, so the rest keeps its comments and formatting.
 import { isMap, isNode, isScalar as isYamlScalar, isSeq, Scalar, visit, type Document, type Node, YAMLSeq } from "yaml";
 import { plainScalar } from "../args";
-import type { ArgScalar, ArgValue, ReadShape } from "../protocol.gen";
+import type { ArgScalar, ArgValue, ConnectOutline, ReadShape } from "../protocol.gen";
 import { allSteps, type Path, type Recipe, type Step, type Value } from "./model";
 
 /** A new step, as the node library makes it. */
@@ -107,32 +107,31 @@ function insertNode(doc: Document, listPath: Path, index: number, node: Node): v
 
 /**
  * Makes `arg` of the step at `target` refer to the result of the step at
- * `source`, or to its `field` when the result is an object. A result
- * without a variable gets one, which is declared in `vars` with a value of
- * the result's shape; an object's fields are variables of their own, named
- * `<assign>.<field>` as precompile expects. Returns the variable referred to.
+ * `source`, or to its `field` when the result is an object, using the assign
+ * name, variable names and `${...}` references from precompile's outline.
+ * Undeclared output variables are declared in `vars` with values of the
+ * result's shape. Returns the variable referred to.
  */
-export function connectResult(doc: Document, recipe: Recipe, source: Step, read: ReadShape | null, field: string | null, target: Path, arg: string): string | null {
-  if (source.kind !== "call" && source.kind !== "compute") return null;
-  let name = source.assign;
-  if (!name) {
-    name = uniqueName(recipe, source.kind === "call" ? (source.call.split(".")[1] ?? "result") : "result");
-    doc.setIn([...source.path, "assign"], name);
-  }
+export function connectResult(
+  doc: Document,
+  recipe: Recipe,
+  source: Step,
+  connect: ConnectOutline | null,
+  read: ReadShape | null,
+  field: string | null,
+  target: Path,
+  arg: string,
+): string | null {
+  if (connect === null || (source.kind !== "call" && source.kind !== "compute")) return null;
+  if (!source.assign) doc.setIn([...source.path, "assign"], connect.assign);
   const declared = (variable: string) => recipe.vars.some((v) => v.name === variable) || recipe.consts.some((c) => c.name === variable);
-  let variable = name;
-  if (read !== null && "object" in read) {
-    for (const item of read.object) {
-      if (!declared(`${name}.${item.name}`)) declare(doc, `${name}.${item.name}`, zero(item.type));
-    }
-    const chosen = read.object.find((item) => item.name === field) ?? read.object[0];
-    if (!chosen) return null;
-    variable = `${name}.${chosen.name}`;
-  } else if (!declared(name)) {
-    declare(doc, name, initialValue(read));
+  for (const output of connect.outputs) {
+    if (!declared(output.variable)) declare(doc, output.variable, initialValue(read, output.field));
   }
-  setValue(doc, [...target, "args", arg], `\${${variable}}`);
-  return variable;
+  const chosen = (field === null ? connect.outputs[0] : connect.outputs.find((output) => output.field === field)) ?? connect.outputs[0];
+  if (!chosen) return null;
+  setValue(doc, [...target, "args", arg], chosen.reference);
+  return chosen.variable;
 }
 
 /** Declares variable `name` in `vars` with `value`, which may be empty text. */
@@ -142,12 +141,15 @@ function declare(doc: Document, name: string, value: Value): void {
 }
 
 /** A value of the shape of what a command reads, for its variable's declaration. */
-function initialValue(read: ReadShape | null): Value {
+function initialValue(read: ReadShape | null, field: string | null): Value {
   if (read === null) return 0;
+  if ("object" in read) {
+    const item = read.object.find((entry) => entry.name === field);
+    return item ? zero(item.type) : 0;
+  }
   if ("list" in read) return read.list.map((type) => zero(type));
   if ("spread" in read) return [zero(read.spread)];
-  if ("scalar" in read) return zero(read.scalar);
-  return 0;
+  return zero(read.scalar);
 }
 
 function zero(type: string): string | number | boolean {

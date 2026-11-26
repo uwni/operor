@@ -19,6 +19,8 @@ pub const PrecompiledRecipe = recipe_ir.PrecompiledRecipe;
 
 /// Reports precompile diagnostics; see `diagnostic.Reporter`.
 pub const Reporter = diagnostic.Reporter;
+/// Result of `precompilePreview`: the compiled recipe when valid and its outline.
+pub const PreviewResult = precompile_mod.PreviewResult;
 /// The placeholders `pipeline.file_path` may contain.
 pub const data_file = @import("data_file.zig");
 
@@ -45,6 +47,21 @@ pub fn precompile(
         error.AnalysisFail => return error.Diagnosed,
         else => return err,
     };
+}
+
+/// Precompiles `recipe_path`, or `source` when given, and builds its
+/// `RecipeOutline` in `outline_arena` whenever the document parses, even if
+/// later checks report fatal diagnostics to `reporter`.
+pub fn precompilePreview(
+    allocator: std.mem.Allocator,
+    outline_arena: std.mem.Allocator,
+    io: std.Io,
+    adapter_dir: std.Io.Dir,
+    recipe_path: []const u8,
+    source: ?[]const u8,
+    reporter: Reporter,
+) !PreviewResult {
+    return precompile_mod.precompilePreview(allocator, outline_arena, io, recipe_path, source, adapter_dir, reporter);
 }
 
 /// Writes a human-readable description of a precompiled recipe. Tasks and
@@ -141,6 +158,8 @@ test {
     std.testing.refAllDecls(@This());
     _ = @import("config.zig");
     _ = @import("precompile/root.zig");
+    _ = @import("precompile/root_test.zig");
+    _ = @import("precompile/outline_test.zig");
     _ = @import("precompile/adapter_test.zig");
     _ = @import("precompile/args_test.zig");
     _ = @import("precompile/cross_join_test.zig");

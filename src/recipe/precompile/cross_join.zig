@@ -5,6 +5,7 @@ const config = @import("../config.zig");
 const diagnostic = @import("../../diagnostic.zig");
 const recipe_ir = @import("../compiled.zig");
 const slot_map_mod = @import("slot_map.zig");
+const rules = @import("rules.zig");
 
 const SlotMap = slot_map_mod.SlotMap;
 const DiagnosticContext = slot_map_mod.DiagnosticContext;
@@ -61,7 +62,7 @@ pub fn precompileCrossJoin(
 
 /// `doc` as a value of the type of `declared`, the variable's value in `vars`.
 fn constant(arena: std.mem.Allocator, doc: config.ArgScalarDoc, declared: Value) error{ OutOfMemory, NotConstant, WrongType }!Value {
-    if (doc == .string and std.mem.indexOf(u8, doc.string, "${") != null) return error.NotConstant;
+    if (doc == .string and rules.isArgExpression(doc.string)) return error.NotConstant;
     return switch (declared) {
         .float => switch (doc) {
             .float => |float| .{ .float = float },
