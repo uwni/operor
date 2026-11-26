@@ -2,17 +2,19 @@
 // document stays the only source (docs/daemon/web-ui-pages.md, 8.3.5): edits
 // change the document (edit.ts) and the model is read anew from it, so what
 // the editor does not touch keeps its comments, order and formatting.
-import { parseDocument, type Document } from "yaml";
+import { isMap, isScalar as isYamlScalar, isSeq, parseDocument, type Document, type Scalar as YamlScalar } from "yaml";
+import { plainScalar } from "../args";
+import type { ArgScalar, ArgValue } from "../protocol.gen";
 
 /** Where a value is in the document, as `Document.getIn` takes it. */
 export type Path = readonly (string | number)[];
 
 type Scalar = string | number | boolean;
-/** An argument's, constant's or variable's value. */
+/** A value as JavaScript has it, without telling ints from floats. */
 export type Value = Scalar | Scalar[];
 
 export type Step =
-  | { kind: "call"; path: Path; call: string; args: Record<string, Value>; assign: string | null; if: string | null }
+  | { kind: "call"; path: Path; call: string; args: Record<string, ArgValue>; assign: string | null; if: string | null }
   | { kind: "compute"; path: Path; compute: string; assign: string; if: string | null }
   | { kind: "sleep"; path: Path; ms: number; if: string | null }
   | { kind: "parallel"; path: Path; steps: Step[]; if: string | null }
@@ -39,7 +41,7 @@ interface Instrument {
 
 interface Named {
   name: string;
-  value: Value;
+  value: ArgValue;
 }
 
 export interface Recipe {
@@ -77,10 +79,10 @@ export function readRecipe(doc: Document): Recipe {
       const fields = asRecord(value);
       return { name, adapter: text(fields.adapter), resource: text(fields.resource) };
     }),
-    consts: readNamed(root.consts),
-    vars: readNamed(root.vars),
-    tasks: asList(root.tasks).map((value, index) => readTask(value, ["tasks", index])),
-    teardown: readSteps(root.teardown, ["teardown"]),
+    consts: readNamed(doc.get("consts", true)),
+    vars: readNamed(doc.get("vars", true)),
+    tasks: asList(root.tasks).map((value, index) => readTask(doc, value, ["tasks", index])),
+    teardown: readSteps(doc, root.teardown, ["teardown"]),
     pipeline: asRecord(root.pipeline),
     stopWhen: condition(root.stop_when),
     expectedIterations: typeof root.expected_iterations === "number" ? root.expected_iterations : null,
@@ -88,7 +90,7 @@ export function readRecipe(doc: Document): Recipe {
   };
 }
 
-function readTask(value: unknown, path: Path): Task {
+function readTask(doc: Document, value: unknown, path: Path): Task {
   const fields = asRecord(value);
   return {
     path,
@@ -97,7 +99,7 @@ function readTask(value: unknown, path: Path): Task {
     if: condition(fields.if),
     iter: fields.iter !== false,
     crossJoin: crossJoin(fields.cross_join),
-    steps: readSteps(fields.steps, [...path, "steps"]),
+    steps: readSteps(doc, fields.steps, [...path, "steps"]),
   };
 }
 
@@ -106,11 +108,11 @@ function crossJoin(value: unknown): Task["crossJoin"] {
   return Object.entries(value).map(([name, values]) => ({ name, values: asList(values).filter(isScalar) }));
 }
 
-function readSteps(value: unknown, path: Path): Step[] {
-  return asList(value).map((step, index) => readStep(step, [...path, index]));
+function readSteps(doc: Document, value: unknown, path: Path): Step[] {
+  return asList(value).map((step, index) => readStep(doc, step, [...path, index]));
 }
 
-function readStep(value: unknown, path: Path): Step {
+function readStep(doc: Document, value: unknown, path: Path): Step {
   const fields = asRecord(value);
   const guard = condition(fields.if);
   if ("call" in fields) {
@@ -118,39 +120,54 @@ function readStep(value: unknown, path: Path): Step {
       kind: "call",
       path,
       call: text(fields.call),
-      args: readArgs(fields.args),
+      args: Object.fromEntries(readNamed(doc.getIn([...path, "args"], true)).map((arg) => [arg.name, arg.value])),
       assign: typeof fields.assign === "string" ? fields.assign : null,
       if: guard,
     };
   }
   if ("compute" in fields) return { kind: "compute", path, compute: text(fields.compute), assign: text(fields.assign), if: guard };
   if ("sleep_ms" in fields) return { kind: "sleep", path, ms: Number(fields.sleep_ms), if: guard };
-  if ("parallel" in fields) return { kind: "parallel", path, steps: readSteps(fields.parallel, [...path, "parallel"]), if: guard };
+  if ("parallel" in fields) return { kind: "parallel", path, steps: readSteps(doc, fields.parallel, [...path, "parallel"]), if: guard };
   return { kind: "invalid", path };
 }
 
-function readArgs(value: unknown): Record<string, Value> {
-  const args: Record<string, Value> = {};
-  for (const [name, arg] of Object.entries(asRecord(value))) {
-    const read = readValue(arg);
-    if (read !== null) args[name] = read;
-  }
-  return args;
-}
-
-function readNamed(value: unknown): Named[] {
+/** The values of the mapping `node`, by name, as a recipe reads them; other values are left out. */
+function readNamed(node: unknown): Named[] {
   const named: Named[] = [];
-  for (const [name, item] of Object.entries(asRecord(value))) {
-    const read = readValue(item);
-    if (read !== null) named.push({ name, value: read });
+  if (!isMap(node)) return named;
+  for (const pair of node.items) {
+    const value = readValue(pair.value);
+    if (value !== null) named.push({ name: String(isYamlScalar(pair.key) ? pair.key.value : pair.key), value });
   }
   return named;
 }
 
-function readValue(value: unknown): Value | null {
-  if (isScalar(value)) return value;
-  if (Array.isArray(value) && value.every(isScalar)) return value;
-  return null;
+/** A scalar or a list of scalars, with its types as a recipe reads them. */
+function readValue(node: unknown): ArgValue | null {
+  if (isYamlScalar(node)) {
+    const scalar = readScalar(node);
+    return scalar === null ? null : { scalar };
+  }
+  if (!isSeq(node)) return null;
+  const items: ArgScalar[] = [];
+  for (const item of node.items) {
+    const scalar = isYamlScalar(item) ? readScalar(item) : null;
+    if (scalar === null) return null;
+    items.push(scalar);
+  }
+  return { list: items };
+}
+
+function readScalar(node: YamlScalar): ArgScalar | null {
+  const value: unknown = node.value;
+  if (typeof value === "string") return { string: value };
+  if (typeof value === "boolean") return { bool: value };
+  if (typeof value !== "number") return null;
+  // An int or a float as it is written. The nodes the editor makes have no
+  // source, but its floats have fraction digits (edit.ts, `valueNode`).
+  const read = node.source === undefined ? null : plainScalar(node.source);
+  const float = read !== null ? !("int" in read) : (node.minFractionDigits ?? 0) > 0 || !Number.isInteger(value);
+  return float ? { float: value } : { int: value };
 }
 
 /**
@@ -214,8 +231,8 @@ export function stepRefs(step: Step): { arg: string | null; name: string }[] {
   const refs: { arg: string | null; name: string }[] = [];
   if (step.kind === "call") {
     for (const [arg, value] of Object.entries(step.args)) {
-      for (const item of Array.isArray(value) ? value : [value]) {
-        if (typeof item === "string") for (const name of variableRefs(item)) refs.push({ arg, name });
+      for (const item of "list" in value ? value.list : [value.scalar]) {
+        if ("string" in item) for (const name of variableRefs(item.string)) refs.push({ arg, name });
       }
     }
   }

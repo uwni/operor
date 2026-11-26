@@ -4,13 +4,14 @@
 // checked while editing. Saving writes the file; runs always use the file.
 import type { Document } from "yaml";
 import { app, rpc, token } from "../app.svelte";
+import { parseValue } from "../args";
 import { messageText } from "../events";
 import { dirName, joinPath } from "../format";
 import { readFile, writeFile } from "../gateway";
-import type { AdapterInfo, CommandInfo, Context, Event } from "../protocol.gen";
+import type { AdapterInfo, ArgValue, CommandInfo, Context, Event } from "../protocol.gen";
 import { RpcFailure, errorText } from "../rpc";
 import { href } from "../route.svelte";
-import { conditionValue, connectResult, insertStep, insertTask, moveStep, moveTask, parseInput, remove, setValue, uniqueName, type NewStep } from "./edit";
+import { conditionValue, connectResult, insertStep, insertTask, moveStep, moveTask, remove, setValue, uniqueName, valueNode, type NewStep } from "./edit";
 import { dropTarget, layoutRecipe, taskIndexAt } from "./layout";
 import { allSteps, nodeId, parseRecipe, printRecipe, readRecipe, type Path } from "./model";
 
@@ -207,9 +208,9 @@ export class RecipeEditor {
     this.change((doc) => setValue(doc, path, value));
   }
 
-  /** Sets argument `arg` of the step at `step` from what the user typed. */
-  setArg(step: Path, arg: string, input: string, type: string): void {
-    this.set([...step, "args", arg], parseInput(input, type));
+  /** Sets argument `arg` of the step at `step` to `value`, as `parseArg` reads it from what the user typed; null removes it. */
+  setArg(step: Path, arg: string, value: ArgValue | null): void {
+    this.change((doc) => setValue(doc, [...step, "args", arg], value && valueNode(doc, value)));
   }
 
   /** Sets a guard or loop condition from what the user typed; empty removes it. */
@@ -224,11 +225,13 @@ export class RecipeEditor {
   }
 
   /**
-   * Sets a constant or variable from what the user typed: a number or text,
-   * or a list such as "1, 2" when it is one or the text has commas.
+   * Sets a constant or variable from what the user typed, as YAML reads it:
+   * a number, a boolean or text, or a list such as "1, 2" when it is one or
+   * the text has commas.
    */
   setNamed(section: "vars" | "consts", name: string, input: string, list: boolean): void {
-    this.set([section, name], parseInput(input, list || input.includes(",") ? "list" : "float") ?? (list ? [] : 0));
+    const value = parseValue(input, list || input.includes(",")) ?? (list ? { list: [] } : { scalar: { int: 0 } });
+    this.change((doc) => setValue(doc, [section, name], valueNode(doc, value)));
   }
 
   /** Declares a new constant or variable. */

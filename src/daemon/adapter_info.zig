@@ -91,33 +91,27 @@ fn describeArgs(arena: std.mem.Allocator, args: []const command_mod.CommandArg, 
                 inline else => |arg_type| @field(api.ArgType, @tagName(arg_type)),
             },
             .optional = arg.is_optional or arg.default != null,
-            .default = if (spec.default) |value| try defaultText(arena, value) else null,
+            .default = if (spec.default) |value| try defaultValue(arena, value) else null,
             .options = options,
         };
     }
     return infos;
 }
 
-/// The default as a recipe would write it, list items joined with ", ".
-fn defaultText(arena: std.mem.Allocator, value: schema.ArgDefault) ![]const u8 {
-    const items = switch (value) {
-        .scalar => |scalar| return scalarText(arena, scalar),
-        .list => |items| items,
+fn defaultValue(arena: std.mem.Allocator, value: schema.ArgDefault) !api.ArgValue {
+    return switch (value) {
+        .scalar => |scalar| .{ .scalar = defaultScalar(scalar) },
+        .list => |items| list: {
+            const scalars = try arena.alloc(api.ArgScalar, items.len);
+            for (items, scalars) |item, *scalar| scalar.* = defaultScalar(item);
+            break :list .{ .list = scalars };
+        },
     };
-    var text: std.Io.Writer.Allocating = .init(arena);
-    for (items, 0..) |item, i| {
-        if (i > 0) try text.writer.writeAll(", ");
-        try text.writer.writeAll(try scalarText(arena, item));
-    }
-    return text.written();
 }
 
-fn scalarText(arena: std.mem.Allocator, scalar: schema.ArgDefaultScalar) ![]const u8 {
+fn defaultScalar(scalar: schema.ArgDefaultScalar) api.ArgScalar {
     return switch (scalar) {
-        .string => |text| text,
-        .int => |number| arena.print("{d}", .{number}),
-        .float => |number| arena.print("{d}", .{number}),
-        .bool => |flag| if (flag) "true" else "false",
+        inline else => |payload, tag| @unionInit(api.ArgScalar, @tagName(tag), payload),
     };
 }
 
@@ -212,12 +206,12 @@ test "describes each adapter's commands in order and reports what it leaves out"
     const source = set_source.args[0];
     try std.testing.expectEqual(api.ArgType.option, source.type);
     try std.testing.expect(source.optional);
-    try std.testing.expectEqualStrings("BUS", source.default.?);
+    try std.testing.expectEqualStrings("BUS", source.default.?.scalar.string);
     try std.testing.expectEqual(@as(usize, 3), source.options.len);
     for ([_][]const u8{ "IMM", "EXT", "BUS" }, source.options) |expected, option| try std.testing.expectEqualStrings(expected, option);
     const delay = set_source.args[1];
     try std.testing.expect(delay.optional);
-    try std.testing.expectEqual(@as(?[]const u8, null), delay.default);
+    try std.testing.expect(delay.default == null);
 
     const measure = psu.commands[2];
     try std.testing.expectEqualStrings("measure", measure.name);
@@ -236,4 +230,45 @@ test "describes each adapter's commands in order and reports what it leaves out"
     var missing: EventLog = .init(arena, std.testing.io);
     try std.testing.expectError(error.Diagnosed, describe(arena, std.testing.io, "/nonexistent/adapters", missing.sink()));
     try std.testing.expect(missing.pending.items[0] == .setup_error);
+}
+
+test "describes defaults with the types the adapter gives them" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const EventLog = @import("EventLog.zig");
+    const testing = @import("../testing.zig");
+
+    var workspace: testing.TestWorkspace = .init(std.testing.allocator);
+    defer workspace.deinit();
+    try workspace.writeFile("adapters/levels.yaml",
+        \\commands:
+        \\  set_levels:
+        \\    write: "LEV {levels:list}[ {gain:float}][ {auto:bool}]"
+        \\    args:
+        \\      levels:
+        \\        separator: ";"
+        \\        default: ["a,b", 2, 1.0, true]
+        \\      gain:
+        \\        default: 1.0
+        \\      auto:
+        \\        default: true
+    );
+    const dir = try workspace.realpathAlloc("adapters");
+    defer std.testing.allocator.free(dir);
+
+    var log: EventLog = .init(arena, std.testing.io);
+    const adapters = try describe(arena, std.testing.io, dir, log.sink());
+    const args = adapters[0].commands[0].args;
+    // An item with a comma stays one item, and 1.0 stays a float.
+    const levels = args[0].default.?.list;
+    try std.testing.expectEqualStrings("a,b", levels[0].string);
+    try std.testing.expectEqual(@as(i64, 2), levels[1].int);
+    try std.testing.expectEqual(@as(f64, 1), levels[2].float);
+    try std.testing.expect(levels[3].bool);
+    try std.testing.expectEqual(@as(f64, 1), args[1].default.?.scalar.float);
+    try std.testing.expect(args[2].default.?.scalar.bool);
+    // The page gets them typed.
+    const json = try @import("serde").json.toSlice(arena, args[0].default.?);
+    try std.testing.expect(std.mem.startsWith(u8, json, "{\"list\":[{\"string\":\"a,b\"},{\"int\":2},{\"float\":"));
 }

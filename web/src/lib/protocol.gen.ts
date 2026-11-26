@@ -302,11 +302,21 @@ export interface ArgInfo {
   name: string;
   type: ArgType;
   optional: boolean;
-  default: string | null;
+  default: ArgValue | null;
   options: string[];
 }
 
 export type ArgType = "string" | "int" | "float" | "bool" | "list" | "option";
+
+export type ArgValue =
+  | { "scalar": ArgScalar }
+  | { "list": ArgScalar[] };
+
+export type ArgScalar =
+  | { "int": number }
+  | { "float": number }
+  | { "bool": boolean }
+  | { "string": string };
 
 export type ReadShape =
   | { "scalar": ValueType }
@@ -450,16 +460,6 @@ export interface CallArg {
   name: string;
   value: ArgValue;
 }
-
-export type ArgValue =
-  | { "scalar": ArgScalar }
-  | { "list": ArgScalar[] };
-
-export type ArgScalar =
-  | { "int": number }
-  | { "float": number }
-  | { "bool": boolean }
-  | { "string": string };
 
 export interface SessionCallResult {
   value: ReadValue | null;

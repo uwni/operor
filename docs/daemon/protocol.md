@@ -60,7 +60,7 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 | `daemon.status` | — | `version`、`protocol`、`pid`、`started_at`、`active_runs`、`clients`、`log_file` | 不要求 `hello` |
 | `daemon.shutdown` | `cancel_runs`（默认 false） | `{}` | 不要求 `hello`。有进行中的运行且 `cancel_runs` 为 false 时返回 `run_active`；响应发出后 operord 开始关闭 |
 | `resources.list` | — | `resources` | VISA 找到的仪器，每台是 `address`（VISA 列出的地址）和 `canonical`（规范名，同 `session.open` 返回的）；加载不了 VISA 时返回 `setup_failed` |
-| `adapters.describe` | `adapter_dir` | `adapters`、`events` | 目录里每个 adapter（`.yaml`、`.toml`，按文件名）的说明、版本、厂商、型号和命令。命令按 adapter 里的顺序，参数按在模板里出现的顺序，带类型、能否省略、默认值和 `option` 的选项，还有 `read` 的形状。解析不了的 adapter、预编译会拒绝的命令不列出，诊断放在 `events`；目录打不开时返回 `setup_failed` |
+| `adapters.describe` | `adapter_dir` | `adapters`、`events` | 目录里每个 adapter（`.yaml`、`.toml`，按文件名）的说明、版本、厂商、型号和命令。命令按 adapter 里的顺序，参数按在模板里出现的顺序，带类型、能否省略、默认值（和 `session.call` 的参数同形，如 `{"list": [{"string": "a,b"}, {"float": 1.0}]}`，值的类型照 adapter 里写的）和 `option` 的选项，还有 `read` 的形状。解析不了的 adapter、预编译会拒绝的命令不列出，诊断放在 `events`；目录打不开时返回 `setup_failed` |
 | `recipe.preview` | `adapter_dir`、`recipe`、`source`（可选） | `text`、`events` | 对应 `operor run --preview`；给出 `source` 时编译这段内容而不读文件，`recipe` 仍用来解析相对路径和标注诊断，编辑器用它检查还没保存的内容；`events` 是预编译时的警告 |
 | `run.start` | `adapter_dir`、`recipe`、`dry_run`（默认 false） | `run` | 准备失败时返回 `setup_failed`，原因在 `error.data.events`。数据文件（`file_path` 填好占位符后）已经存在时是 `setup_error` 的 `data_file_exists`（`path`），建不了时是 `data_file`（`path`、`err`）；运行绝不覆盖数据文件 |
 | `run.list` | — | `runs` | 每项是 `id`、`status`、`adapter_dir`、`recipe`、`dry_run`、`created_at`、`finished_at`、`err` |

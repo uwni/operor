@@ -1,7 +1,8 @@
 // What a panel sends and shows: the arguments its inputs hold, turned into
-// those of `session.call`, and what commands read, as numbers, booleans and
-// text.
-import type { ArgInfo, ArgScalar, ArgValue, CallArg, Data, ReadScalar, ReadValue } from "../protocol.gen";
+// those of `session.call` as the flowchart editor reads them too (../args.ts),
+// and what commands read, as numbers, booleans and text.
+import { argText, parseArg } from "../args";
+import type { ArgInfo, CallArg, Data, ReadScalar, ReadValue } from "../protocol.gen";
 
 /** An argument as an input holds it: text, or a boolean for `bool` arguments. */
 export type ArgInput = string | boolean;
@@ -11,8 +12,8 @@ export type Shown = number | boolean | string;
 
 /** What an input for the argument starts with: its default, else the first option, else nothing. */
 export function initialInput(info: ArgInfo): ArgInput {
-  if (info.type === "bool") return info.default === "true";
-  if (info.default !== null) return info.default;
+  if (info.type === "bool") return info.default !== null && "scalar" in info.default && "bool" in info.default.scalar && info.default.scalar.bool;
+  if (info.default !== null) return argText(info.default);
   if (info.type === "option") return info.options[0] ?? "";
   return "";
 }
@@ -26,46 +27,10 @@ export function callArgs(infos: readonly ArgInfo[], inputs: Readonly<Record<stri
   const args: CallArg[] = [];
   for (const info of infos) {
     const input = inputs[info.name];
-    if (input === undefined || input === "") continue;
-    args.push({ name: info.name, value: argValue(info, input) });
+    const value = input === undefined ? null : parseArg(String(input), info);
+    if (value !== null) args.push({ name: info.name, value });
   }
   return args;
-}
-
-function argValue(info: ArgInfo, input: ArgInput): ArgValue {
-  if (info.type !== "list") return { scalar: argScalar(info, input) };
-  const items = String(input)
-    .split(",")
-    .map((item) => item.trim())
-    .filter((item) => item !== "");
-  return { list: items.map(listItem) };
-}
-
-function argScalar(info: ArgInfo, input: ArgInput): ArgScalar {
-  switch (info.type) {
-    case "bool":
-      return { bool: input === true || input === "true" };
-    case "int": {
-      const number = Number(String(input).trim());
-      if (!Number.isInteger(number)) throw new Error(`${info.name} must be a whole number`);
-      return { int: number };
-    }
-    case "float": {
-      const number = Number(String(input).trim());
-      if (!Number.isFinite(number)) throw new Error(`${info.name} must be a number`);
-      return { float: number };
-    }
-    default:
-      return { string: String(input) };
-  }
-}
-
-/** A list item as a recipe's YAML would read it. */
-function listItem(text: string): ArgScalar {
-  if (/^[-+]?\d+$/.test(text)) return { int: Number(text) };
-  if (text === "true" || text === "false") return { bool: text === "true" };
-  const number = Number(text);
-  return Number.isFinite(number) ? { float: number } : { string: text };
 }
 
 /** One part of what a command read: the whole of a scalar, an item of a list, or a field of an object. */

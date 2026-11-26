@@ -2,6 +2,7 @@
      segmented buttons or a list for options, a slider, or a text field.
      Choosing a value calls `oncommit`; text fields do on Enter. -->
 <script lang="ts">
+  import { argText } from "../../lib/args";
   import type { InputStyle } from "../../lib/panel/layout";
   import type { ArgInput } from "../../lib/panel/values";
   import type { ArgInfo } from "../../lib/protocol.gen";
@@ -22,7 +23,7 @@
     oncommit?: () => void;
   } = $props();
 
-  const placeholder = $derived(arg.default !== null ? `${arg.default} by default` : arg.type === "list" ? "1, 2, 3" : arg.optional ? "optional" : arg.type);
+  const placeholder = $derived(arg.default !== null ? `${argText(arg.default)} by default` : arg.type === "list" ? "1, 2, 3" : arg.optional ? "optional" : arg.type);
 
   function choose(chosen: ArgInput): void {
     value = chosen;

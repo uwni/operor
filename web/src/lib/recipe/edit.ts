@@ -1,7 +1,8 @@
 // Changes the editor makes to a recipe's YAML document. Each changes only
 // the nodes it is about, so the rest keeps its comments and formatting.
-import { isMap, isScalar as isYamlScalar, isSeq, Scalar, visit, type Document, type Node, YAMLSeq } from "yaml";
-import type { ReadShape } from "../protocol.gen";
+import { isMap, isNode, isScalar as isYamlScalar, isSeq, Scalar, visit, type Document, type Node, YAMLSeq } from "yaml";
+import { plainScalar } from "../args";
+import type { ArgScalar, ArgValue, ReadShape } from "../protocol.gen";
 import { allSteps, type Path, type Recipe, type Step, type Value } from "./model";
 
 /** A new step, as the node library makes it. */
@@ -12,8 +13,9 @@ export type NewStep =
   | { kind: "parallel" };
 
 /**
- * Sets the value at `path`, or removes it when `value` is null or "". A
- * mapping that removing leaves empty, such as `args`, is removed too.
+ * Sets the value at `path`, a node or a value to make one of, or removes it
+ * when `value` is null or "". A mapping that removing leaves empty, such as
+ * `args`, is removed too.
  */
 export function setValue(doc: Document, path: Path, value: unknown): void {
   if (value === null || value === undefined || value === "") {
@@ -24,7 +26,7 @@ export function setValue(doc: Document, path: Path, value: unknown): void {
     return;
   }
   openUp(doc.getIn(path.slice(0, -1), true));
-  doc.setIn(path, createValue(doc, value));
+  doc.setIn(path, isNode(value) ? value : createValue(doc, value));
 }
 
 /**
@@ -181,29 +183,39 @@ function createValue(doc: Document, value: unknown): Node {
   return node;
 }
 
-/** Parses what the user typed into an argument's box as the value the recipe gets. */
-export function parseInput(text: string, type: string): Value | null {
-  const trimmed = text.trim();
-  if (trimmed === "") return null;
-  if (type === "list") {
-    const items = trimmed.split(",").map((item) => item.trim()).filter((item) => item !== "");
-    return items.map((item) => scalarInput(item));
-  }
-  if (type === "int" || type === "float") return scalarInput(trimmed);
-  if (type === "bool" && (trimmed === "true" || trimmed === "false")) return trimmed === "true";
-  return trimmed;
+/**
+ * A YAML node for an argument's or variable's value, which a recipe reads
+ * back as the same value: a float has a decimal point, and text that could
+ * read as something else is in double quotes.
+ */
+export function valueNode(doc: Document, value: ArgValue): Node {
+  const scalars = "list" in value ? value.list : [value.scalar];
+  const node = createValue(doc, "list" in value ? scalars.map(jsValue) : jsValue(value.scalar));
+  const nodes = isSeq(node) ? node.items : [node];
+  scalars.forEach((scalar, index) => {
+    const item = nodes[index];
+    if (!isYamlScalar(item)) return;
+    if ("float" in scalar) item.minFractionDigits = 1;
+    if ("string" in scalar && mayReadAsOther(scalar.string)) item.type = Scalar.QUOTE_DOUBLE;
+  });
+  return node;
 }
 
-function scalarInput(text: string): string | number {
-  if (/^\$\{/.test(text)) return text;
-  const number = Number(text);
-  return text !== "" && Number.isFinite(number) ? number : text;
+function jsValue(scalar: ArgScalar): string | number | boolean {
+  if ("string" in scalar) return scalar.string;
+  if ("int" in scalar) return scalar.int;
+  if ("float" in scalar) return scalar.float;
+  return scalar.bool;
 }
 
-/** How a value shows in an argument's box: list items joined with ", ". */
-export function formatInput(value: Value | undefined): string {
-  if (value === undefined) return "";
-  if (Array.isArray(value)) return value.map(String).join(", ");
-  return String(value);
+/**
+ * Whether precompile could read `text`, written without quotes, as other
+ * than text: what YAML's core schema reads as another type, and anything
+ * that starts like a number, as precompile also reads forms such as `1_000`
+ * as numbers.
+ */
+function mayReadAsOther(text: string): boolean {
+  const read = plainScalar(text);
+  return read === null || !("string" in read) || /^[-+.]?[0-9]/.test(text);
 }
 

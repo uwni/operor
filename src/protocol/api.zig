@@ -202,8 +202,8 @@ pub const ArgInfo = struct {
     /// A recipe may leave it out: it has a default, or it is in an optional
     /// part of the template, which is then left out too.
     optional: bool,
-    /// The default, as the adapter writes it.
-    default: ?[]const u8,
+    /// The default, with the types the adapter gives its values.
+    default: ?ArgValue,
     /// The names a recipe may give an `option` argument, in the adapter's
     /// order.
     options: []const []const u8,

@@ -297,3 +297,21 @@ test "settings are checked before any of them changes" {
     try std.testing.expectEqual(@as(u32, 0), session.instrument.options.query_delay_ms);
     try std.testing.expectEqualStrings("", session.write_termination.constSlice());
 }
+
+test "session.call takes typed text as the recipe that the web UI's editor writes for it" {
+    // web/src/lib/recipe/recipe.test.ts checks that the page reads `text` as
+    // `value`, which the panel sends, and writes `yaml` into the recipe. Both
+    // reach `compileStepArgs` as the same `ArgValueDoc`, and so render the
+    // same command.
+    const serde = @import("serde");
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const Case = struct { type: api.ArgType, text: []const u8, value: api.ArgValue, yaml: []const u8 };
+    const cases = try serde.json.fromSlice([]const Case, arena, @embedFile("typed_args.json"));
+    try std.testing.expect(cases.len > 0);
+    for (cases) |case| {
+        const recipe = try serde.yaml.fromSlice(struct { x: config.ArgValueDoc }, arena, try std.fmt.allocPrint(arena, "x: {s}\n", .{case.yaml}));
+        try std.testing.expectEqualDeep(recipe.x, try argValueDoc(arena, case.value));
+    }
+}

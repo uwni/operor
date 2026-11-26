@@ -3,9 +3,9 @@
      long a run goes; and what operord found when it checked the recipe. -->
 <script lang="ts">
   import { app, rpc } from "../../lib/app.svelte";
+  import { argText } from "../../lib/args";
   import { logLines } from "../../lib/events";
   import { getEditor, variablesList } from "../../lib/recipe/context";
-  import { formatInput } from "../../lib/recipe/edit";
   import { errorText } from "../../lib/rpc";
 
   const editor = getEditor();
@@ -77,7 +77,7 @@
         {#each group.items as item (item.name)}
           <div class="line">
             <code class="name" title={item.name}>{item.name}</code>
-            <input value={formatInput(item.value)} onchange={(event) => editor.setNamed(group.section, item.name, event.currentTarget.value, Array.isArray(item.value))} />
+            <input value={argText(item.value)} onchange={(event) => editor.setNamed(group.section, item.name, event.currentTarget.value, "list" in item.value)} />
             <button class="mini danger" title="Remove" onclick={() => editor.set([group.section, item.name], null)}>×</button>
           </div>
         {/each}

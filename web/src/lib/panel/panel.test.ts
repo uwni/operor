@@ -26,11 +26,16 @@ const psu: AdapterInfo = {
 describe("arguments", () => {
   it("start with the default, the first option or nothing", () => {
     expect(initialInputs(psu.commands[2]!)).toEqual({ state: false });
-    expect(initialInput(arg("state", "bool", { default: "true" }))).toBe(true);
+    expect(initialInput(arg("state", "bool", { default: { scalar: { bool: true } } }))).toBe(true);
     expect(initialInput(arg("state", "bool"))).toBe(false);
     expect(initialInput(arg("mode", "option", { options: ["FIX", "LIST"] }))).toBe("FIX");
-    expect(initialInput(arg("level", "float", { default: "1.5" }))).toBe("1.5");
+    expect(initialInput(arg("level", "float", { default: { scalar: { float: 1 } } }))).toBe("1.0");
     expect(initialInput(arg("level", "float"))).toBe("");
+  });
+
+  it("send their defaults as the adapter types them, items with commas too", () => {
+    const names = arg("names", "list", { default: { list: [{ string: "a,b" }, { float: 1 }, { bool: true }] } });
+    expect(callArgs([names], { names: initialInput(names) })).toEqual([{ name: "names", value: names.default }]);
   });
 
   it("are typed as the command's, and left out when empty", () => {

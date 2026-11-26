@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
+import typedArgs from "../../../../src/executor/typed_args.json?raw";
 import example from "../../../../test-data/recipes/phase_power.yaml?raw";
-import type { CommandInfo } from "../protocol.gen";
-import { connectResult, conditionValue, insertStep, insertTask, moveStep, parseInput, remove, setValue } from "./edit";
+import { parseArg } from "../args";
+import type { ArgType, ArgValue, CommandInfo } from "../protocol.gen";
+import { connectResult, conditionValue, insertStep, insertTask, moveStep, remove, setValue, valueNode } from "./edit";
 import { dropTarget, layoutRecipe, sizes, taskIndexAt, visibleEdges } from "./layout";
 import { allSteps, nodeId, parseRecipe, printRecipe, readRecipe, variableOf, variableRefs } from "./model";
 
@@ -95,8 +97,8 @@ describe("the document", () => {
     const name = connectResult(doc, recipe, source, measure.read, null, ["tasks", 0, "steps", 0], "voltage");
     expect(name).toBe("measure");
     const after = readRecipe(doc);
-    expect(after.vars).toContainEqual({ name: "measure", value: 0 });
-    expect(after.tasks[0]!.steps[0]).toMatchObject({ args: { voltage: "${measure}" } });
+    expect(after.vars).toContainEqual({ name: "measure", value: { scalar: { int: 0 } } });
+    expect(after.tasks[0]!.steps[0]).toMatchObject({ args: { voltage: { scalar: { string: "${measure}" } } } });
     expect(after.tasks[1]!.steps[2]).toMatchObject({ assign: "measure" });
     // References are quoted, as hand-written recipes quote them.
     expect(printRecipe(doc)).toContain('          voltage: "${measure}"\n');
@@ -131,16 +133,26 @@ describe("the model", () => {
     expect(readRecipe(parseRecipe(commented)).tasks[0]!.crossJoin).toBeNull();
   });
 
-  test("variable references and what the user types", () => {
+  test("variable references and conditions", () => {
     expect(variableRefs("${a} + ${b} - ${a}")).toEqual(["a", "b"]);
     expect(variableOf("${v}")).toBe("v");
     expect(variableOf("x${v}")).toBeNull();
-    expect(parseInput("1, 2, ${n}", "list")).toEqual([1, 2, "${n}"]);
-    expect(parseInput("1.5", "float")).toBe(1.5);
-    expect(parseInput("ON", "string")).toBe("ON");
-    expect(parseInput(" ", "int")).toBeNull();
     expect(conditionValue(" true ")).toBe(true);
     expect(conditionValue("$ITER < 3")).toBe("$ITER < 3");
+  });
+
+  test("arguments are written as the panel sends what was typed, and read back with their types", () => {
+    // src/executor/InstrumentSession.zig checks that precompile reads `yaml` as session.call reads `value`.
+    const cases = JSON.parse(typedArgs) as { type: ArgType; text: string; value: ArgValue; yaml: string }[];
+    for (const { type, text, value, yaml } of cases) {
+      expect(parseArg(text, { name: "x", type })).toEqual(value);
+      const doc = parseRecipe("tasks:\n  - name: t\n    steps:\n      - call: psu.x\n");
+      setValue(doc, ["tasks", 0, "steps", 0, "args", "x"], valueNode(doc, value));
+      expect(printRecipe(doc)).toContain(`args:\n          x: ${yaml}\n`);
+      const step = (written: string) => readRecipe(parseRecipe(written)).tasks[0]!.steps[0]!;
+      expect(readRecipe(doc).tasks[0]!.steps[0]).toMatchObject({ args: { x: value } });
+      expect(step(printRecipe(doc))).toMatchObject({ args: { x: value } });
+    }
   });
 });
 
@@ -257,7 +269,6 @@ describe("a new recipe", () => {
     expect(printRecipe(doc)).toBe(
       'instruments:\n  psu:\n    adapter: psu.yaml\n    resource: ""\npipeline:\n  record: all\ntasks:\n  - name: Task 1\n    steps:\n      - call: psu.set_voltage\n        args:\n          channels: [1, 2]\n',
     );
-    expect(parseInput("true", "bool")).toBe(true);
   });
 });
 
@@ -276,11 +287,11 @@ describe("object results", () => {
     connectResult(doc, recipe, recipe.tasks[1]!.steps[2]!, getError.read, "code", ["tasks", 0, "steps", 0], "voltage");
     const after = readRecipe(doc);
     expect(after.vars.map((v) => [v.name, v.value])).toEqual([
-      ["v", 0],
-      ["get_error.code", 0],
-      ["get_error.message", ""],
+      ["v", { scalar: { int: 0 } }],
+      ["get_error.code", { scalar: { int: 0 } }],
+      ["get_error.message", { scalar: { string: "" } }],
     ]);
-    expect(after.tasks[0]!.steps[0]).toMatchObject({ args: { voltage: "${get_error.code}" } });
+    expect(after.tasks[0]!.steps[0]).toMatchObject({ args: { voltage: { scalar: { string: "${get_error.code}" } } } });
     expect(variableRefs("${get_error.code} + 1")).toEqual(["get_error.code"]);
 
     // The field's edge leaves from the field's handle, and the node has a row for each field.
