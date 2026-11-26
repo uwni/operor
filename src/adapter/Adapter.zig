@@ -23,9 +23,6 @@ options: instrument_types.InstrumentOptions,
 /// Parsed command entry from a adapter document.
 pub const Command = schema.Command;
 
-/// Supported response encodings declared by adapter commands.
-pub const Encoding = schema.Encoding;
-
 /// Releases all arena-owned memory associated with a parsed adapter.
 pub fn deinit(self: *Adapter) void {
     self.arena.deinit();

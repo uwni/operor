@@ -65,7 +65,7 @@ function theme(): ITheme {
   };
 }
 
-export class TerminalView {
+class TerminalView {
   readonly terminal: Terminal;
   #fit = new FitAddon();
   /** Holds the terminal, and moves into the REPL page while it shows. */

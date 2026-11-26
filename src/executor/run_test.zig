@@ -104,6 +104,43 @@ test "dry run reports its events in order" {
     try std.testing.expectEqual(Status.finished, recording.finalStatus().?);
 }
 
+test "a dry run sets its pipeline up as the recipe says" {
+    const gpa = std.testing.allocator;
+    var workspace: testing.TestWorkspace = .init(gpa);
+    defer workspace.deinit();
+    try workspace.makePath("adapters");
+    try workspace.writeFile("recipes/r.yaml",
+        \\instruments: {}
+        \\pipeline:
+        \\  buffer_size: 64
+        \\  record: all
+        \\tasks:
+        \\  - name: once
+        \\    steps:
+        \\      - sleep_ms: 1
+    );
+    const adapter_dir = try workspace.realpathAlloc("adapters");
+    defer gpa.free(adapter_dir);
+    const recipe_path = try workspace.realpathAlloc("recipes/r.yaml");
+    defer gpa.free(recipe_path);
+
+    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
+    defer env.deinit();
+    var recording: RecordingSink = .{ .allocator = gpa };
+    defer recording.deinit();
+
+    const run = try Run.init(gpa, &env, .{ .adapter_dir = adapter_dir, .recipe_path = recipe_path }, recording.sink());
+    defer run.deinit();
+    try run.start();
+    try run.wait();
+
+    var buffer: [16]RecordingSink.Kind = undefined;
+    try std.testing.expectEqualSlices(RecordingSink.Kind, &.{ .plan, .state, .task, .summary, .state }, recording.kinds(&buffer));
+    const summary = recording.events.items[3].summary;
+    try std.testing.expectEqual(@as(usize, 64), summary.buffer_capacity);
+    try std.testing.expectEqual(@as(u64, 0), summary.frame_buffer_overflows);
+}
+
 /// Writes a dry-run adapter and a recipe, and returns their absolute paths.
 fn writeTeardownRecipe(workspace: *testing.TestWorkspace, recipe: []const u8) !struct { adapter_dir: [:0]u8, recipe_path: [:0]u8 } {
     try workspace.writeFile("adapters/psu.yaml",
@@ -317,6 +354,46 @@ test "recipe problems are reported as diagnostic events" {
     for (recording.events.items) |ev| {
         try std.testing.expect(ev == .diagnostic);
         try std.testing.expectEqualStrings(recipe_path, ev.diagnostic.file_path);
+        try std.testing.expect(ev.diagnostic.item.message == .division_by_zero);
+    }
+}
+
+test "a problem in a parallel step is reported as a diagnostic event" {
+    const gpa = std.testing.allocator;
+    var workspace: testing.TestWorkspace = .init(gpa);
+    defer workspace.deinit();
+    try workspace.makePath("adapters");
+    try workspace.writeFile("recipes/bad.yaml",
+        \\instruments: {}
+        \\pipeline:
+        \\  record: all
+        \\vars:
+        \\  out: 0
+        \\tasks:
+        \\  - name: task
+        \\    steps:
+        \\      - parallel:
+        \\          - compute: "1 / 0"
+        \\            assign: out
+    );
+    const adapter_dir = try workspace.realpathAlloc("adapters");
+    defer gpa.free(adapter_dir);
+    const recipe_path = try workspace.realpathAlloc("recipes/bad.yaml");
+    defer gpa.free(recipe_path);
+
+    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
+    defer env.deinit();
+    var recording: RecordingSink = .{ .allocator = gpa };
+    defer recording.deinit();
+
+    try std.testing.expectError(
+        error.Diagnosed,
+        Run.init(gpa, &env, .{ .adapter_dir = adapter_dir, .recipe_path = recipe_path }, recording.sink()),
+    );
+    try std.testing.expect(recording.events.items.len > 0);
+    for (recording.events.items) |ev| {
+        try std.testing.expect(ev == .diagnostic);
+        try std.testing.expect(ev.diagnostic.item.message == .division_by_zero);
     }
 }
 

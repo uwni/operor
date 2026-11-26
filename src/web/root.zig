@@ -4,7 +4,6 @@
 const std = @import("std");
 
 pub const Gateway = @import("Gateway.zig");
-pub const websocket = @import("websocket.zig");
 
 test {
     std.testing.refAllDecls(@This());

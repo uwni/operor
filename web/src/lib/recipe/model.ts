@@ -7,7 +7,7 @@ import { parseDocument, type Document } from "yaml";
 /** Where a value is in the document, as `Document.getIn` takes it. */
 export type Path = readonly (string | number)[];
 
-export type Scalar = string | number | boolean;
+type Scalar = string | number | boolean;
 /** An argument's, constant's or variable's value. */
 export type Value = Scalar | Scalar[];
 
@@ -31,13 +31,13 @@ export interface Task {
   steps: Step[];
 }
 
-export interface Instrument {
+interface Instrument {
   name: string;
   adapter: string;
   resource: string;
 }
 
-export interface Named {
+interface Named {
   name: string;
   value: Value;
 }
@@ -59,7 +59,7 @@ export interface Recipe {
  * How the document is written back: flow lists like `[1, 2]` without the
  * padding the library adds by default, as recipes are written by hand.
  */
-export const printOptions = { flowCollectionPadding: false } as const;
+const printOptions = { flowCollectionPadding: false } as const;
 
 export function parseRecipe(text: string): Document {
   return parseDocument(text);
@@ -162,7 +162,7 @@ function condition(value: unknown): string | null {
   return String(value);
 }
 
-export function isScalar(value: unknown): value is Scalar {
+function isScalar(value: unknown): value is Scalar {
   return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
 }
 

@@ -2,8 +2,6 @@ const std = @import("std");
 const diagnostic = @import("../diagnostic.zig");
 
 pub const Span = diagnostic.Span;
-pub const Message = diagnostic.Message;
-pub const Diagnostic = diagnostic.Diagnostic;
 
 pub const CompileError = error{
     AnalysisFail,

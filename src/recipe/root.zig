@@ -4,8 +4,6 @@ const precompile_mod = @import("precompile/root.zig");
 const recipe_ir = @import("compiled.zig");
 const command_mod = @import("command.zig");
 
-/// Executable command prepared during recipe precompilation.
-pub const PrecompiledCommand = command_mod.PrecompiledCommand;
 /// Borrowed-or-owned bytes produced by rendering a precompiled command.
 pub const RenderedCommand = command_mod.RenderedCommand;
 /// Parsed and validated recipe step ready for execution.
@@ -14,17 +12,7 @@ pub const Step = recipe_ir.Step;
 pub const StepArg = command_mod.StepArg;
 /// Optional adapter text mapping for boolean true/false values.
 pub const BoolTextMap = command_mod.BoolTextMap;
-/// Task variant describing when and how steps are executed.
-pub const Task = recipe_ir.Task;
 pub const CrossJoinTask = recipe_ir.CrossJoinTask;
-/// Runtime mode presets for the sampling pipeline.
-pub const PipelineMode = recipe_ir.PipelineMode;
-/// Optional pipeline configuration attached to a recipe.
-pub const PipelineConfig = recipe_ir.PipelineConfig;
-/// Recipe instrument bound to a adapter and the subset of commands it actually uses.
-pub const PrecompiledInstrument = recipe_ir.PrecompiledInstrument;
-/// Accumulates user-facing diagnostics.
-pub const Diagnostics = diagnostic.Diagnostics;
 /// Fully validated recipe ready for preview or execution.
 pub const PrecompiledRecipe = recipe_ir.PrecompiledRecipe;
 

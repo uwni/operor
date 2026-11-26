@@ -51,7 +51,7 @@ export interface Folded {
 }
 
 /** A step list with its place on the canvas, to find where a dropped step goes. */
-export interface DropList {
+interface DropList {
   list: Path;
   x: number;
   y: number;
@@ -65,14 +65,14 @@ export interface DropList {
   end: number | null;
 }
 
-export interface Layout {
+interface Layout {
   nodes: Node[];
   edges: Edge[];
   lists: DropList[];
 }
 
 /** The command `call` names (`instrument.command`), found through the instrument's adapter. */
-export type CommandLookup = (call: string) => CommandInfo | null;
+type CommandLookup = (call: string) => CommandInfo | null;
 
 interface Box {
   width: number;

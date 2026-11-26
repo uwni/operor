@@ -6,11 +6,11 @@ import type { AdapterInfo, ArgInfo, CommandInfo } from "../protocol.gen";
 import { initialInput, type ArgInput } from "./values";
 
 /** How a reading shows its value. */
-export const readingStyles = ["digital", "segments", "gauge", "bar", "trend", "light", "text"] as const;
+const readingStyles = ["digital", "segments", "gauge", "bar", "trend", "light", "text"] as const;
 export type ReadingStyle = (typeof readingStyles)[number];
 
 /** How a control's argument is entered. */
-export const inputStyles = ["number", "slider", "switch", "select", "segments", "text"] as const;
+const inputStyles = ["number", "slider", "switch", "select", "segments", "text"] as const;
 export type InputStyle = (typeof inputStyles)[number];
 
 /**
@@ -53,13 +53,13 @@ export interface Reading {
 }
 
 /** Commands the adapter does not have: `session.write`, `read` and `query`. */
-export interface RawConsole {
+interface RawConsole {
   kind: "raw";
 }
 
 export type Widget = Control | Reading | RawConsole;
 
-export interface PanelLayout {
+interface PanelLayout {
   widgets: Widget[];
 }
 

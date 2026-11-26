@@ -23,8 +23,7 @@ pub fn unsubscribeFrames(run: *Run, subscription: *Subscription) void;
 - `wait` 返回运行失败时的错误，被取消的运行正常返回。`deinit` 会先取消仍在进行的运行并等它结束。
 - `Status`：`ready`、`running`、`stopping`、`finished`、`failed`、`cancelled`。
 - `Env`（`src/executor/Env.zig`）放进程级的共享资源：`io`，以及第一次需要时才加载的 VISA 和资源管理器。仪器注册表留到第 4 步。
-- `RunSpec` 是原来 `ExecOptions` 里描述"运行什么"的字段；`visa_lib` 移到了 `Env`。
-- `execute()` 保留，是 `init → start → wait → deinit` 的包装，原有测试不用改。
+- `RunSpec` 描述"运行什么"；VISA 库的路径在 `Env` 里。
 
 ## 4.2 按运行取消
 

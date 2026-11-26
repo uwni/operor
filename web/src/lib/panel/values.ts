@@ -69,7 +69,7 @@ function listItem(text: string): ArgScalar {
 }
 
 /** One part of what a command read: the whole of a scalar, an item of a list, or a field of an object. */
-export interface Part {
+interface Part {
   /** "" for a scalar, the index of an item, the name of a field. */
   key: string;
   value: Shown;

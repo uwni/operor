@@ -5,7 +5,7 @@
 // draws the other.
 import type { Terminal } from "@xterm/xterm";
 
-export type ReplState =
+type ReplState =
   | { status: "connecting" }
   | { status: "open" }
   /** `reason` says why, in the gateway's words when it closed the WebSocket; null after `quit`. */

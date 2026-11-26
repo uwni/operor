@@ -5,7 +5,7 @@
 // `#/panel?adapters=<dir>&adapter=<file>&resource=<address>` for its panel
 // and `#/repl` for the REPL.
 
-export type Route =
+type Route =
   | { name: "runs" }
   | { name: "run"; id: string }
   | { name: "recipes"; dir: string | null }

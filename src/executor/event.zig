@@ -1,21 +1,12 @@
 //! How a run hands its events to whoever renders or forwards them. The event
 //! types themselves are part of the operord protocol.
-const std = @import("std");
 const protocol = @import("protocol");
 const diagnostic = @import("../diagnostic.zig");
 
 pub const Status = protocol.event.Status;
 pub const Event = protocol.event.Event;
-pub const Plan = protocol.event.Plan;
-pub const Task = protocol.event.Task;
-pub const DryRun = protocol.event.DryRun;
 pub const Live = protocol.event.Live;
-pub const Warning = protocol.event.Warning;
-pub const SetupError = protocol.event.SetupError;
-pub const Diagnostic = protocol.event.Diagnostic;
-pub const RunError = protocol.event.RunError;
 pub const Summary = protocol.event.Summary;
-pub const State = protocol.event.State;
 
 /// Receives the events of a run. Built like `std.mem.Allocator`: `ptr` points
 /// at the implementation and `vtable` holds its functions.

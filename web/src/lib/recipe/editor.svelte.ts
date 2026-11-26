@@ -18,7 +18,7 @@ import { allSteps, nodeId, parseRecipe, printRecipe, readRecipe, type Path } fro
 const checkDelay = 400;
 
 /** The variables every expression can use. */
-export const builtinVariables = ["$ITER", "$TASK_IDX", "$ELAPSED_MS"];
+const builtinVariables = ["$ITER", "$TASK_IDX", "$ELAPSED_MS"];
 
 export class RecipeEditor {
   readonly path: string;
@@ -361,7 +361,7 @@ export class RecipeEditor {
 }
 
 /** The path of node `id`, e.g. "tasks.0.steps.2" → ["tasks", 0, "steps", 2]. */
-export function pathOf(id: string): Path {
+function pathOf(id: string): Path {
   return id.split(".").map((key) => (/^\d+$/.test(key) ? Number(key) : key));
 }
 

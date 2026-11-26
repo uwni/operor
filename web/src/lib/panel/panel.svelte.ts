@@ -13,13 +13,13 @@ import { generateLayout, initialInputs, newWidget, panelFileName, parseLayout, p
 import { callArgs, dataText, partOf, type ArgInput, type Shown } from "./values";
 
 /** A widget on the panel; the ID keeps its state while widgets move. */
-export interface Placed {
+interface Placed {
   id: number;
   widget: Widget;
 }
 
 /** What the panel knows about a widget's requests. */
-export interface RequestState {
+interface RequestState {
   /** A request is waiting or under way. */
   pending: boolean;
   /** Why the last one failed. */
@@ -33,7 +33,7 @@ export interface RequestState {
 }
 
 /** Where the session stands: "released" after the user let the instrument go. */
-export type SessionState = "closed" | "opening" | "open" | "released";
+type SessionState = "closed" | "opening" | "open" | "released";
 
 /** How many numbers a trend keeps. */
 const historyLength = 120;
@@ -391,5 +391,3 @@ function failureText(error: unknown): string {
   const argument = item.context?.argument_name;
   return `${messageText(item.message, app.info?.diagnostics ?? {})}${argument ? ` (${argument})` : ""}`;
 }
-
-export type { Control, Reading };
