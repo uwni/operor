@@ -171,7 +171,7 @@ fn pushFrames(conn: *Connection, sub: *Subscription) void {
 fn sendFrames(conn: *Connection, arena: std.mem.Allocator, sub: *Subscription, frames: []const pipeline.Frame) !void {
     const columns = sub.record.run.?.frameColumns();
     const converted = try arena.alloc(api.Frame, frames.len);
-    for (frames, converted) |*frame, *out| out.* = try Runs.apiFrame(arena, columns, frame);
+    for (frames, converted) |*frame, *out| out.* = try frame.toApi(arena, columns);
 
     var out: std.Io.Writer.Allocating = .init(arena);
     const Params = @FieldType(api.Notification, "run.frames");

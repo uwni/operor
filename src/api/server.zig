@@ -1,5 +1,7 @@
 //! HTTP/WebSocket server for a run's frames (see docs/api.md).
 const std = @import("std");
+const serde = @import("serde");
+const protocol = @import("protocol");
 const pipeline_hub = @import("../executor/pipeline/hub.zig");
 const frame_mod = @import("../executor/pipeline/frame.zig");
 
@@ -163,40 +165,45 @@ pub const ApiServer = struct {
     }
 
     fn serveStatus(self: *ApiServer, request: *std.http.Server.Request) !void {
-        var out: std.Io.Writer.Allocating = .init(self.allocator);
-        defer out.deinit();
-        const w = &out.writer;
+        var arena_state: std.heap.ArenaAllocator = .init(self.allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
 
-        try w.print(
-            "{{\"running\":{s},\"frame_count\":{d},\"columns\":",
-            .{ if (self.hub.isRunning()) "true" else "false", self.hub.frameCount() },
-        );
-        try writeColumnsJson(w, self.columns);
-        try w.writeAll(",\"latest\":{");
-        var latest = try self.hub.latest(self.allocator);
-        defer if (latest) |*frame| frame.deinit(self.allocator);
-        if (latest) |*frame| try writeLatestFieldsJson(w, frame, self.columns);
-        try w.writeAll("}}");
-
-        try request.respond(out.written(), .{
-            .status = .ok,
-            .keep_alive = false,
-            .extra_headers = &cors_json_headers,
-        });
+        var status: Status = .{
+            .running = self.hub.isRunning(),
+            .frame_count = self.hub.frameCount(),
+            .columns = self.columns,
+        };
+        if (try self.hub.latest(arena)) |frame| {
+            for ((try frame.toApi(arena, self.columns)).fields) |field| try status.latest.put(arena, field.name, field.value);
+        }
+        try respondJson(arena, request, status);
     }
 
     fn serveColumns(self: *ApiServer, request: *std.http.Server.Request) !void {
-        var out: std.Io.Writer.Allocating = .init(self.allocator);
-        defer out.deinit();
-        try writeColumnsJson(&out.writer, self.columns);
-
-        try request.respond(out.written(), .{
-            .status = .ok,
-            .keep_alive = false,
-            .extra_headers = &cors_json_headers,
-        });
+        var arena_state: std.heap.ArenaAllocator = .init(self.allocator);
+        defer arena_state.deinit();
+        try respondJson(arena_state.allocator(), request, self.columns);
     }
 };
+
+/// What `/status` answers.
+const Status = struct {
+    running: bool,
+    frame_count: u64,
+    columns: []const []const u8,
+    /// The latest frame's values by column, without the columns it has none
+    /// for; empty before the first frame.
+    latest: std.array_hash_map.String([]const u8) = .empty,
+};
+
+fn respondJson(arena: std.mem.Allocator, request: *std.http.Server.Request, value: anytype) !void {
+    try request.respond(try serde.json.toSlice(arena, value), .{
+        .status = .ok,
+        .keep_alive = false,
+        .extra_headers = &cors_json_headers,
+    });
+}
 
 /// Sends a subscription's frames to one WebSocket client: every `flush_ms`
 /// milliseconds in batches, or each frame at once when `flush_ms` is 0.
@@ -225,63 +232,24 @@ const FrameSender = struct {
     }
 
     fn send(self: *FrameSender, frames: []const Frame) !void {
-        var out: std.Io.Writer.Allocating = .init(self.allocator);
-        defer out.deinit();
-        const w = &out.writer;
-
-        try w.writeAll("{\"frames\":[");
-        for (frames, 0..) |*frame, i| {
-            if (i > 0) try w.writeByte(',');
-            try writeFrameJson(w, frame, self.columns);
-        }
-        try w.writeAll("]}");
-
-        try self.ws.writeMessage(out.written(), .text);
+        var arena_state: std.heap.ArenaAllocator = .init(self.allocator);
+        defer arena_state.deinit();
+        try self.ws.writeMessage(try batchJson(arena_state.allocator(), frames, self.columns), .text);
     }
 };
+
+/// One WebSocket message: `{"frames": [...]}`, each frame as operord's
+/// clients get it too (`Frame.toApi`).
+fn batchJson(arena: std.mem.Allocator, frames: []const Frame, columns: []const []const u8) ![]u8 {
+    const batch = try arena.alloc(protocol.api.Frame, frames.len);
+    for (frames, batch) |*frame, *out| out.* = try frame.toApi(arena, columns);
+    return serde.json.toSlice(arena, .{ .frames = batch });
+}
 
 const cors_json_headers = [_]std.http.Header{
     .{ .name = "Content-Type", .value = "application/json" },
     .{ .name = "Access-Control-Allow-Origin", .value = "*" },
 };
-
-fn writeColumnsJson(w: *std.Io.Writer, columns: []const []const u8) !void {
-    try w.writeByte('[');
-    for (columns, 0..) |col, i| {
-        if (i > 0) try w.writeByte(',');
-        try std.json.Stringify.encodeJsonString(col, .{}, w);
-    }
-    try w.writeByte(']');
-}
-
-/// Writes `"col":"value"` pairs for the columns present in `frame`.
-fn writeLatestFieldsJson(w: *std.Io.Writer, frame: *const Frame, columns: []const []const u8) !void {
-    var first = true;
-    for (columns, 0..) |col, i| {
-        const value = frame.getColumn(i) orelse continue;
-        if (!first) try w.writeByte(',');
-        first = false;
-        try std.json.Stringify.encodeJsonString(col, .{}, w);
-        try w.writeByte(':');
-        try std.json.Stringify.encodeJsonString(value, .{}, w);
-    }
-}
-
-fn writeFrameJson(w: *std.Io.Writer, frame: *const Frame, columns: []const []const u8) !void {
-    try w.writeAll("{\"fields\":[");
-    var first = true;
-    for (columns, 0..) |name, col| {
-        const value = frame.getColumn(col) orelse continue;
-        if (!first) try w.writeByte(',');
-        first = false;
-        try w.writeAll("{\"name\":");
-        try std.json.Stringify.encodeJsonString(name, .{}, w);
-        try w.writeAll(",\"value\":");
-        try std.json.Stringify.encodeJsonString(value, .{}, w);
-        try w.writeByte('}');
-    }
-    try w.writeAll("]}");
-}
 
 /// Sends `request` to the server over a fresh connection and returns the whole response.
 fn httpRoundTrip(allocator: std.mem.Allocator, io: std.Io, server_port: u16, request: []const u8) ![]u8 {
@@ -312,6 +280,17 @@ test "status reports the latest frame and the server stops with idle connections
     defer server.deinit();
     try server.start();
 
+    const before = try httpRoundTrip(gpa, io, server.port(), "GET /status HTTP/1.1\r\nHost: test\r\n\r\n");
+    defer gpa.free(before);
+    try std.testing.expect(std.mem.endsWith(
+        u8,
+        before,
+        "\r\n\r\n{\"running\":true,\"frame_count\":0,\"columns\":[\"voltage\",\"current\"],\"latest\":{}}",
+    ));
+    const names = try httpRoundTrip(gpa, io, server.port(), "GET /columns HTTP/1.1\r\nHost: test\r\n\r\n");
+    defer gpa.free(names);
+    try std.testing.expect(std.mem.endsWith(u8, names, "\r\n\r\n[\"voltage\",\"current\"]"));
+
     const values = try gpa.alloc(?[]u8, 2);
     values[0] = try gpa.dupe(u8, "1.5");
     values[1] = null;
@@ -325,7 +304,7 @@ test "status reports the latest frame and the server stops with idle connections
     try std.testing.expect(std.mem.endsWith(
         u8,
         response,
-        "{\"running\":false,\"frame_count\":1,\"columns\":[\"voltage\",\"current\"],\"latest\":{\"voltage\":\"1.5\"}}",
+        "\r\n\r\n{\"running\":false,\"frame_count\":1,\"columns\":[\"voltage\",\"current\"],\"latest\":{\"voltage\":\"1.5\"}}",
     ));
 
     // A client that never sends a request must not keep the server from stopping.
@@ -333,4 +312,20 @@ test "status reports the latest frame and the server stops with idle connections
     const idle = try idle_address.connect(io, .{ .mode = .stream });
     defer idle.close(io);
     server.stop();
+}
+
+test "frames are sent as docs/api.md shows them, without the columns they have no value for" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const columns = [_][]const u8{ "voltage", "current", "$ITER" };
+
+    var first = [_]?[]u8{ try arena.dupe(u8, "1.230"), null, try arena.dupe(u8, "41") };
+    var second = [_]?[]u8{ null, try arena.dupe(u8, "0.046"), null };
+    const frames = [_]Frame{ .{ .values = &first }, .{ .values = &second } };
+    try std.testing.expectEqualStrings(
+        "{\"frames\":[{\"fields\":[{\"name\":\"voltage\",\"value\":\"1.230\"},{\"name\":\"$ITER\",\"value\":\"41\"}]}," ++
+            "{\"fields\":[{\"name\":\"current\",\"value\":\"0.046\"}]}]}",
+        try batchJson(arena, &frames, &columns),
+    );
 }

@@ -48,7 +48,7 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 
 - 事件是 `{"type": <种类>, "data": <内容>}`。内容本身是 union 的（`warning`、`setup_error`、`run_error`，以及诊断的 `message`），用 `kind` 字段区分：`{"type":"warning","data":{"kind":"buffer_usage_high","percent":92}}`。
 - 运行 ID 是运行开始时的 UTC 时间加一个递增的序号，如 `20261118-153012-1`。
-- 帧的 JSON 结构沿用 `docs/api.md`。等有基准数据证明 JSON 是瓶颈，再考虑二进制编码。
+- 帧的 JSON 结构沿用 `docs/api.md`：这里和 `api_port` 服务用同一个函数把帧转成 `api.Frame`（`src/executor/pipeline/frame.zig` 的 `toApi`）。等有基准数据证明 JSON 是瓶颈，再考虑二进制编码。
 
 ## 5.3 方法
 

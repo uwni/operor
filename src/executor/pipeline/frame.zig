@@ -1,4 +1,5 @@
 const std = @import("std");
+const protocol = @import("protocol");
 const ring_buffer = @import("ring_buffer.zig");
 
 /// Structured task-level frame persisted by sinks and suitable for analysis.
@@ -41,6 +42,19 @@ pub const Frame = struct {
     pub fn getColumn(self: *const Frame, column: usize) ?[]const u8 {
         if (column >= self.values.len) return null;
         return self.values[column];
+    }
+
+    /// The frame as operord's clients and the `api_port` server get it: the
+    /// values of `columns`, by name and in their order, without the columns
+    /// the frame has none for. The list is allocated in `allocator`; the
+    /// names and values are not copied.
+    pub fn toApi(self: *const Frame, allocator: std.mem.Allocator, columns: []const []const u8) !protocol.api.Frame {
+        var fields: std.ArrayList(protocol.api.Frame.Field) = try .initCapacity(allocator, columns.len);
+        for (columns, 0..) |name, column| {
+            const value = self.getColumn(column) orelse continue;
+            fields.appendAssumeCapacity(.{ .name = name, .value = value });
+        }
+        return .{ .fields = fields.items };
     }
 };
 

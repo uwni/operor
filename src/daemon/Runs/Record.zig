@@ -7,7 +7,6 @@ const serde = @import("serde");
 const protocol = @import("protocol");
 const Run = @import("../../executor/Run.zig");
 const EventLog = @import("../EventLog.zig");
-const Runs = @import("../Runs.zig");
 
 const api = protocol.api;
 
@@ -112,7 +111,7 @@ pub fn liveResult(record: *Record, allocator: std.mem.Allocator) !api.run_get.Re
         .run = try protocol.value.clone(api.RunInfo, allocator, record.liveInfo()),
         .columns = columns,
         .frame_count = run.frameCount(),
-        .latest_frame = if (latest) |*frame| try Runs.apiFrame(allocator, columns, frame) else null,
+        .latest_frame = if (latest) |*frame| try frame.toApi(allocator, columns) else null,
         .summary = record.log.lastSummary(),
         .data_file = try protocol.value.clone(?[]const u8, allocator, run.file_path),
         .files = try protocol.value.clone([]const []const u8, allocator, record.files),

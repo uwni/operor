@@ -11,7 +11,6 @@ const std = @import("std");
 const serde = @import("serde");
 const protocol = @import("protocol");
 const Run = @import("../executor/Run.zig");
-const pipeline = @import("../executor/pipeline/root.zig");
 const Activity = @import("Activity.zig");
 const EventLog = @import("EventLog.zig");
 const Record = @import("Runs/Record.zig");
@@ -297,16 +296,6 @@ pub fn activeCount(runs: *Runs) usize {
         if (!record.hasEnded()) active += 1;
     }
     return active;
-}
-
-/// Converts a frame for the protocol. The values are not copied.
-pub fn apiFrame(allocator: std.mem.Allocator, columns: []const []const u8, frame: *const pipeline.Frame) !api.Frame {
-    var fields: std.ArrayList(api.Frame.Field) = try .initCapacity(allocator, columns.len);
-    for (columns, 0..) |name, i| {
-        const value = frame.getColumn(i) orelse continue;
-        fields.appendAssumeCapacity(.{ .name = name, .value = value });
-    }
-    return .{ .fields = fields.items };
 }
 
 /// Runs in a task of `watchers`, which owns the reference to `record`.
