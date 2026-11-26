@@ -89,7 +89,8 @@ export class InstrumentPanel {
     this.adapterDir = adapterDir;
     this.adapterName = adapterName;
     this.resource = resource;
-    this.layoutPath = joinPath(adapterDir, panelFileName(adapterName));
+    // The page shows panels once it has the gateway's info.
+    this.layoutPath = joinPath(adapterDir, panelFileName(adapterName, app.info!.panel_suffix));
   }
 
   /** Connects, describes the adapter, loads the layout and opens the session. */

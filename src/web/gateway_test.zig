@@ -2,6 +2,7 @@
 //! and hosts it answers, and the WebSockets it connects to operord.
 const std = @import("std");
 const Gateway = @import("Gateway.zig");
+const files = @import("Gateway/files.zig");
 const TestServer = @import("../daemon/TestServer.zig");
 const fake = @import("../visa/fake.zig");
 const tty = @import("../tty.zig");
@@ -124,7 +125,8 @@ test "the page and the API answer only to their own host, and the API only with 
     const info = try g.roundTrip(gpa, "GET /api/info HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ host, &g.gateway.token });
     defer gpa.free(info);
     try std.testing.expect(std.mem.startsWith(u8, info, "HTTP/1.1 200"));
-    try std.testing.expect(std.mem.indexOf(u8, info, "\"protocol\":2,\"cwd\":\"/\",\"diagnostics\":{\"file_not_found\":\"file not found\"") != null);
+    // The page names panel files with the suffix the gateway lists and reads them by.
+    try std.testing.expect(std.mem.indexOf(u8, info, "\"protocol\":2,\"cwd\":\"/\",\"panel_suffix\":\"" ++ files.panel_suffix ++ "\",\"diagnostics\":{\"file_not_found\":\"file not found\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, info, "\"InstrumentLocked\":\"another program or VISA session is using it\"") != null);
 
     const missing = try g.roundTrip(gpa, "GET /nothing HTTP/1.1\r\nHost: {s}\r\n\r\n", .{host});
@@ -202,23 +204,35 @@ test "with the token the page lists directories and reads and writes recipes, an
     const token: []const u8 = &g.gateway.token;
 
     try t.workspace.writeFile("recipes/a.yaml", "tasks: []\n");
+    try t.workspace.writeFile("recipes/sweep.YAML", "tasks: [] # upper case\n");
+    try t.workspace.writeFile("recipes/psu" ++ files.panel_suffix, "{\"widgets\": []}\n");
     try t.workspace.writeFile("recipes/notes.txt", "not a recipe");
+    try t.workspace.writeFile("recipes/b.toml", "tasks = []\n");
     try t.workspace.writeFile("recipes/.hidden.yaml", "tasks: []\n");
     try t.workspace.writeFile("recipes/with space/x.yaml", "tasks: []\n");
     try t.workspace.makePath("recipes/sub");
     const recipes = try t.path(arena, "recipes");
     const encoded = try std.mem.replaceOwned(u8, arena, recipes, " ", "%20");
 
+    // Each file with its kind: recipes are YAML as `operor run` reads it, in any case.
     const listing = try g.roundTrip(arena, "GET /api/files?dir={s} HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ encoded, host, token });
     try std.testing.expect(std.mem.startsWith(u8, listing, "HTTP/1.1 200"));
-    try std.testing.expect(std.mem.indexOf(u8, listing, "\"entries\":[{\"name\":\"sub\",\"directory\":true},{\"name\":\"with space\",\"directory\":true},{\"name\":\"a.yaml\",\"directory\":false}]") != null);
+    try std.testing.expect(std.mem.indexOf(u8, listing, "\"entries\":[{\"name\":\"sub\",\"directory\":true,\"kind\":null},{\"name\":\"with space\",\"directory\":true,\"kind\":null}," ++
+        "{\"name\":\"a.yaml\",\"directory\":false,\"kind\":\"recipe\"},{\"name\":\"psu" ++ files.panel_suffix ++ "\",\"directory\":false,\"kind\":\"panel\"}," ++
+        "{\"name\":\"sweep.YAML\",\"directory\":false,\"kind\":\"recipe\"}]") != null);
     try std.testing.expect(std.mem.indexOf(u8, listing, try std.fmt.allocPrint(arena, "\"parent\":\"{s}\"", .{std.fs.path.dirname(recipes).?})) != null);
     const inner = try g.roundTrip(arena, "GET /api/files?dir={s}/with%20space HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ encoded, host, token });
-    try std.testing.expect(std.mem.indexOf(u8, inner, "{\"name\":\"x.yaml\",\"directory\":false}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, inner, "{\"name\":\"x.yaml\",\"directory\":false,\"kind\":\"recipe\"}") != null);
 
     const read = try g.roundTrip(arena, "GET /api/file?path={s}/a.yaml HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ encoded, host, token });
     try std.testing.expect(std.mem.startsWith(u8, read, "HTTP/1.1 200"));
     try std.testing.expect(std.mem.endsWith(u8, read, "\r\n\r\ntasks: []\n"));
+    const upper = try g.roundTrip(arena, "GET /api/file?path={s}/sweep.YAML HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ encoded, host, token });
+    try std.testing.expect(std.mem.endsWith(u8, upper, "\r\n\r\ntasks: [] # upper case\n"));
+    // The editor writes YAML, so the page does not read TOML recipes.
+    const toml = try g.roundTrip(arena, "GET /api/file?path={s}/b.toml HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ encoded, host, token });
+    try std.testing.expect(std.mem.startsWith(u8, toml, "HTTP/1.1 403"));
+    try std.testing.expect(std.mem.endsWith(u8, toml, "\r\n\r\n" ++ files.not_editable_text ++ "\n"));
 
     const recipe = "tasks:\n  - name: new\n    steps: []\n";
     const written = try g.roundTrip(arena, "PUT /api/file?path={s}/b.yaml HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}", .{ encoded, host, token, recipe.len, recipe });

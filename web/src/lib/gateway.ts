@@ -9,6 +9,8 @@ export interface GatewayInfo {
   protocol: number;
   /** Where `operor web` runs; choosing files starts here. */
   cwd: string;
+  /** What ends the name of a panel file, as the gateway lists, reads and writes them (src/web/Gateway/files.zig). */
+  panel_suffix: string;
   /** Formats of the diagnostic messages, by kind (src/diagnostic_messages.zon). */
   diagnostics: Record<string, string>;
   /** Formats of the lines of a run's events, as `operor run` prints them (src/run_messages.zon). */
@@ -78,7 +80,8 @@ export interface Listing {
   dir: string;
   /** Null at the root. */
   parent: string | null;
-  entries: { name: string; directory: boolean }[];
+  /** `kind` is what the gateway takes the file for (`kind` in src/web/Gateway/files.zig); null for directories. */
+  entries: { name: string; directory: boolean; kind: "recipe" | "panel" | null }[];
 }
 
 /** Why `operor web` could not list, read or write a file, in its words. */

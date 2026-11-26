@@ -246,7 +246,7 @@ const too_large_text = std.fmt.comptimePrint("the file is larger than {Bi}", .{f
 
 fn respondFileError(request: *std.http.Server.Request, err: anyerror) !bool {
     const status: std.http.Status, const text: []const u8 = switch (err) {
-        error.NotEditable => .{ .forbidden, "only .yaml and .panel.json files can be read and written" },
+        error.NotEditable => .{ .forbidden, files.not_editable_text },
         error.FileNotFound => .{ .not_found, "no such file or directory" },
         error.AccessDenied, error.PermissionDenied => .{ .forbidden, "permission denied" },
         error.NotDir => .{ .bad_request, "not a directory" },
@@ -397,10 +397,10 @@ const no_store: std.http.Header = .{ .name = "cache-control", .value = "no-store
 const no_cache: std.http.Header = .{ .name = "cache-control", .value = "no-cache" };
 const no_sniff: std.http.Header = .{ .name = "x-content-type-options", .value = "nosniff" };
 
-/// What `/api/info` returns: what the page needs before it connects, and
-/// the wording of what runs report, so that the page says it as `operor run`
-/// does: the diagnostic messages, the lines of the run's events and what
-/// the instrument errors mean.
+/// What `/api/info` returns: what the page needs before it connects, the
+/// suffix of panel files, and the wording of what runs report, so that the
+/// page says it as `operor run` does: the diagnostic messages, the lines of
+/// the run's events and what the instrument errors mean.
 fn infoJson(gpa: std.mem.Allocator, options: Options) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(gpa);
     errdefer out.deinit();
@@ -412,6 +412,8 @@ fn infoJson(gpa: std.mem.Allocator, options: Options) ![]u8 {
     try json.write(protocol.api.version);
     try json.objectField("cwd");
     try json.write(options.cwd);
+    try json.objectField("panel_suffix");
+    try json.write(files.panel_suffix);
     try json.objectField("diagnostics");
     try writeTexts(&json, diagnostic_messages);
     try json.objectField("messages");

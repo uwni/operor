@@ -66,7 +66,7 @@
       {#each listing.entries as entry (entry.name)}
         {#if entry.directory}
           <li><a href={href({ name: "recipes", dir: joinPath(listing.dir, entry.name) })}>{entry.name}/</a></li>
-        {:else if entry.name.endsWith(".yaml")}
+        {:else if entry.kind === "recipe"}
           <li><a class="recipe" href={href({ name: "recipe", path: joinPath(listing.dir, entry.name), adapters: null })}>{entry.name}</a></li>
         {/if}
       {/each}

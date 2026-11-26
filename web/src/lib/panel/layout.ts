@@ -66,9 +66,13 @@ interface PanelLayout {
 /** How often a reading reads once it is set to read by itself. */
 export const defaultInterval = 1000;
 
-/** The file that keeps the layout for instruments with `adapter`, e.g. `psu.panel.json` for `psu.yaml`. */
-export function panelFileName(adapter: string): string {
-  return `${adapter.replace(/\.[^.]*$/, "")}.panel.json`;
+/**
+ * The file that keeps the layout for instruments with `adapter`, named with
+ * `suffix`, the one `operor web` gives (`panel_suffix` in /api/info): e.g.
+ * `psu.panel.json` for `psu.yaml`.
+ */
+export function panelFileName(adapter: string, suffix: string): string {
+  return `${adapter.replace(/\.[^.]*$/, "")}${suffix}`;
 }
 
 /**

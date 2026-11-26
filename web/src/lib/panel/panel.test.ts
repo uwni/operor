@@ -133,8 +133,9 @@ describe("layouts", () => {
     expect(unplaced(layout, psu).map((command) => command.name)).toEqual(["get_voltage", "set_output", "get_output", "get_error", "set_mode"]);
   });
 
-  it("are kept next to the adapter and read back as they were written", () => {
-    expect(panelFileName("psu.yaml")).toBe("psu.panel.json");
+  it("are kept next to the adapter, named with the gateway's suffix, and read back as they were written", () => {
+    expect(panelFileName("psu.yaml", ".panel.json")).toBe("psu.panel.json");
+    expect(panelFileName("psu.yaml", ".layout")).toBe("psu.layout");
     const layout = generateLayout(psu);
     const reading = layout.widgets[3] as Reading;
     Object.assign(reading, { style: "gauge", unit: "V", min: 0, max: 30, high: 25, interval: 500, label: "Output" });
