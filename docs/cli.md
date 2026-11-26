@@ -99,6 +99,14 @@ Where VISA cannot lock a kind of instrument, it is opened without the lock.
 - Pipeline configuration
 - Task intervals and step kinds
 
+When the recipe has problems, `run` and `--preview` print them instead, one per line, with where they are:
+
+```text
+error: 'sweep.yaml' at task 2 step 3.2 var=out: invalid expression '1 / 0' at byte 0: division by zero
+```
+
+Tasks and steps are counted from 1 in these lines, in the summary and in what runs print. A step inside a `parallel` step is numbered after it: `step 3.2` is the second step inside step 3. Only `$TASK_IDX` in expressions counts tasks from 0.
+
 `--dry-run` performs full scheduling and expression evaluation, but instrument calls are logged instead of written:
 
 ```text

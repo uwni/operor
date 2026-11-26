@@ -16,7 +16,7 @@
   ],
   "lines": [
     "[task] sweep",
-    "[ERROR] teardown took longer than 20 s; steps from 2 on did not run",
+    "[ERROR] teardown took longer than 20 s; steps from 3 on did not run",
     "[SUMMARY] overflow strategy: warn_and_stop",
     "[SUMMARY] buffer capacity: 64",
     "[SUMMARY] max buffer usage: 16/64 (25%)",

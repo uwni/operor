@@ -52,3 +52,16 @@ pub const TestWorkspace = struct {
         try self.tmp.dir.createDirPath(io, parent);
     }
 };
+
+/// `text` without the escape sequences that color it on a terminal, as the
+/// web UI shows it. Allocated in `arena`.
+pub fn withoutStyles(arena: std.mem.Allocator, text: []const u8) ![]const u8 {
+    var plain: std.ArrayList(u8) = .empty;
+    var rest = text;
+    while (std.mem.indexOfScalar(u8, rest, 0x1b)) |start| {
+        try plain.appendSlice(arena, rest[0..start]);
+        rest = rest[std.mem.indexOfScalarPos(u8, rest, start, 'm').? + 1 ..];
+    }
+    try plain.appendSlice(arena, rest);
+    return plain.items;
+}

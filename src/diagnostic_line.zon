@@ -1,0 +1,32 @@
+// The words of the line `operor run` prints for a diagnostic, around its
+// message from diagnostic_messages.zon. `write` in diagnostic.zig puts the
+// line together; `operor web` gives the page this table through /api/info,
+// and `diagnosticLine` in web/src/lib/events.ts puts it together the same
+// way. src/executor/event_lines.json holds lines both print.
+.{
+    // The start of the line, by severity.
+    .fatal = "error: '{[file]s}'",
+    .warning = "warning: '{[file]s}'",
+    // Where in the recipe it is: a task or the teardown, then maybe one of
+    // its steps. Tasks and steps are counted from 1, and a step inside a
+    // parallel step is numbered after it: step 3.2 is the second step
+    // inside step 3.
+    .task = " at task {[task]d}",
+    .teardown = " in teardown",
+    .step = " step {[step]d}",
+    .group_step = " step {[group]d}.{[step]d}",
+    // What it concerns, in this order.
+    .instrument_name = " instrument={[name]s}",
+    .adapter_name = " adapter={[name]s}",
+    .command_name = " command={[name]s}",
+    .argument_name = " arg={[name]s}",
+    .variable_name = " var={[name]s}",
+    // The text it was found in: what kind of text, by `source_kind` (the
+    // kinds not named here say nothing), the text and where in it.
+    .expression = "invalid expression",
+    .argument_expression = "invalid argument expression",
+    .adapter_write_template = "invalid adapter write template",
+    .adapter_read_type = "invalid adapter read type",
+    .source = "'{[source]s}'",
+    .byte = "at byte {[byte]d}",
+}

@@ -13,6 +13,8 @@ export interface GatewayInfo {
   panel_suffix: string;
   /** Formats of the diagnostic messages, by kind (src/diagnostic_messages.zon). */
   diagnostics: Record<string, string>;
+  /** Formats of the parts of a diagnostic's line around its message (src/diagnostic_line.zon). */
+  diagnostic_line: Record<string, string>;
   /** Formats of the lines of a run's events, as `operor run` prints them (src/run_messages.zon). */
   messages: Record<string, string>;
   /** What instrument errors mean, by error name (`error_descriptions` in src/executor/InstrumentSession.zig). */

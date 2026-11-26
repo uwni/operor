@@ -1,11 +1,15 @@
 // The lines a run's events print. Their wording comes from /api/info, which
 // serves the tables `operor run` uses (src/run_messages.zon,
-// src/diagnostic_messages.zon and the instrument error descriptions), so
-// this file only picks the line for each event and fills it in. The
-// switches cover every event type and kind of the generated protocol
-// types, so a new one does not compile until it is handled here.
+// src/diagnostic_messages.zon, src/diagnostic_line.zon and the instrument
+// error descriptions). This file picks the line for each event and puts a
+// diagnostic's line together, as `TextRenderer.write` and `diagnostic.write`
+// do; src/executor/event_lines.json holds events of every kind with the
+// lines both must print. The switches cover every event type and kind of
+// the generated protocol types, so a new one does not compile until it is
+// handled here.
+import { ordinal } from "./format";
 import type { GatewayInfo } from "./gateway";
-import type { DiagnosticEvent, DiagnosticMessage, Event, RunError, SetupError, Summary, Warning } from "./protocol.gen";
+import type { Context, DiagnosticEvent, DiagnosticMessage, Event, RunError, SetupError, Summary, Warning } from "./protocol.gen";
 
 /** A line of a run's log, with how to show it. */
 export interface LogLine {
@@ -14,9 +18,12 @@ export interface LogLine {
 }
 
 /** The wording tables from /api/info. */
-export type Texts = Pick<GatewayInfo, "diagnostics" | "messages" | "instrument_errors">;
+export type Texts = Pick<GatewayInfo, "diagnostics" | "diagnostic_line" | "messages" | "instrument_errors">;
 
-/** The lines for `event`. Live values are shown elsewhere and print nothing. */
+/**
+ * The lines for `event`. Live values are shown elsewhere and print nothing.
+ * The states the run passes through are noted, which `operor run` leaves out.
+ */
 export function logLines(event: Event, texts: Texts): LogLine[] {
   const line = (key: string, values: object = {}) => fill(texts.messages[key] ?? key, values);
   switch (event.type) {
@@ -37,7 +44,7 @@ export function logLines(event: Event, texts: Texts): LogLine[] {
     case "setup_error":
       return [error(setupErrorText(event.data, line, texts))];
     case "diagnostic":
-      return [diagnosticLine(event.data, texts.diagnostics)];
+      return [diagnosticLine(event.data, texts)];
     case "run_error":
       return [error(runErrorText(event.data, line))];
     case "teardown":
@@ -97,9 +104,10 @@ function setupErrorText(setupError: SetupError, line: Line, texts: Texts): strin
 function runErrorText(runError: RunError, line: Line): string {
   switch (runError.kind) {
     case "file_sink_write_failed":
+      return line(runError.kind, runError);
     case "teardown_step_failed":
     case "teardown_timed_out":
-      return line(runError.kind, runError);
+      return line(runError.kind, { ...runError, step: ordinal(runError.step) });
     default:
       return unknownText(runError);
   }
@@ -118,36 +126,44 @@ function summaryLines(summary: Summary, line: Line): LogLine[] {
   return lines;
 }
 
-const sourcePrefixes: Partial<Record<NonNullable<DiagnosticEvent["item"]["source_kind"]>, string>> = {
-  expression: "invalid expression",
-  argument_expression: "invalid argument expression",
-  adapter_write_template: "invalid adapter write template",
-  adapter_read_type: "invalid adapter read type",
-};
+/** The fields of a diagnostic's context that name what it concerns, in the order its line gives them. */
+const contextNames = ["instrument_name", "adapter_name", "command_name", "argument_name", "variable_name"] as const;
 
-/** As `diagnostic.write` in src/diagnostic.zig puts it: severity, file, location, then the message. */
-export function diagnosticLine(diagnostic: DiagnosticEvent, diagnostics: Record<string, string>): LogLine {
+/**
+ * As `diagnostic.write` in src/diagnostic.zig puts it together, from the
+ * words of src/diagnostic_line.zon: severity and file, where in the recipe
+ * the problem is and what it concerns, the text it was found in, then the
+ * message.
+ */
+function diagnosticLine(diagnostic: DiagnosticEvent, texts: Texts): LogLine {
   const item = diagnostic.item;
-  let text = `${item.severity === "fatal" ? "error" : "warning"}: '${diagnostic.file_path}'`;
+  const part: Line = (key, values = {}) => fill(texts.diagnostic_line[key] ?? key, values);
   const context = item.context ?? {};
-  if (context.teardown) {
-    text += context.step_idx != null ? ` at teardown step ${context.step_idx}` : " in teardown";
-  } else if (context.task_idx != null) {
-    text += context.step_idx != null ? ` at task ${context.task_idx} step ${context.step_idx}` : ` at task ${context.task_idx}`;
+  let text = part(item.severity, { file: diagnostic.file_path }) + place(context, part);
+  for (const field of contextNames) {
+    const name = context[field];
+    if (name != null) text += part(field, { name });
   }
-  if (context.instrument_name != null) text += ` instrument=${context.instrument_name}`;
-  if (context.adapter_name != null) text += ` adapter=${context.adapter_name}`;
-  if (context.command_name != null) text += ` command=${context.command_name}`;
-  if (context.argument_name != null) text += ` arg=${context.argument_name}`;
-  if (context.variable_name != null) text += ` var=${context.variable_name}`;
 
-  const prefix: string[] = [];
-  const sourcePrefix = item.source_kind != null ? sourcePrefixes[item.source_kind] : undefined;
-  if (sourcePrefix !== undefined) prefix.push(sourcePrefix);
-  if (item.source != null) prefix.push(`'${item.source}'`);
-  if (item.span != null && (item.source == null || item.span.start <= item.source.length)) prefix.push(`at byte ${item.span.start}`);
-  text += `: ${prefix.length > 0 ? `${prefix.join(" ")}: ` : ""}${messageText(item.message, diagnostics)}`;
+  const source: string[] = [];
+  const kind = item.source_kind != null ? texts.diagnostic_line[item.source_kind] : undefined;
+  if (kind !== undefined) source.push(kind);
+  if (item.source != null) source.push(part("source", { source: item.source }));
+  // Spans count the source's bytes in UTF-8, as operord holds it.
+  if (item.span != null && (item.source == null || item.span.start <= new TextEncoder().encode(item.source).length)) source.push(part("byte", { byte: item.span.start }));
+  text += `: ${source.length > 0 ? `${source.join(" ")}: ` : ""}${messageText(item.message, texts.diagnostics)}`;
   return { level: item.severity === "fatal" ? "error" : "warning", text };
+}
+
+/** Where in the recipe `context` is: a task or the teardown, then maybe one of its steps, which may be inside a parallel step. */
+function place(context: Context, part: Line): string {
+  let text: string;
+  if (context.teardown) text = part("teardown");
+  else if (context.task_idx != null) text = part("task", { task: ordinal(context.task_idx) });
+  else return "";
+  if (context.step_idx == null) return text;
+  const step = ordinal(context.step_idx);
+  return text + (context.group_idx != null ? part("group_step", { group: ordinal(context.group_idx), step }) : part("step", { step }));
 }
 
 /** A diagnostic's message in words. */

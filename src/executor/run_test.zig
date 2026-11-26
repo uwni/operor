@@ -1,5 +1,5 @@
 //! Tests of Run: the events a run reports, its teardown, cancelling it, and
-//! its frames.
+//! its frames. What it reports when it cannot start is in setup_test.zig.
 const std = @import("std");
 const testing = @import("../testing.zig");
 const Run = @import("Run.zig");
@@ -320,96 +320,6 @@ test "deinit stops a running run" {
     const run = try Run.init(gpa, &env, .{ .adapter_dir = adapter_dir, .recipe_path = recipe_path }, .discard);
     try run.start();
     run.deinit();
-}
-
-test "recipe problems are reported as diagnostic events" {
-    const gpa = std.testing.allocator;
-    var workspace: testing.TestWorkspace = .init(gpa);
-    defer workspace.deinit();
-    try workspace.makePath("adapters");
-    try workspace.writeFile("recipes/bad.yaml",
-        \\instruments: {}
-        \\pipeline:
-        \\  record: all
-        \\tasks:
-        \\  - name: task
-        \\    if: "1 / 0"
-        \\    steps: []
-    );
-    const adapter_dir = try workspace.realpathAlloc("adapters");
-    defer gpa.free(adapter_dir);
-    const recipe_path = try workspace.realpathAlloc("recipes/bad.yaml");
-    defer gpa.free(recipe_path);
-
-    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
-    defer env.deinit();
-    var recording: RecordingSink = .{ .allocator = gpa };
-    defer recording.deinit();
-
-    try std.testing.expectError(
-        error.Diagnosed,
-        Run.init(gpa, &env, .{ .adapter_dir = adapter_dir, .recipe_path = recipe_path }, recording.sink()),
-    );
-    try std.testing.expect(recording.events.items.len > 0);
-    for (recording.events.items) |ev| {
-        try std.testing.expect(ev == .diagnostic);
-        try std.testing.expectEqualStrings(recipe_path, ev.diagnostic.file_path);
-        try std.testing.expect(ev.diagnostic.item.message == .division_by_zero);
-    }
-}
-
-test "a problem in a parallel step is reported as a diagnostic event" {
-    const gpa = std.testing.allocator;
-    var workspace: testing.TestWorkspace = .init(gpa);
-    defer workspace.deinit();
-    try workspace.makePath("adapters");
-    try workspace.writeFile("recipes/bad.yaml",
-        \\instruments: {}
-        \\pipeline:
-        \\  record: all
-        \\vars:
-        \\  out: 0
-        \\tasks:
-        \\  - name: task
-        \\    steps:
-        \\      - parallel:
-        \\          - compute: "1 / 0"
-        \\            assign: out
-    );
-    const adapter_dir = try workspace.realpathAlloc("adapters");
-    defer gpa.free(adapter_dir);
-    const recipe_path = try workspace.realpathAlloc("recipes/bad.yaml");
-    defer gpa.free(recipe_path);
-
-    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
-    defer env.deinit();
-    var recording: RecordingSink = .{ .allocator = gpa };
-    defer recording.deinit();
-
-    try std.testing.expectError(
-        error.Diagnosed,
-        Run.init(gpa, &env, .{ .adapter_dir = adapter_dir, .recipe_path = recipe_path }, recording.sink()),
-    );
-    try std.testing.expect(recording.events.items.len > 0);
-    for (recording.events.items) |ev| {
-        try std.testing.expect(ev == .diagnostic);
-        try std.testing.expect(ev.diagnostic.item.message == .division_by_zero);
-    }
-}
-
-test "missing adapter directory is reported as a setup error" {
-    const gpa = std.testing.allocator;
-    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
-    defer env.deinit();
-    var recording: RecordingSink = .{ .allocator = gpa };
-    defer recording.deinit();
-
-    try std.testing.expectError(
-        error.Diagnosed,
-        Run.init(gpa, &env, .{ .adapter_dir = "/nonexistent/operor-adapters", .recipe_path = "/nonexistent/r.yaml" }, recording.sink()),
-    );
-    try std.testing.expectEqual(@as(usize, 1), recording.events.items.len);
-    try std.testing.expectEqualStrings("/nonexistent/operor-adapters", recording.events.items[0].setup_error.adapter_dir.path);
 }
 
 test "frame subscribers receive every frame of the run" {

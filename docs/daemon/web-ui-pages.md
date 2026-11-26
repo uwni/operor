@@ -1,6 +1,6 @@
 # Web UI 的页面
 
-属于 [operord 设计](../daemon.md)。接 [8.3 Web UI](web-ui.md)。
+属于 [operord 设计](../daemon.md)。接 [8.3 Web UI](web-ui.md)；前端的技术选型、协议补充和第一版的范围在 [Web UI 的前端](web-ui-frontend.md)。
 
 ## 8.3.5 流程图
 
@@ -27,7 +27,7 @@
 - 从一个节点的结果拖到另一个节点的参数上，就是让那个参数引用结果变量（`${变量}`）；结果还没有变量时，自动在 `vars` 里声明一个。变量的引用关系（从 `assign` 到 `${变量}`）画成虚线。
 - 排版按结构自动完成：任务从左到右，任务里的步骤自上而下，并行框里的节点横向排开，调整顺序靠拖动。不保存节点的位置：recipe 里没有地方放，另存的话，手改 YAML 之后就对不上了。
 - 表达式（`compute`、`if`、`while`、`stop_when`）仍然是文本，输入时提示变量名。
-- 校验：编辑时把当前内容交给 operord 预编译（`recipe.preview` 的 `source`，8.3.9）。诊断带着任务和步骤的序号（`context`），对应的节点标红。
+- 校验：编辑时把当前内容交给 operord 预编译（`recipe.preview` 的 `source`，8.3.9）。诊断带着任务和步骤的序号（`context`），parallel 步骤里的步骤还带着它所在的 parallel 步骤的序号（`group_idx`），对应的节点标红（`model.ts` 的 `diagnosticNode`）。
 - 保存之后可以 dry-run 或运行（`run.start`），然后跳到运行详情。运行用的总是磁盘上的文件，这样运行记录里的路径才有意义。
 
 实现（2026-11-24）：
@@ -82,37 +82,8 @@ REPL 页面（`#/repl`）是 `operor repl`，放在页面上的终端里：命�
 - **文件**：`run.get` 的 `data_file` 和 `files`。数据文件的路径可以复制；recipe 和 adapter 是运行当时编译的那一份（5.4），用 `run.file` 取回，可以在页面里查看，也可以下载（`Blob`）。取回的内容按文件名缓存在页面里，只取一次（`src/lib/files.ts`）。在有这两个字段之前记录的运行没有这一节。
 - **状态栏**：和网关的连接状态，operord 的版本和 pid（`daemon.status`）。
 
-事件的文字：措辞只有一份，`operor run` 和页面共用。诊断消息在 `src/diagnostic_messages.zon`，其他事件的每一行在 `src/run_messages.zon`，仪器错误的说明在 `InstrumentSession.error_descriptions`；网关把这三张表放进 `/api/info`，页面把 `{[variable]s}` 这样的占位符换成事件里的字段。缓冲区占用的百分比和 teardown 的时限也写在事件里，旧记录里没有的由 operord 读回时补上（5.4），页面不用自己算，也不用补；失败的运行没有错误名时，和 `operor attach` 一样用 `run_failed_unknown` 那一行。页面的渲染代码只挑选用哪一行，对事件的每个类型和 `kind` 做穷尽的 switch，类型来自生成的协议类型（8.3.8），新增事件时少写一种，TypeScript 就编译不过。诊断那一行的拼法（位置、上下文、源码片段的先后）在 `diagnostic.write` 和页面里各写了一份。
+事件的文字：措辞只有一份，`operor run` 和页面共用。诊断消息在 `src/diagnostic_messages.zon`，诊断那一行里消息以外的词（严重级别、位置、上下文、源码片段）在 `src/diagnostic_line.zon`，其他事件的每一行在 `src/run_messages.zon`，仪器错误的说明在 `InstrumentSession.error_descriptions`；网关把这四张表放进 `/api/info`（`src/web/Gateway/info.zig`），页面把 `{[variable]s}` 这样的占位符换成事件里的字段。缓冲区占用的百分比和 teardown 的时限也写在事件里，旧记录里没有的由 operord 读回时补上（5.4），页面不用自己算，也不用补；失败的运行没有错误名时，和 `operor attach` 一样用 `run_failed_unknown` 那一行。页面的渲染代码对事件的每个类型和 `kind` 做穷尽的 switch，类型来自生成的协议类型（8.3.8），新增事件时少写一种，TypeScript 就编译不过。
 
-## 8.3.8 前端
+每个事件打印哪几行、诊断那一行怎么拼，`TextRenderer.write`、`diagnostic.write` 和页面各写一份（页面跑不了 Zig），由一份夹具管住：`src/executor/event_lines.json` 列出每种事件和它打印的每一行，两边的测试都拿它比对（9），只改一边就失败。字节位置按 UTF-8 算，页面用 `TextEncoder` 量源码。页面另外记下运行的状态变化（started、finished、cancelled），`operor run` 不打印。
 
-流程图和表盘都要用组件框架，前端也就有了一定规模，所以用常规的做法：组件框架、TypeScript 和构建工具。
-
-- Svelte 5 加 TypeScript，用 Vite 构建成单页应用，不用 SvelteKit。代码在仓库根目录的 `web/`，是一个 npm 项目，依赖的版本由 `package-lock.json` 固定。
-- 库：
-  - 流程图：Svelte Flow（`@xyflow/svelte`），xyflow 团队维护，MIT 许可。画布角上默认有它的署名链接，保留。
-  - YAML：`yaml`，能在保留注释的情况下修改文档。
-  - 曲线：uPlot。
-  - 指针表盘：ECharts 的 gauge，只打包 gauge 和 canvas 渲染的部分。
-  - 终端：xterm.js（`@xterm/xterm`，加上按容器调整大小的 `@xterm/addon-fit`），MIT 许可，VS Code 的终端也用它。
-  - 页面的脚本因此约 1.2 MB（gzip 后 370 KB），大部分是表盘和终端，Vite 的分块大小警告调到 1400 KB。
-- 构建：`zig build` 调用 `npm ci` 和 `npm run build`，把产物（`index.html`、`assets/index.js`、`assets/index.css`，文件名固定，不拆分代码）用 `@embedFile` 编进 `operor`。`npm ci` 只在 `package-lock.json` 变了时重跑；Vite 的那一步把 `web/src` 下的每个文件和各个配置文件登记为输入，因为构建系统只按路径、不按内容缓存目录参数。`-Dweb=false` 时跳过，`operor web` 会说明这个版本没有页面。`zig build test` 用的是不带页面的版本，不需要 Node；CI 和发布构建要装 Node。
-- 开发：`operor web --port 7070 --no-browser` 加上 `web/` 里的 `npm run dev`。Vite 的开发服务器把 `/api`、`/rpc` 和 `/repl` 转给 `operor web`，并把 WebSocket 的 `Origin` 改成 `operor web` 自己的，所以鉴权照常生效。
-- 协议类型：`zig build` 用 comptime 反射从 `src/protocol/` 生成 TypeScript 类型（JSON 的形状按 serde 的规则，`src/web/protocol_ts.zig`），写进 `web/src/lib/protocol.gen.ts` 并提交，不手写。协议改了而前端没跟上，前端就编译不过；CI 检查提交的文件是最新的。
-- 支持近几年的 Chromium、Firefox 和 Safari，深色模式跟随系统。
-
-## 8.3.9 协议补充
-
-`runs.subscribe`、协议版本 2、`adapters.describe`、`recipe.preview` 的 `source`、`session.open` 的 adapter 和 `session.call` 都已实现，见 5.3。
-
-- `session.call` 和运行共用代码。预编译的命令（`PrecompiledCommand`，由 `compileCommand` 生成，`adapters.describe` 也用它）不再属于某台仪器：运行的步骤自己记着发给哪台（`Step.InstrumentCall.target`），会话发给自己的。参数用 `compileStepArgs` 检查：会话没有变量，所以只能是常量，诊断和 recipe 的一样。响应由 `src/executor/response.zig` 的 `parse` 解析成值，运行再存进变量（`step.zig` 的 `storeResponse`），会话把值交给客户端。
-- 协议版本已经升到 2（随 `runs.subscribe` 一起）。旧的 operord 会把新请求理解错，比如不认识 `source` 时预览的是磁盘上的旧文件，所以不能只靠 `method_not_found`；旧的 operord 还在运行时 `hello` 失败，按第 11 节"版本不一致"的办法提示先 `operor daemon stop`。版本 2 包括第 5 步的全部改动。
-
-## 8.3.10 第一版不做
-
-- 远程访问（第 10 节第 6 步）。
-- 自由摆放流程图的节点（8.3.5）。
-- 表达式的图形化编辑：表达式仍然写成文本。
-- 面板显示运行中的数据：运行占着仪器时面板读不了它。以后可以让表盘显示运行的帧和 `live` 值。
-- 曲线的历史数据（第 11 节）。
-- 托盘图标和系统通知。以后要独立窗口时，可以用系统的 WebView 把页面包起来，页面不用改；Windows 上要用 WebView2，它在 LTSC 上是否预装还要确认。
+任务和步骤的序号在协议里从 0 开始，文字里从 1 数（4.4），换算只在 `protocol.ordinal` 和页面的 `ordinal`（`web/src/lib/format.ts`）里；`step 3.2` 是第 3 步（一个 parallel 步骤）里的第 2 步。

@@ -16,11 +16,8 @@
 const Gateway = @This();
 
 const std = @import("std");
-const protocol = @import("protocol");
 const websocket = @import("websocket.zig");
-const diagnostic_messages = @import("../diagnostic_messages.zon");
-const TextRenderer = @import("../executor/TextRenderer.zig");
-const InstrumentSession = @import("../executor/InstrumentSession.zig");
+const api_info = @import("Gateway/info.zig");
 const bridge = @import("Gateway/bridge.zig");
 const files = @import("Gateway/files.zig");
 const repl = @import("Gateway/repl.zig");
@@ -69,7 +66,7 @@ token: Token,
 /// `127.0.0.1:<port>` and `localhost:<port>`, the hosts the page may use.
 hosts: [2][]const u8,
 hosts_buffer: [2][32]u8,
-/// What `/api/info` returns. Owned.
+/// What `/api/info` returns (Gateway/info.zig). Owned.
 info: []u8,
 connections: std.Io.Group = .init,
 shutdown_requested: std.Io.Event = .unset,
@@ -90,7 +87,7 @@ pub fn init(gateway: *Gateway, gpa: std.mem.Allocator, io: std.Io, options: Opti
         .token = std.fmt.bytesToHex(token_bytes, .lower),
         .hosts = undefined,
         .hosts_buffer = undefined,
-        .info = try infoJson(gpa, options),
+        .info = try api_info.json(gpa, options.version, options.cwd),
     };
     const port_number = gateway.port();
     gateway.hosts = .{
@@ -396,43 +393,6 @@ const json_type: std.http.Header = .{ .name = "content-type", .value = "applicat
 const no_store: std.http.Header = .{ .name = "cache-control", .value = "no-store" };
 const no_cache: std.http.Header = .{ .name = "cache-control", .value = "no-cache" };
 const no_sniff: std.http.Header = .{ .name = "x-content-type-options", .value = "nosniff" };
-
-/// What `/api/info` returns: what the page needs before it connects, the
-/// suffix of panel files, and the wording of what runs report, so that the
-/// page says it as `operor run` does: the diagnostic messages, the lines of
-/// the run's events and what the instrument errors mean.
-fn infoJson(gpa: std.mem.Allocator, options: Options) ![]u8 {
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    errdefer out.deinit();
-    var json: std.json.Stringify = .{ .writer = &out.writer };
-    try json.beginObject();
-    try json.objectField("version");
-    try json.write(options.version);
-    try json.objectField("protocol");
-    try json.write(protocol.api.version);
-    try json.objectField("cwd");
-    try json.write(options.cwd);
-    try json.objectField("panel_suffix");
-    try json.write(files.panel_suffix);
-    try json.objectField("diagnostics");
-    try writeTexts(&json, diagnostic_messages);
-    try json.objectField("messages");
-    try writeTexts(&json, TextRenderer.messages);
-    try json.objectField("instrument_errors");
-    try writeTexts(&json, InstrumentSession.error_descriptions);
-    try json.endObject();
-    return out.toOwnedSlice();
-}
-
-/// Writes a table of texts, a struct of string fields, as a JSON object.
-fn writeTexts(json: *std.json.Stringify, comptime texts: anytype) !void {
-    try json.beginObject();
-    inline for (comptime std.meta.fieldNames(@TypeOf(texts))) |name| {
-        try json.objectField(name);
-        try json.write(@as([]const u8, @field(texts, name)));
-    }
-    try json.endObject();
-}
 
 test "query parameters are found by name" {
     try std.testing.expectEqualStrings("abc", queryParam("?token=abc", "token").?);

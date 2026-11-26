@@ -15,6 +15,7 @@ operord 是 operor 的 daemon（常驻后台进程），是一个单独的可执
 - [仪器管理](daemon/instruments.md)：7
 - [客户端](daemon/clients.md)：8.1 operor 命令行，8.2 `api_port` 服务
 - [Web UI](daemon/web-ui.md)：8.3，8.3.1 结构到 8.3.4 HTTP 接口
-- [Web UI 的页面](daemon/web-ui-pages.md)：8.3.5 流程图到 8.3.10 第一版不做
+- [Web UI 的页面](daemon/web-ui-pages.md)：8.3.5 流程图到 8.3.7 运行
+- [Web UI 的前端](daemon/web-ui-frontend.md)：8.3.8 前端到 8.3.10 第一版不做
 - [测试](daemon/testing.md)：9
 - [风险与待定事项](daemon/risks.md)：11

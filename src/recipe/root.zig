@@ -1,4 +1,5 @@
 const std = @import("std");
+const ordinal = @import("protocol").ordinal;
 const diagnostic = @import("../diagnostic.zig");
 const precompile_mod = @import("precompile/root.zig");
 const recipe_ir = @import("compiled.zig");
@@ -46,7 +47,8 @@ pub fn precompile(
     };
 }
 
-/// Writes a human-readable description of a precompiled recipe.
+/// Writes a human-readable description of a precompiled recipe. Tasks and
+/// steps are numbered from 1, as diagnostics name them.
 pub fn writePreview(compiled: *const PrecompiledRecipe, log: *std.Io.Writer) !void {
     try log.print("Instruments: {d}\n", .{compiled.instruments.count()});
     var instrument_it = compiled.instruments.iterator();
@@ -84,7 +86,7 @@ pub fn writePreview(compiled: *const PrecompiledRecipe, log: *std.Io.Writer) !vo
             .cross_join => "cross join",
         };
         const task_steps = task.steps();
-        try log.print("  Task {d} '{s}': {s}, {d} steps\n", .{ task_idx, task.name, task_kind, task_steps.len });
+        try log.print("  Task {d} '{s}': {s}, {d} steps\n", .{ ordinal(task_idx), task.name, task_kind, task_steps.len });
         if (task.kind == .cross_join) {
             const cross_join = task.kind.cross_join;
             try log.print("    cross join of", .{});
@@ -101,9 +103,10 @@ pub fn writePreview(compiled: *const PrecompiledRecipe, log: *std.Io.Writer) !vo
 
 fn writeSteps(log: *std.Io.Writer, steps: []const recipe_ir.Step) !void {
     for (steps, 0..) |*step, step_idx| {
+        const number = ordinal(step_idx);
         switch (step.action) {
             .instrument_call => |ic| {
-                try log.print("    [{d}] call={s} instrument={s}", .{ step_idx, ic.call, ic.instrument });
+                try log.print("    [{d}] call={s} instrument={s}", .{ number, ic.call, ic.instrument });
                 if (ic.save_result) |save| switch (save) {
                     .scalar => |slot| try log.print(" slot={d}", .{slot}),
                     .object => |slots| {
@@ -118,14 +121,14 @@ fn writeSteps(log: *std.Io.Writer, steps: []const recipe_ir.Step) !void {
                 try log.print("\n", .{});
             },
             .compute => |comp| {
-                try log.print("    [{d}] compute -> slot={d}", .{ step_idx, comp.save_slot });
+                try log.print("    [{d}] compute -> slot={d}", .{ number, comp.save_slot });
                 try log.print("\n", .{});
             },
             .sleep => |s| {
-                try log.print("    [{d}] sleep {d}ms\n", .{ step_idx, s.duration_ms });
+                try log.print("    [{d}] sleep {d}ms\n", .{ number, s.duration_ms });
             },
             .parallel => |par| {
-                try log.print("    [{d}] parallel ({d} steps)\n", .{ step_idx, par.steps.len });
+                try log.print("    [{d}] parallel ({d} steps)\n", .{ number, par.steps.len });
             },
         }
         if (step.@"if" != null) {

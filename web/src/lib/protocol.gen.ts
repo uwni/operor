@@ -139,6 +139,7 @@ export type Severity = "warning" | "fatal";
 export interface Context {
   task_idx?: number | null;
   step_idx?: number | null;
+  group_idx?: number | null;
   teardown?: boolean;
   instrument_name?: string | null;
   adapter_name?: string | null;

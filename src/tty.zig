@@ -106,6 +106,16 @@ pub const error_prefix = styledText("error: ", .{.red});
 /// Styled prefix for warnings.
 pub const warning_prefix = styledText("warning: ", .{.yellow});
 
+/// `text` with a leading "error: " or "warning: " styled as `error_prefix`
+/// or `warning_prefix`, as the wording tables (src/*.zon) write them.
+pub fn styledSeverity(comptime text: []const u8) []const u8 {
+    comptime {
+        if (std.mem.startsWith(u8, text, "error: ")) return error_prefix ++ text["error: ".len..];
+        if (std.mem.startsWith(u8, text, "warning: ")) return warning_prefix ++ text["warning: ".len..];
+        return text;
+    }
+}
+
 // ── Cursor movement ─────────────────────────────────────────────────────
 
 pub const cursor = struct {

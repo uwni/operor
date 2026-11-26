@@ -1,0 +1,21 @@
+# A problem inside a parallel step: the second step inside the third step of
+# the second task divides by zero. The diagnostic of event_lines.json whose
+# file is this one is what precompile reports for it (setup_test.zig), and
+# web/src/lib/recipe/recipe.test.ts checks the node the editor marks for it.
+instruments: {}
+pipeline:
+  record: all
+vars:
+  out: 0
+tasks:
+  - name: setup
+    steps:
+      - sleep_ms: 1
+  - name: measure
+    steps:
+      - sleep_ms: 1
+      - sleep_ms: 1
+      - parallel:
+          - sleep_ms: 1
+          - compute: "1 / 0"
+            assign: out

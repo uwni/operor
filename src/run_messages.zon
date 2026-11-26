@@ -1,7 +1,7 @@
 // The lines `operor run` prints for a run's events (executor/TextRenderer.zig),
 // which `operor web` also gives the page through /api/info, so both word them
 // alike. Placeholders are std.fmt's named ones; the renderer colors a leading
-// "[TAG]", "error: " or "warning: ".
+// "[TAG]", "error: " or "warning: ". Steps are counted from 1.
 .{
     .plan = "[PLAN] Expected iterations: {[total]d}",
     .plan_unbounded = "[PLAN] Expected iterations: Unknown (running until manual stop or time limit)",

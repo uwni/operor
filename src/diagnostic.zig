@@ -2,6 +2,8 @@ const std = @import("std");
 const protocol = @import("protocol");
 const tty = @import("tty.zig");
 const message_formats = @import("diagnostic_messages.zon");
+const line_formats = @import("diagnostic_line.zon");
+const ordinal = protocol.ordinal;
 
 // The data types are part of the operord protocol; this file reports and
 // renders them.
@@ -102,81 +104,68 @@ pub const Diagnostics = struct {
 };
 
 /// Writes `item` as one line of user-facing text: severity, `file_path`,
-/// location, then the message.
+/// where in the recipe the problem is and what it concerns, the text it was
+/// found in, then the message. The words are those of diagnostic_line.zon
+/// and diagnostic_messages.zon; the web UI's `diagnosticLine` puts them
+/// together in the same order, and src/executor/event_lines.json holds lines
+/// that both must print.
 pub fn write(writer: *std.Io.Writer, file_path: []const u8, item: Diagnostic) !void {
-    try writer.writeAll(switch (item.severity) {
-        .fatal => tty.error_prefix,
-        .warning => tty.warning_prefix,
-    });
-    try writer.print("'{s}'", .{file_path});
-    if (item.context.teardown) {
-        if (item.context.step_idx) |step_idx| {
-            try writer.print(" at teardown step {d}", .{step_idx});
-        } else {
-            try writer.writeAll(" in teardown");
-        }
-    } else if (item.context.task_idx) |task_idx| {
-        if (item.context.step_idx) |step_idx| {
-            try writer.print(" at task {d} step {d}", .{ task_idx, step_idx });
-        } else {
-            try writer.print(" at task {d}", .{task_idx});
-        }
+    switch (item.severity) {
+        inline else => |severity| try writer.print(
+            comptime tty.styledSeverity(@field(line_formats, @tagName(severity))),
+            .{ .file = file_path },
+        ),
     }
-    if (item.context.instrument_name) |instrument_name| {
-        try writer.print(" instrument={s}", .{instrument_name});
-    }
-    if (item.context.adapter_name) |adapter_name| {
-        try writer.print(" adapter={s}", .{adapter_name});
-    }
-    if (item.context.command_name) |command_name| {
-        try writer.print(" command={s}", .{command_name});
-    }
-    if (item.context.argument_name) |argument_name| {
-        try writer.print(" arg={s}", .{argument_name});
-    }
-    if (item.context.variable_name) |variable_name| {
-        try writer.print(" var={s}", .{variable_name});
+    try writePlace(writer, item.context);
+    inline for (.{ "instrument_name", "adapter_name", "command_name", "argument_name", "variable_name" }) |field| {
+        if (@field(item.context, field)) |name| try writer.print(@field(line_formats, field), .{ .name = name });
     }
     try writer.writeAll(": ");
-    try writeMessage(writer, item);
+    try writeSource(writer, item);
+    try writeMessage(writer, item.message);
     try writer.writeByte('\n');
 }
 
-fn writeMessage(writer: *std.Io.Writer, item: Diagnostic) !void {
-    // Comptime array: indexed by SourceKind ordinal, null means no prefix.
-    const source_prefix = comptime std.enums.directEnumArray(SourceKind, ?[]const u8, 0, .{
-        .recipe_document = null,
-        .adapter_document = null,
-        .expression = "invalid expression",
-        .argument_expression = "invalid argument expression",
-        .adapter_write_template = "invalid adapter write template",
-        .adapter_read_type = "invalid adapter read type",
-    });
+/// Where in the recipe `context` is: a task or the teardown, then maybe one
+/// of its steps, which may be inside a parallel step.
+fn writePlace(writer: *std.Io.Writer, context: Context) !void {
+    if (context.teardown) {
+        try writer.writeAll(line_formats.teardown);
+    } else if (context.task_idx) |task| {
+        try writer.print(line_formats.task, .{ .task = ordinal(task) });
+    } else return;
+    const step = context.step_idx orelse return;
+    if (context.group_idx) |group| return writer.print(line_formats.group_step, .{ .group = ordinal(group), .step = ordinal(step) });
+    try writer.print(line_formats.step, .{ .step = ordinal(step) });
+}
 
-    var has_source_prefix = false;
-    if (item.source_kind) |sk| {
-        if (source_prefix[@backingInt(sk)]) |prefix| {
-            try writer.writeAll(prefix);
-            has_source_prefix = true;
-        }
-    }
+/// The text `item` was found in, as far as it is known, and a colon: what
+/// kind of text, the text and where in it. Spans count bytes of the text.
+fn writeSource(writer: *std.Io.Writer, item: Diagnostic) !void {
+    var parts: usize = 0;
+    if (item.source_kind) |kind| switch (kind) {
+        inline else => |known| if (@hasField(@TypeOf(line_formats), @tagName(known))) {
+            try writer.writeAll(@field(line_formats, @tagName(known)));
+            parts += 1;
+        },
+    };
     if (item.source) |source| {
-        if (has_source_prefix) try writer.writeByte(' ');
-        try writer.print("'{s}'", .{source});
-        has_source_prefix = true;
+        if (parts > 0) try writer.writeByte(' ');
+        try writer.print(line_formats.source, .{ .source = source });
+        parts += 1;
     }
     if (item.span) |span| {
         if (item.source == null or span.start <= item.source.?.len) {
-            if (has_source_prefix) try writer.writeByte(' ');
-            try writer.print("at byte {d}", .{span.start});
-            has_source_prefix = true;
+            if (parts > 0) try writer.writeByte(' ');
+            try writer.print(line_formats.byte, .{ .byte = span.start });
+            parts += 1;
         }
     }
-    if (has_source_prefix) {
-        try writer.writeAll(": ");
-    }
+    if (parts > 0) try writer.writeAll(": ");
+}
 
-    switch (item.message) {
+fn writeMessage(writer: *std.Io.Writer, message: Message) !void {
+    switch (message) {
         inline else => |payload, tag| {
             const args = switch (@typeInfo(@TypeOf(payload))) {
                 .void => .{},

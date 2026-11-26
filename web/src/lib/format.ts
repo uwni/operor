@@ -14,6 +14,15 @@ export function duration(start: number, end: number): string {
   return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`;
 }
 
+/**
+ * The number text shows for the index of a task or step. Indices count from
+ * 0, as operord sends them; people count from 1, so step 0 is "step 1"
+ * wherever operor or the page writes it (`ordinal` in src/protocol/root.zig).
+ */
+export function ordinal(index: number): number {
+  return index + 1;
+}
+
 /** The last part of a path, on any platform. */
 export function baseName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;

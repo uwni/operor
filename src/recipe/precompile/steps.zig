@@ -315,8 +315,9 @@ pub fn precompileParallelStep(
         }
     }
 
-    // The inner steps are numbered on their own, within the same owner.
+    // The inner steps are numbered on their own, inside this step.
     var owner = step_context;
+    owner.group_idx = step_context.step_idx;
     owner.step_idx = null;
     const inner_steps = try precompileSteps(
         scratch_alloc,

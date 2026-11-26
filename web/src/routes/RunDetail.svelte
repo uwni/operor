@@ -4,7 +4,7 @@
   import { app, hasEnded, removeRun, rpc, stopRun } from "../lib/app.svelte";
   import { logLines, type LogLine, type Texts } from "../lib/events";
   import { dataString, saveFile } from "../lib/files";
-  import { baseName, dateTime, duration } from "../lib/format";
+  import { baseName, dateTime, duration, ordinal } from "../lib/format";
   import { FrameSeries } from "../lib/frames";
   import { Code, finalStatuses, type Data, type Live, type RunInfo } from "../lib/protocol.gen";
   import { errorText, RpcFailure } from "../lib/rpc";
@@ -36,7 +36,7 @@
   const fetched = new Map<string, Data>();
   /** The next event to ask for when subscribing (again). */
   let nextSeq = 1;
-  const noTexts: Texts = { diagnostics: {}, messages: {}, instrument_errors: {} };
+  const noTexts: Texts = { diagnostics: {}, diagnostic_line: {}, messages: {}, instrument_errors: {} };
   const texts: Texts = $derived(app.info ?? noTexts);
 
   $effect(() => {
@@ -229,7 +229,7 @@
 
   {#if live}
     <section class="panel live">
-      <h2>Live · task {live.task_index + 1} · {live.task_name}</h2>
+      <h2>Live · task {ordinal(live.task_index)} · {live.task_name}</h2>
       <table>
         <tbody>
           {#each live.values as value (value.name)}

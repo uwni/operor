@@ -451,7 +451,7 @@ test "precompile diagnoses the teardown's steps along with the tasks'" {
     defer out.deinit();
 
     try std.testing.expectError(error.AnalysisFail, precompilePath(gpa, std.testing.io, recipe_path, dir, &out.writer));
-    try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "at task 0 step 0"));
-    try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "at teardown step 1"));
-    try std.testing.expect(!std.mem.containsAtLeast(u8, out.written(), 1, "teardown step 0"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "at task 1 step 1"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "in teardown step 2"));
+    try std.testing.expect(!std.mem.containsAtLeast(u8, out.written(), 1, "teardown step 1"));
 }

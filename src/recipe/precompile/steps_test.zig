@@ -129,7 +129,7 @@ test "precompile diagnostic includes step context" {
     _ = precompilePath(gpa, std.testing.io, recipe_path, dir, &out.writer) catch |err| {
         try std.testing.expectEqual(error.AnalysisFail, err);
 
-        try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "task 0 step 0"));
+        try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "task 1 step 1"));
         try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "instrument=d1"));
         try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "adapter=psu0"));
         try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "command=missing"));

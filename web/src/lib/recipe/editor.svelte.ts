@@ -6,14 +6,14 @@ import type { Document } from "yaml";
 import { app, rpc, token } from "../app.svelte";
 import { parseValue } from "../args";
 import { messageText } from "../events";
-import { dirName, joinPath } from "../format";
+import { dirName, joinPath, ordinal } from "../format";
 import { readFile, writeFile } from "../gateway";
-import type { AdapterInfo, ArgValue, CommandInfo, Context, Event } from "../protocol.gen";
+import type { AdapterInfo, ArgValue, CommandInfo, Event } from "../protocol.gen";
 import { RpcFailure, errorText } from "../rpc";
 import { href } from "../route.svelte";
 import { conditionValue, connectResult, insertStep, insertTask, moveStep, moveTask, remove, setValue, uniqueName, valueNode, type NewStep } from "./edit";
 import { dropTarget, layoutRecipe, taskIndexAt } from "./layout";
-import { allSteps, nodeId, parseRecipe, printRecipe, readRecipe, type Path } from "./model";
+import { allSteps, diagnosticNode, nodeId, parseRecipe, printRecipe, readRecipe, type Path } from "./model";
 
 /** How long the editor waits after an edit before asking operord to check the recipe. */
 const checkDelay = 400;
@@ -276,7 +276,7 @@ export class RecipeEditor {
   #addTaskWith(step: NewStep | null): void {
     const tasks = this.recipe?.tasks.length ?? 0;
     this.change((doc) => {
-      insertTask(doc, tasks, `Task ${tasks + 1}`);
+      insertTask(doc, tasks, `Task ${ordinal(tasks)}`);
       if (step) insertStep(doc, ["tasks", tasks, "steps"], 0, step);
     });
   }
@@ -394,13 +394,6 @@ function problemsByNode(events: Event[]): Map<string, string[]> {
     problems.set(id, [...(problems.get(id) ?? []), text]);
   }
   return problems;
-}
-
-function diagnosticNode(context: Context | undefined): string | null {
-  if (!context) return null;
-  if (context.teardown) return context.step_idx != null ? `teardown.${context.step_idx}` : "teardown";
-  if (context.task_idx == null) return null;
-  return context.step_idx != null ? `tasks.${context.task_idx}.steps.${context.step_idx}` : `tasks.${context.task_idx}`;
 }
 
 const rememberKey = (path: string) => `operor-adapters:${path}`;

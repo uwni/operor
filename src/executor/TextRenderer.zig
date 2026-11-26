@@ -3,12 +3,15 @@
 const TextRenderer = @This();
 
 const std = @import("std");
+const protocol = @import("protocol");
 const tty = @import("../tty.zig");
 const diagnostic = @import("../diagnostic.zig");
 const event = @import("event.zig");
 const InstrumentSession = @import("InstrumentSession.zig");
 /// The wording of every line, shared with the web UI.
 pub const messages = @import("../run_messages.zon");
+
+const ordinal = protocol.ordinal;
 
 const task_tag = tty.styledText("[task]", .{.aqua});
 
@@ -83,8 +86,12 @@ fn drawLive(self: *TextRenderer) !void {
     self.live_lines = std.mem.count(u8, self.live, "\n");
 }
 
-/// Writes the text `operor run` prints for `ev`, without live-area handling.
-/// `state` events print nothing.
+/// Writes the lines `operor run` and `operor attach` print for `ev`, which
+/// the web UI's `logLines` prints too (src/executor/event_lines.json holds
+/// lines that both must print). Live values are not lines of the log: a
+/// terminal shows them below it (`render`). A failed run's state prints the
+/// line those commands end with, on standard error; other states print
+/// nothing.
 pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
     switch (ev) {
         .plan => |plan| {
@@ -97,7 +104,7 @@ pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
         },
         .task => |task| try writer.print(line(messages.task), .{ .name = task.name }),
         .dry_run => |dry_run| try writer.print(line(messages.dry_run), .{ .adapter = dry_run.adapter, .command = dry_run.command }),
-        .live => |live| try writeLive(writer, live),
+        .live => {},
         .warning => |warning| switch (warning) {
             .buffer_usage_high => |w| try writer.print(line(messages.buffer_usage_high) ++ line(messages.buffer_hint), .{ .percent = w.percent }),
             .frame_buffer_overflows => |w| try writer.print(line(messages.frame_buffer_overflows) ++ line(messages.buffer_hint), .{ .count = w.count }),
@@ -125,8 +132,8 @@ pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
         .diagnostic => |d| try diagnostic.write(writer, d.file_path, d.item),
         .run_error => |run_error| switch (run_error) {
             .file_sink_write_failed => |e| try writer.print(line(messages.file_sink_write_failed), .{ .err = e.err }),
-            .teardown_step_failed => |e| try writer.print(line(messages.teardown_step_failed), .{ .step = e.step, .err = e.err }),
-            .teardown_timed_out => |e| try writer.print(line(messages.teardown_timed_out), .{ .limit_s = e.limit_s, .step = e.step }),
+            .teardown_step_failed => |e| try writer.print(line(messages.teardown_step_failed), .{ .step = ordinal(e.step), .err = e.err }),
+            .teardown_timed_out => |e| try writer.print(line(messages.teardown_timed_out), .{ .limit_s = e.limit_s, .step = ordinal(e.step) }),
         },
         .teardown => try writer.print(line(messages.teardown), .{}),
         .summary => |s| {
@@ -137,7 +144,7 @@ pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
             try writer.print(line(messages.summary_overflows), .{ .count = s.frame_buffer_overflows });
             if (s.frame_buffer_overflows > 0) try writer.print(line(messages.buffer_hint), .{});
         },
-        .state => {},
+        .state => |state| if (state.status == .failed) try writeRunFailed(writer, state.err),
     }
 }
 
@@ -152,8 +159,6 @@ pub fn writeRunFailed(writer: *std.Io.Writer, err: ?[]const u8) !void {
 /// "warning: " colored, and a newline.
 fn line(comptime text: []const u8) []const u8 {
     comptime {
-        if (std.mem.startsWith(u8, text, "error: ")) return tty.error_prefix ++ text["error: ".len..] ++ "\n";
-        if (std.mem.startsWith(u8, text, "warning: ")) return tty.warning_prefix ++ text["warning: ".len..] ++ "\n";
         if (text.len > 0 and text[0] == '[') {
             const end = std.mem.indexOfScalar(u8, text, ']').? + 1;
             const tag = text[0..end];
@@ -167,7 +172,7 @@ fn line(comptime text: []const u8) []const u8 {
                 tty.styledText(tag, .{.aqua});
             return styled_tag ++ text[end..] ++ "\n";
         }
-        return text ++ "\n";
+        return tty.styledSeverity(text) ++ "\n";
     }
 }
 
@@ -175,30 +180,29 @@ fn writeLive(writer: *std.Io.Writer, live: event.Live) !void {
     var name_width: usize = 0;
     for (live.values) |value| name_width = @max(name_width, value.name.len);
 
-    try writer.print(task_tag ++ " {d} · {s}\n", .{ live.task_index + 1, live.task_name });
+    try writer.print(task_tag ++ " {d} · {s}\n", .{ ordinal(live.task_index), live.task_name });
     for (live.values) |value| {
         try writer.print("  {s:<[2]}  =  {s}\n", .{ value.name, value.value, name_width });
     }
 }
 
-test "renders log events as text" {
-    const gpa = std.testing.allocator;
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    defer out.deinit();
-    var renderer: TextRenderer = .init(gpa, &out.writer, false);
-    defer renderer.deinit();
-    const s = renderer.sink();
-
-    s.emit(&.{ .plan = .{ .expected_iterations = 3, .data_file = "/data/sweep-1.csv" } });
-    s.emit(&.{ .dry_run = .{ .adapter = "psu.yaml", .command = "VOLT 5" } });
-    s.emit(&.{ .summary = .{ .buffer_capacity = 64, .max_buffer_usage = 16, .current_buffer_usage = 0, .frame_buffer_overflows = 0, .max_usage_percent = 25, .current_usage_percent = 0 } });
-
-    const text = out.written();
-    try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, " Expected iterations: 3\n"));
-    try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, " Data file: /data/sweep-1.csv\n"));
-    try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, " psu.yaml -> VOLT 5\n"));
-    try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, " max buffer usage: 16/64 (25%)\n"));
-    try std.testing.expect(!std.mem.containsAtLeast(u8, text, 1, "[HINT]"));
+test "prints each event as the web UI does" {
+    // web/src/lib/events.test.ts expects `logLines` to print the same lines
+    // for these events.
+    const serde = @import("serde");
+    const testing = @import("../testing.zig");
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const Case = struct { event: event.Event, lines: []const []const u8 };
+    const cases = try serde.json.fromSlice([]const Case, arena, @embedFile("event_lines.json"));
+    for (cases) |case| {
+        var printed: std.Io.Writer.Allocating = .init(arena);
+        try write(&printed.writer, case.event);
+        var expected: std.Io.Writer.Allocating = .init(arena);
+        for (case.lines) |text| try expected.writer.print("{s}\n", .{text});
+        try std.testing.expectEqualStrings(expected.written(), try testing.withoutStyles(arena, printed.written()));
+    }
 }
 
 test "live values are only drawn on a terminal" {

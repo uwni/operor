@@ -1,11 +1,13 @@
 import { describe, expect, test } from "vitest";
+import eventLines from "../../../../src/executor/event_lines.json?raw";
+import parallelProblem from "../../../../src/executor/parallel_problem.yaml?raw";
 import typedArgs from "../../../../src/executor/typed_args.json?raw";
 import example from "../../../../test-data/recipes/phase_power.yaml?raw";
 import { parseArg } from "../args";
-import type { ArgType, ArgValue, CommandInfo } from "../protocol.gen";
+import type { ArgType, ArgValue, CommandInfo, Event } from "../protocol.gen";
 import { connectResult, conditionValue, insertStep, insertTask, moveStep, remove, setValue, valueNode } from "./edit";
 import { dropTarget, layoutRecipe, sizes, taskIndexAt, visibleEdges } from "./layout";
-import { allSteps, nodeId, parseRecipe, printRecipe, readRecipe, variableOf, variableRefs } from "./model";
+import { allSteps, diagnosticNode, nodeId, parseRecipe, printRecipe, readRecipe, variableOf, variableRefs } from "./model";
 
 const commented = `# Sweeps the supply.
 instruments:
@@ -153,6 +155,29 @@ describe("the model", () => {
       expect(readRecipe(doc).tasks[0]!.steps[0]).toMatchObject({ args: { x: value } });
       expect(step(printRecipe(doc))).toMatchObject({ args: { x: value } });
     }
+  });
+});
+
+describe("problems", () => {
+  test("are put on the node of the task, the teardown or the step they are in", () => {
+    expect(diagnosticNode(undefined)).toBeNull();
+    expect(diagnosticNode({ instrument_name: "psu" })).toBeNull();
+    expect(diagnosticNode({ task_idx: 1 })).toBe("tasks.1");
+    expect(diagnosticNode({ task_idx: 1, step_idx: 2 })).toBe("tasks.1.steps.2");
+    expect(diagnosticNode({ teardown: true })).toBe("teardown");
+    expect(diagnosticNode({ teardown: true, step_idx: 0 })).toBe("teardown.0");
+    expect(diagnosticNode({ teardown: true, step_idx: 0, group_idx: 1 })).toBe("teardown.1.parallel.0");
+  });
+
+  test("inside a parallel step are put on the step inside it", () => {
+    // The problem precompile reports for the recipe, as src/executor/setup_test.zig checks.
+    const events = (JSON.parse(eventLines) as { event: Event }[]).map(({ event }) => event);
+    const problem = events.find((event) => event.type === "diagnostic" && event.data.file_path === "parallel_problem.yaml");
+    if (problem?.type !== "diagnostic") throw new Error("event_lines.json has no problem of parallel_problem.yaml");
+    const node = diagnosticNode(problem.data.item.context);
+    expect(node).toBe("tasks.1.steps.2.parallel.1");
+    const step = allSteps(readRecipe(parseRecipe(parallelProblem))).find((candidate) => nodeId(candidate.path) === node);
+    expect(step).toMatchObject({ kind: "compute", compute: "1 / 0" });
   });
 });
 

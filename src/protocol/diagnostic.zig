@@ -16,10 +16,16 @@ pub const Span = struct {
     }
 };
 
-/// Where in the recipe the problem is.
+/// Where in the recipe the problem is. The indices count from 0; text shows
+/// them counted from 1 (`ordinal` in root.zig).
 pub const Context = struct {
     task_idx: ?usize = null,
+    /// The step among the task's or the teardown's steps, or among the steps
+    /// of the parallel step `group_idx`.
     step_idx: ?usize = null,
+    /// Set when the step is inside a parallel step: that step's index among
+    /// the task's or the teardown's steps.
+    group_idx: ?usize = null,
     /// The problem is in the recipe's `teardown`; `step_idx` counts its steps.
     teardown: bool = false,
     instrument_name: ?[]const u8 = null,

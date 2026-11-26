@@ -128,6 +128,8 @@ test "the page and the API answer only to their own host, and the API only with 
     // The page names panel files with the suffix the gateway lists and reads them by.
     try std.testing.expect(std.mem.indexOf(u8, info, "\"protocol\":2,\"cwd\":\"/\",\"panel_suffix\":\"" ++ files.panel_suffix ++ "\",\"diagnostics\":{\"file_not_found\":\"file not found\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, info, "\"InstrumentLocked\":\"another program or VISA session is using it\"") != null);
+    // The words of a diagnostic's line around its message.
+    try std.testing.expect(std.mem.indexOf(u8, info, "\"diagnostic_line\":{\"fatal\":\"error: '{[file]s}'\"") != null);
 
     const missing = try g.roundTrip(gpa, "GET /nothing HTTP/1.1\r\nHost: {s}\r\n\r\n", .{host});
     defer gpa.free(missing);

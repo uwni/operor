@@ -154,7 +154,7 @@ Supported syntax:
 | --- | --- | --- | --- |
 | `${name}` | Variable reference. Reads a value from `vars`. | Use recipe variables in `if` and `compute`. | `${target_voltage}` |
 | `$ITER` | Global iteration counter, starting at `0`. | Stop conditions, warm-up logic, periodic logic. | `$ITER >= 20` |
-| `$TASK_IDX` | Zero-based task index in the `tasks` list. | Task-specific branching in shared expressions. | `$TASK_IDX == 1` |
+| `$TASK_IDX` | Zero-based task index in the `tasks` list. What operor prints counts tasks from 1: `$TASK_IDX == 1` is task 2. | Task-specific branching in shared expressions. | `$TASK_IDX == 1` |
 | `$ELAPSED_MS` | Elapsed runtime in milliseconds since execution start. | Time-based stop/guard conditions. | `$ELAPSED_MS >= 2000` |
 
 ### Operators

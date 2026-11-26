@@ -13,6 +13,14 @@ pub const value = @import("value.zig");
 pub const Utc = @import("Utc.zig");
 pub const Client = @import("Client.zig");
 
+/// The number text shows for the index of a task or step. Indices count from
+/// 0, in the protocol as in the recipe's lists; people count from 1, so step
+/// 0 is "step 1" wherever operor or the page writes it (`ordinal` in
+/// web/src/lib/format.ts).
+pub fn ordinal(index: usize) usize {
+    return index + 1;
+}
+
 test {
     std.testing.refAllDecls(@This());
 }

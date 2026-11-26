@@ -4,7 +4,7 @@
 // the editor does not touch keeps its comments, order and formatting.
 import { isMap, isScalar as isYamlScalar, isSeq, parseDocument, type Document, type Scalar as YamlScalar } from "yaml";
 import { plainScalar } from "../args";
-import type { ArgScalar, ArgValue } from "../protocol.gen";
+import type { ArgScalar, ArgValue, Context } from "../protocol.gen";
 
 /** Where a value is in the document, as `Document.getIn` takes it. */
 export type Path = readonly (string | number)[];
@@ -244,4 +244,23 @@ export function stepRefs(step: Step): { arg: string | null; name: string }[] {
 /** The node ID of what is at `path`, e.g. "tasks.0.steps.2". */
 export function nodeId(path: Path): string {
   return path.join(".");
+}
+
+/**
+ * The node a diagnostic is about, by where in the recipe its context says
+ * it is: a task or the teardown, or a step of it, which may be inside a
+ * parallel step ("tasks.1.steps.2.parallel.0"). Null when it is about none.
+ */
+export function diagnosticNode(context: Context | undefined): string | null {
+  let owner: Path;
+  let steps: Path;
+  if (context?.teardown) {
+    owner = steps = ["teardown"];
+  } else if (context?.task_idx != null) {
+    owner = ["tasks", context.task_idx];
+    steps = [...owner, "steps"];
+  } else return null;
+  if (context.step_idx == null) return nodeId(owner);
+  if (context.group_idx != null) steps = [...steps, context.group_idx, "parallel"];
+  return nodeId([...steps, context.step_idx]);
 }
