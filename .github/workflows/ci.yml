@@ -39,10 +39,10 @@ jobs:
           npm ci
           npm run check
           npm test
-      - name: Check that the web UI's protocol types are up to date
+      - name: Check that the web UI's generated types are up to date
         run: |
           zig build web-types
-          git diff --exit-code web/src/lib/protocol.gen.ts
+          git diff --exit-code web/src/lib/protocol.gen.ts web/src/lib/gateway.gen.ts
 
   build_and_release:
     name: Build & Release

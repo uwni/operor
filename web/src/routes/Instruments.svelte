@@ -1,7 +1,7 @@
 <!-- Choosing an instrument for a panel: an adapter from a directory that
      operord describes, and an address, from those VISA finds or typed. -->
 <script lang="ts">
-  import { app, rpc } from "../lib/app.svelte";
+  import { app, info, rpc } from "../lib/app.svelte";
   import { joinPath } from "../lib/format";
   import type { AdapterInfo } from "../lib/protocol.gen";
   import { href } from "../lib/route.svelte";
@@ -49,7 +49,7 @@
       if (target !== dir) return;
       described = result.adapters;
       if (!described.some((found) => found.name === chosen)) chosen = described[0]?.name ?? "";
-      if (described.length === 0) describeProblem = "There are no adapters operord can use in this directory.";
+      if (described.length === 0) describeProblem = `There are no adapters ${info().daemon_exe_name} can use in this directory.`;
     } catch (error) {
       if (target === dir) describeProblem = errorText(error);
     }

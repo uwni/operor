@@ -1,49 +1,40 @@
-//! What `/api/info` returns: what the page needs before it connects, the
-//! suffix of panel files, and the wording of what runs report, so that the
-//! page says it as `operor run` does: the diagnostic messages and the words
-//! of a diagnostic's line around them, the lines of the run's events and
-//! what the instrument errors mean (docs/daemon/web-ui-pages.md, 8.3.7).
+//! What `/api/info` returns: program names, client name, version-mismatch
+//! advice, protocol version, panel file suffix, and the wording tables and
+//! line levels shared with `operor run` (docs/daemon/web-ui-pages.md, 8.3.7).
 const std = @import("std");
+const messages = @import("messages");
 const protocol = @import("protocol");
-const files = @import("files.zig");
-const diagnostic_messages = @import("../../diagnostic_messages.zon");
-const diagnostic_line = @import("../../diagnostic_line.zon");
-const TextRenderer = @import("../../executor/TextRenderer.zig");
+const serde = @import("serde");
+const api = @import("../api.zig");
 const InstrumentSession = @import("../../executor/InstrumentSession.zig");
 
-/// The JSON of `/api/info` for operor `version`, run in `cwd`. Owned by the
-/// caller.
-pub fn json(gpa: std.mem.Allocator, version: []const u8, cwd: []const u8) ![]u8 {
-    var out: std.Io.Writer.Allocating = .init(gpa);
-    errdefer out.deinit();
-    var stringify: std.json.Stringify = .{ .writer = &out.writer };
-    try stringify.beginObject();
-    try stringify.objectField("version");
-    try stringify.write(version);
-    try stringify.objectField("protocol");
-    try stringify.write(protocol.api.version);
-    try stringify.objectField("cwd");
-    try stringify.write(cwd);
-    try stringify.objectField("panel_suffix");
-    try stringify.write(files.panel_suffix);
-    try stringify.objectField("diagnostics");
-    try writeTexts(&stringify, diagnostic_messages);
-    try stringify.objectField("diagnostic_line");
-    try writeTexts(&stringify, diagnostic_line);
-    try stringify.objectField("messages");
-    try writeTexts(&stringify, TextRenderer.messages);
-    try stringify.objectField("instrument_errors");
-    try writeTexts(&stringify, InstrumentSession.error_descriptions);
-    try stringify.endObject();
-    return out.toOwnedSlice();
-}
+/// The JSON of `/api/info`, serialized from `api.Info`. Owned by the caller.
+pub fn json(
+    gpa: std.mem.Allocator,
+    exe_name: []const u8,
+    daemon_exe_name: []const u8,
+    version: []const u8,
+    cwd: []const u8,
+) ![]u8 {
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
 
-/// Writes a table of texts, a struct of string fields, as a JSON object.
-fn writeTexts(stringify: *std.json.Stringify, comptime texts: anytype) !void {
-    try stringify.beginObject();
-    inline for (comptime std.meta.fieldNames(@TypeOf(texts))) |name| {
-        try stringify.objectField(name);
-        try stringify.write(@as([]const u8, @field(texts, name)));
-    }
-    try stringify.endObject();
+    const payload: api.Info = .{
+        .exe_name = exe_name,
+        .daemon_exe_name = daemon_exe_name,
+        .version = version,
+        .protocol = protocol.api.version,
+        .client_name = try api.webClientName(arena, exe_name, version),
+        .version_mismatch = try messages.formatVersionMismatch(arena, exe_name, daemon_exe_name, version),
+        .cwd = cwd,
+        .panel_suffix = api.panel_suffix,
+        .diagnostics = messages.diagnostic_texts,
+        .diagnostic_line = messages.diagnostic_line_texts,
+        .diagnostic_levels = messages.diagnostic_levels,
+        .messages = messages.run_texts,
+        .message_levels = messages.run_levels,
+        .instrument_errors = comptime messages.StringMap.fromStruct(InstrumentSession.error_descriptions),
+    };
+    return serde.json.toSlice(gpa, payload);
 }

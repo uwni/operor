@@ -55,19 +55,24 @@ fn toBrowser(gateway: *Gateway, socket: *websocket.Socket, stream: std.Io.net.St
     };
     defer gateway.gpa.free(buffer);
     var reader = stream.reader(io, buffer);
+    const daemon_name = gateway.options.daemon_exe_name;
+    var reason_buffer: [123]u8 = undefined;
     while (true) {
         const line = reader.interface.takeDelimiter('\n') catch |err| switch (err) {
             error.ReadFailed => {
                 if (reader.err.? == error.Canceled) return;
-                socket.close(.going_away, "lost the connection to operord") catch {};
+                const reason = std.fmt.bufPrint(&reason_buffer, "lost the connection to {s}", .{daemon_name}) catch &reason_buffer;
+                socket.close(.going_away, reason) catch {};
                 return;
             },
             error.StreamTooLong => {
-                socket.close(.internal_error, std.fmt.comptimePrint("operord sent a message longer than {Bi}", .{rpc.max_message_len})) catch {};
+                const reason = std.fmt.bufPrint(&reason_buffer, "{s} sent a message longer than {Bi}", .{ daemon_name, rpc.max_message_len }) catch &reason_buffer;
+                socket.close(.internal_error, reason) catch {};
                 return;
             },
         } orelse {
-            socket.close(.going_away, "operord closed the connection") catch {};
+            const reason = std.fmt.bufPrint(&reason_buffer, "{s} closed the connection", .{daemon_name}) catch &reason_buffer;
+            socket.close(.going_away, reason) catch {};
             return;
         };
         socket.send(line, .text) catch return;

@@ -16,6 +16,7 @@
 const Gateway = @This();
 
 const std = @import("std");
+const api = @import("api.zig");
 const websocket = @import("websocket.zig");
 const api_info = @import("Gateway/info.zig");
 const bridge = @import("Gateway/bridge.zig");
@@ -46,17 +47,18 @@ pub const Options = struct {
     /// The page at "index.html", its scripts and styles.
     assets: []const Asset,
     operord: Operord,
+    /// Name of the CLI executable (`build_options.exe_name`), reported in `/api/info` and client names.
+    exe_name: []const u8,
+    /// Name of the daemon executable (`build_options.daemon_exe_name`), reported in `/api/info`.
+    daemon_exe_name: []const u8,
     /// operor's version, which `/api/info` reports.
     version: []const u8,
     /// Absolute; where the page starts choosing files, which `/api/info` reports.
     cwd: []const u8,
 };
 
-/// Random bytes in a token.
-const token_entropy = 32;
-const token_len = token_entropy * 2;
-/// The token as hex digits.
-pub const Token = [token_len]u8;
+/// The token as lowercase hex digits.
+pub const Token = api.Token;
 
 gpa: std.mem.Allocator,
 io: std.Io,
@@ -74,7 +76,7 @@ shutdown_requested: std.Io.Event = .unset,
 /// Listens on 127.0.0.1 and makes a new token. The gateway refers to itself,
 /// so it must not move afterwards.
 pub fn init(gateway: *Gateway, gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
-    var token_bytes: [token_entropy]u8 = undefined;
+    var token_bytes: [api.token_entropy]u8 = undefined;
     try io.randomSecure(&token_bytes);
     const address = std.Io.net.IpAddress.parse("127.0.0.1", options.port) catch unreachable;
     var listener = try address.listen(io, .{ .reuse_address = true });
@@ -87,7 +89,7 @@ pub fn init(gateway: *Gateway, gpa: std.mem.Allocator, io: std.Io, options: Opti
         .token = std.fmt.bytesToHex(token_bytes, .lower),
         .hosts = undefined,
         .hosts_buffer = undefined,
-        .info = try api_info.json(gpa, options.version, options.cwd),
+        .info = try api_info.json(gpa, options.exe_name, options.daemon_exe_name, options.version, options.cwd),
     };
     const port_number = gateway.port();
     gateway.hosts = .{
@@ -108,7 +110,7 @@ pub fn port(gateway: *const Gateway) u16 {
 
 /// The address to open: the page, with the token in the fragment.
 pub fn url(gateway: *const Gateway, allocator: std.mem.Allocator) ![]u8 {
-    return allocator.print("http://{s}/#token={s}", .{ gateway.hosts[0], &gateway.token });
+    return allocator.print("http://{s}/" ++ api.token_fragment ++ "{s}", .{ gateway.hosts[0], &gateway.token });
 }
 
 /// Serves until `requestShutdown`, then closes every connection, which ends
@@ -164,9 +166,9 @@ fn handle(gateway: *Gateway, request: *std.http.Server.Request) !bool {
     const target = request.head.target;
     const path = target[0 .. std.mem.indexOfScalar(u8, target, '?') orelse target.len];
     const query = target[path.len..];
-    if (std.mem.eql(u8, path, "/rpc")) return gateway.openWebSocket(request, host, query, .rpc);
-    if (std.mem.eql(u8, path, "/repl")) return gateway.openWebSocket(request, host, query, .repl);
-    if (std.mem.startsWith(u8, path, "/api/")) return gateway.handleApi(request, path, query);
+    if (std.mem.eql(u8, path, api.paths.rpc)) return gateway.openWebSocket(request, host, query, .rpc);
+    if (std.mem.eql(u8, path, api.paths.repl)) return gateway.openWebSocket(request, host, query, .repl);
+    if (std.mem.startsWith(u8, path, api.paths.api_prefix)) return gateway.handleApi(request, path, query);
 
     if (!isRead(request.head.method)) return respondMethodNotAllowed(request, "GET, HEAD");
     const asset_path = if (std.mem.eql(u8, path, "/")) "index.html" else path[1..];
@@ -200,20 +202,20 @@ fn handleApi(gateway: *Gateway, request: *std.http.Server.Request, path: []const
     const arena = arena_state.allocator();
     const method = request.head.method;
 
-    if (std.mem.eql(u8, path, "/api/info")) {
+    if (std.mem.eql(u8, path, api.paths.info)) {
         if (!isRead(method)) return respondMethodNotAllowed(request, "GET, HEAD");
         return respondJson(request, gateway.info);
     }
-    if (std.mem.eql(u8, path, "/api/files")) {
+    if (std.mem.eql(u8, path, api.paths.files)) {
         if (!isRead(method)) return respondMethodNotAllowed(request, "GET, HEAD");
-        const dir = try absolutePathParam(arena, query, "dir") orelse return respondText(request, .bad_request, "dir must be an absolute path");
+        const dir = try absolutePathParam(arena, query, api.params.dir) orelse return respondText(request, .bad_request, api.params.dir ++ " must be an absolute path");
         const listing = files.listJson(arena, gateway.io, dir) catch |err| return respondFileError(request, err);
         return respondJson(request, listing);
     }
-    if (std.mem.eql(u8, path, "/api/file")) {
+    if (std.mem.eql(u8, path, api.paths.file)) {
         if (!isRead(method) and method != .PUT) return respondMethodNotAllowed(request, "GET, HEAD, PUT");
         // A copy: reading the body invalidates the request's strings.
-        const file_path = try absolutePathParam(arena, query, "path") orelse return respondText(request, .bad_request, "path must be an absolute path");
+        const file_path = try absolutePathParam(arena, query, api.params.path) orelse return respondText(request, .bad_request, api.params.path ++ " must be an absolute path");
         if (method == .PUT) {
             var body_buffer: [8192]u8 = undefined;
             const body_reader = try request.readerExpectContinue(&body_buffer);
@@ -281,7 +283,8 @@ fn openWebSocket(gateway: *Gateway, request: *std.http.Server.Request, host: []c
     const key = switch (request.upgradeRequested()) {
         .websocket => |key| key orelse return respondText(request, .bad_request, "the WebSocket handshake has no key"),
         else => return respondText(request, .bad_request, switch (endpoint) {
-            inline else => |e| "/" ++ @tagName(e) ++ " only takes WebSocket connections",
+            .rpc => api.paths.rpc ++ " only takes WebSocket connections",
+            .repl => api.paths.repl ++ " only takes WebSocket connections",
         }),
     };
     // Browsers send the page's origin with every WebSocket handshake. Only
@@ -289,14 +292,14 @@ fn openWebSocket(gateway: *Gateway, request: *std.http.Server.Request, host: []c
     const origin = header(request, "origin") orelse return respondText(request, .forbidden, "the WebSocket handshake has no Origin header");
     if (!std.mem.startsWith(u8, origin, "http://") or !std.mem.eql(u8, origin["http://".len..], host))
         return respondText(request, .forbidden, "WebSocket connections are only accepted from this server's own page");
-    if (!gateway.isToken(queryParam(query, "token") orelse "")) return respondText(request, .unauthorized, "the token is missing or wrong");
+    if (!gateway.isToken(queryParam(query, api.params.token) orelse "")) return respondText(request, .unauthorized, "the token is missing or wrong");
 
     var ws = try request.respondWebSocket(.{ .key = key });
     try ws.flush();
     var socket: websocket.Socket = .{ .ws = ws, .io = gateway.io };
     const stream = gateway.options.operord.connect() catch |err| {
         var reason_buffer: [123]u8 = undefined;
-        const reason = std.fmt.bufPrint(&reason_buffer, "cannot connect to operord: {t}", .{err}) catch &reason_buffer;
+        const reason = std.fmt.bufPrint(&reason_buffer, "cannot connect to {s}: {t}", .{ gateway.options.daemon_exe_name, err }) catch &reason_buffer;
         socket.close(.internal_error, reason) catch {};
         return false;
     };
@@ -315,13 +318,13 @@ fn isOwnHost(gateway: *const Gateway, host: []const u8) bool {
 }
 
 fn isToken(gateway: *const Gateway, candidate: []const u8) bool {
-    if (candidate.len != token_len) return false;
-    return std.crypto.timing_safe.eql(Token, gateway.token, candidate[0..token_len].*);
+    if (candidate.len != api.token_len) return false;
+    return std.crypto.timing_safe.eql(Token, gateway.token, candidate[0..api.token_len].*);
 }
 
 fn hasBearerToken(gateway: *const Gateway, request: *const std.http.Server.Request) bool {
     const value = header(request, "authorization") orelse return false;
-    const prefix = "Bearer ";
+    const prefix = api.auth_scheme;
     if (!std.ascii.startsWithIgnoreCase(value, prefix)) return false;
     return gateway.isToken(value[prefix.len..]);
 }

@@ -2,16 +2,9 @@
 //! keeps the result in web/src/lib/protocol.gen.ts, so the page cannot drift
 //! from operord: when `src/protocol/` changes, so do the types, and the page
 //! stops compiling where it no longer follows.
-//!
-//! The JSON shapes are the ones serde produces. Structs are objects with all
-//! their fields; a sender may leave out a field that has a default value.
-//! Optional values are null when absent. Enums are their names, or numbers
-//! with `enum_repr = .integer`. Unions are tagged as their `serde` decl says:
-//! externally by default (`{"name": payload}`), internally
-//! (`{"kind": "name", ...payload}`) or adjacently
-//! (`{"type": "name", "data": payload}`).
 const std = @import("std");
 const protocol = @import("protocol");
+const ts = @import("ts_emit.zig");
 
 const api = protocol.api;
 const rpc = protocol.rpc;
@@ -37,20 +30,22 @@ const renames = .{
     .{ protocol.diagnostic.Message, "DiagnosticMessage" },
 };
 
+const emit = ts.Emitter(renames);
+
 fn generate() []const u8 {
     @setEvalBranchQuota(10_000_000);
     const methods = std.meta.fieldNames(api.Method);
     const notifications = std.meta.fieldNames(api.Notification);
 
     var named: []const type = &.{};
-    named = collect(named, rpc.Error(api.ErrorData));
+    named = emit.collect(named, rpc.Error(api.ErrorData));
     for (methods) |name| {
         const method = @field(api.Method, name);
-        named = collect(named, method.Params());
-        named = collect(named, method.Result());
+        named = emit.collect(named, method.Params());
+        named = emit.collect(named, method.Result());
     }
-    for (notifications) |name| named = collect(named, @FieldType(api.Notification, name));
-    checkNames(named);
+    for (notifications) |name| named = emit.collect(named, @FieldType(api.Notification, name));
+    emit.checkNames(named);
 
     var out: []const u8 = header;
     out = out ++ std.fmt.comptimePrint("export const protocolVersion = {d};\nexport const maxMessageLength = {d};\n", .{ api.version, rpc.max_message_len });
@@ -60,15 +55,15 @@ fn generate() []const u8 {
     out = out ++ "export interface Methods {\n";
     for (methods) |name| {
         const method = @field(api.Method, name);
-        out = out ++ "  \"" ++ name ++ "\": { params: " ++ expr(method.Params()) ++ "; result: " ++ expr(method.Result()) ++ " };\n";
+        out = out ++ "  \"" ++ name ++ "\": { params: " ++ emit.expr(method.Params()) ++ "; result: " ++ emit.expr(method.Result()) ++ " };\n";
     }
     out = out ++ "}\n\nexport interface Notifications {\n";
     for (notifications) |name| {
-        out = out ++ "  \"" ++ name ++ "\": " ++ expr(@FieldType(api.Notification, name)) ++ ";\n";
+        out = out ++ "  \"" ++ name ++ "\": " ++ emit.expr(@FieldType(api.Notification, name)) ++ ";\n";
     }
     out = out ++ "}\n";
 
-    for (named) |T| out = out ++ "\n" ++ declaration(T);
+    for (named) |T| out = out ++ "\n" ++ emit.declaration(T);
     return out;
 }
 
@@ -78,183 +73,6 @@ fn finalStatuses() []const u8 {
     for (std.meta.fieldNames(Status)) |name| {
         if (!@field(Status, name).isFinal()) continue;
         out = out ++ (if (out.len > 0) ", " else "") ++ "\"" ++ name ++ "\"";
-    }
-    return out;
-}
-
-/// Adds the named types that `T` consists of, `T` first, to `seen`.
-fn collect(comptime seen: []const type, comptime T: type) []const type {
-    switch (@typeInfo(T)) {
-        .optional => |optional| return collect(seen, optional.child),
-        .pointer => |pointer| return if (pointer.child == u8) seen else collect(seen, pointer.child),
-        .@"struct", .@"union", .@"enum" => {},
-        else => return seen,
-    }
-    for (seen) |S| if (S == T) return seen;
-    var result = seen;
-    if (isNamed(T)) result = result ++ &[_]type{T};
-    switch (@typeInfo(T)) {
-        .@"struct" => |info| for (info.field_types) |F| {
-            result = collect(result, F);
-        },
-        .@"union" => |info| for (info.field_types) |F| {
-            result = collect(result, F);
-        },
-        else => {},
-    }
-    return result;
-}
-
-/// Anonymous types, such as the params of a notification, and generic ones
-/// are written out where they are used.
-fn isNamed(comptime T: type) bool {
-    inline for (renames) |rename| if (rename[0] == T) return true;
-    switch (@typeInfo(T)) {
-        .@"struct", .@"union", .@"enum" => {},
-        else => return false,
-    }
-    const name = @typeName(T);
-    return std.mem.indexOf(u8, name, "__") == null and std.mem.indexOfScalar(u8, name, '(') == null;
-}
-
-/// The name of a named type: its Zig name without the file, the parts in
-/// PascalCase, e.g. "api.hello.Params" -> "HelloParams".
-fn tsName(comptime T: type) []const u8 {
-    inline for (renames) |rename| if (rename[0] == T) return rename[1];
-    var parts = std.mem.splitScalar(u8, @typeName(T), '.');
-    _ = parts.next();
-    var name: []const u8 = "";
-    while (parts.next()) |part| name = name ++ pascalCase(part);
-    return name;
-}
-
-fn pascalCase(comptime snake: []const u8) []const u8 {
-    var out: []const u8 = "";
-    var words = std.mem.splitScalar(u8, snake, '_');
-    while (words.next()) |word| {
-        if (word.len == 0) continue;
-        out = out ++ [_]u8{std.ascii.toUpper(word[0])} ++ word[1..];
-    }
-    return out;
-}
-
-fn checkNames(comptime types: []const type) void {
-    for (types, 0..) |A, i| for (types[i + 1 ..]) |B| {
-        if (std.mem.eql(u8, tsName(A), tsName(B))) @compileError("both " ++ @typeName(A) ++ " and " ++ @typeName(B) ++
-            " would be called " ++ tsName(A) ++ " in TypeScript; give one of them a name in `renames`");
-    };
-}
-
-/// How a value of type `T` is written where it is used.
-fn expr(comptime T: type) []const u8 {
-    if (isNamed(T)) return tsName(T);
-    return switch (@typeInfo(T)) {
-        .bool => "boolean",
-        .int, .float => "number",
-        .optional => |optional| expr(optional.child) ++ " | null",
-        .pointer => |pointer| if (pointer.size != .slice)
-            @compileError("no JSON for " ++ @typeName(T))
-        else if (pointer.child == u8)
-            "string"
-        else
-            arrayOf(expr(pointer.child)),
-        .@"struct" => objectOf(T),
-        .@"union" => variants(T, " | "),
-        .@"enum" => enumNames(T),
-        else => @compileError("no JSON for " ++ @typeName(T)),
-    };
-}
-
-fn arrayOf(comptime element: []const u8) []const u8 {
-    if (std.mem.indexOfAny(u8, element, " |&") != null) return "(" ++ element ++ ")[]";
-    return element ++ "[]";
-}
-
-fn declaration(comptime T: type) []const u8 {
-    const name = tsName(T);
-    return switch (@typeInfo(T)) {
-        .@"struct" => |info| if (info.field_names.len == 0)
-            "export type " ++ name ++ " = Record<string, never>;\n"
-        else
-            "export interface " ++ name ++ " {\n" ++ fields(T, "  ", ";\n") ++ "}\n",
-        .@"enum" => if (isIntegerEnum(T)) integerEnum(T) else "export type " ++ name ++ " = " ++ enumNames(T) ++ ";\n",
-        .@"union" => "export type " ++ name ++ " =\n  | " ++ variants(T, "\n  | ") ++ ";\n",
-        else => unreachable,
-    };
-}
-
-/// The fields of struct `T`, each as `<prefix>name: type<suffix>`.
-fn fields(comptime T: type, comptime prefix: []const u8, comptime suffix: []const u8) []const u8 {
-    const info = @typeInfo(T).@"struct";
-    var out: []const u8 = "";
-    for (info.field_names, info.field_types, info.field_attrs) |name, F, attrs| {
-        const optional = if (attrs.default_value_ptr != null) "?" else "";
-        out = out ++ prefix ++ name ++ optional ++ ": " ++ expr(F) ++ suffix;
-    }
-    return out;
-}
-
-fn objectOf(comptime T: type) []const u8 {
-    if (@typeInfo(T).@"struct".field_names.len == 0) return "Record<string, never>";
-    const body = fields(T, "", "; ");
-    return "{ " ++ body[0 .. body.len - 2] ++ " }";
-}
-
-fn enumNames(comptime T: type) []const u8 {
-    var out: []const u8 = "";
-    for (std.meta.fieldNames(T), 0..) |name, i| {
-        out = out ++ (if (i > 0) " | " else "") ++ "\"" ++ name ++ "\"";
-    }
-    return out;
-}
-
-fn isIntegerEnum(comptime T: type) bool {
-    if (!@hasDecl(T, "serde")) return false;
-    const config = T.serde;
-    return @hasField(@TypeOf(config), "enum_repr") and config.enum_repr == .integer;
-}
-
-/// An enum that travels as numbers: an object to name them and a type for
-/// the numbers.
-fn integerEnum(comptime T: type) []const u8 {
-    const name = tsName(T);
-    const info = @typeInfo(T).@"enum";
-    var out: []const u8 = "export const " ++ name ++ " = {\n";
-    for (info.field_names, info.field_values) |field, value| {
-        out = out ++ std.fmt.comptimePrint("  {s}: {d},\n", .{ field, value });
-    }
-    return out ++ "} as const;\nexport type " ++ name ++ " = (typeof " ++ name ++ ")[keyof typeof " ++ name ++ "];\n";
-}
-
-/// The variants of union `T`, separated by `separator`.
-fn variants(comptime T: type, comptime separator: []const u8) []const u8 {
-    const info = @typeInfo(T).@"union";
-    const config = if (@hasDecl(T, "serde")) T.serde else .{};
-    const tag = if (@hasField(@TypeOf(config), "tag")) config.tag else .external;
-    var out: []const u8 = "";
-    for (info.field_names, info.field_types, 0..) |name, P, i| {
-        if (i > 0) out = out ++ separator;
-        const quoted = "\"" ++ name ++ "\"";
-        out = out ++ switch (tag) {
-            .external => if (P == void)
-                @compileError("no JSON shape for the void variant " ++ name ++ " of " ++ @typeName(T))
-            else
-                "{ " ++ quoted ++ ": " ++ expr(P) ++ " }",
-            .internal => internal: {
-                const kind = "{ " ++ config.tag_field ++ ": " ++ quoted;
-                if (P == void) break :internal kind ++ " }";
-                if (@typeInfo(P) != .@"struct") @compileError("the payload of " ++ name ++ " in " ++ @typeName(T) ++ " must be a struct");
-                if (isNamed(P)) break :internal kind ++ " } & " ++ tsName(P);
-                if (@typeInfo(P).@"struct".field_names.len == 0) break :internal kind ++ " }";
-                const body = fields(P, "", "; ");
-                break :internal kind ++ "; " ++ body[0 .. body.len - 2] ++ " }";
-            },
-            .adjacent => if (P == void)
-                "{ " ++ config.tag_field ++ ": " ++ quoted ++ " }"
-            else
-                "{ " ++ config.tag_field ++ ": " ++ quoted ++ "; " ++ config.content_field ++ ": " ++ expr(P) ++ " }",
-            else => @compileError("no TypeScript for the union tagging of " ++ @typeName(T)),
-        };
     }
     return out;
 }

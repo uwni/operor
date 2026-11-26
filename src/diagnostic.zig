@@ -1,9 +1,19 @@
 const std = @import("std");
+const messages = @import("messages");
 const protocol = @import("protocol");
 const tty = @import("tty.zig");
-const message_formats = @import("diagnostic_messages.zon");
-const line_formats = @import("diagnostic_line.zon");
+const message_formats = messages.diagnostics;
+const line_formats = messages.diagnostic_line;
 const ordinal = protocol.ordinal;
+
+comptime {
+    const proto_severities = std.meta.fieldNames(protocol.diagnostic.Severity);
+    const msg_severities = std.meta.fieldNames(messages.DiagnosticSeverity);
+    if (proto_severities.len != msg_severities.len) @compileError("DiagnosticSeverity drifted from protocol.diagnostic.Severity");
+    for (proto_severities, msg_severities) |a, b| {
+        if (!std.mem.eql(u8, a, b)) @compileError("DiagnosticSeverity drifted from protocol.diagnostic.Severity");
+    }
+}
 
 // The data types are part of the operord protocol; this file reports and
 // renders them.

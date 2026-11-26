@@ -390,7 +390,7 @@ function problemsByNode(events: Event[]): Map<string, string[]> {
     if (event.type !== "diagnostic") continue;
     const id = diagnosticNode(event.data.item.context);
     if (id === null) continue;
-    const text = messageText(event.data.item.message, app.info?.diagnostics ?? {});
+    const text = messageText(event.data.item.message, app.info!.diagnostics);
     problems.set(id, [...(problems.get(id) ?? []), text]);
   }
   return problems;

@@ -16,7 +16,7 @@
   - 页面的脚本因此约 1.2 MB（gzip 后 370 KB），大部分是表盘和终端，Vite 的分块大小警告调到 1400 KB。
 - 构建：`zig build` 调用 `npm ci` 和 `npm run build`，把产物（`index.html`、`assets/index.js`、`assets/index.css`，文件名固定，不拆分代码）用 `@embedFile` 编进 `operor`。`npm ci` 只在 `package-lock.json` 变了时重跑；Vite 的那一步把 `web/src` 下的每个文件和各个配置文件登记为输入，因为构建系统只按路径、不按内容缓存目录参数。`-Dweb=false` 时跳过，`operor web` 会说明这个版本没有页面。`zig build test` 用的是不带页面的版本，不需要 Node；CI 和发布构建要装 Node。
 - 开发：`operor web --port 7070 --no-browser` 加上 `web/` 里的 `npm run dev`。Vite 的开发服务器把 `/api`、`/rpc` 和 `/repl` 转给 `operor web`，并把 WebSocket 的 `Origin` 改成 `operor web` 自己的，所以鉴权照常生效。
-- 协议类型：`zig build` 用 comptime 反射从 `src/protocol/` 生成 TypeScript 类型（JSON 的形状按 serde 的规则，`src/web/protocol_ts.zig`），写进 `web/src/lib/protocol.gen.ts` 并提交，不手写。协议改了而前端没跟上，前端就编译不过；CI 检查提交的文件是最新的。
+- 生成的类型和常量：`zig build`（或 `zig build web-types`）用 comptime 反射（共用的 `src/web/ts_emit.zig`，JSON 形状按 serde 的规则）生成两份 TypeScript 并提交，不手写：`src/web/protocol_ts.zig` 从 `src/protocol/` 生成 `web/src/lib/protocol.gen.ts`；`src/web/gateway_ts.zig` 从 `src/web/api.zig`、`src/messages.zig` 和 `build_options` 生成 `web/src/lib/gateway.gen.ts`（网关路径、查询参数、token 规则、程序名、措辞键名联合类型、行级别和 `/api/info`、`/api/files` 的类型）。协议或网关接口改了而前端没跟上，前端就编译不过；CI 检查两份提交的文件都是最新的。
 - 支持近几年的 Chromium、Firefox 和 Safari，深色模式跟随系统。
 
 ## 8.3.9 协议补充

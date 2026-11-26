@@ -61,11 +61,13 @@
 | 路径 | 要求 token | 内容 |
 |---|---|---|
 | `GET /`、`GET /assets/…` | 否 | 页面、脚本和样式，编进 `operor` 可执行文件 |
-| `GET /api/info` | 是 | operor 的版本、协议版本、`operor web` 的工作目录（选文件从这里开始）、面板文件名的后缀（`panel_suffix`，页面用它给面板文件起名），以及各种消息的措辞（8.3.7） |
+| `GET /api/info` | 是 | 程序名（`exe_name`、`daemon_exe_name`）、operor 的版本、协议版本、页面 `hello` 用的客户端名（`client_name`）、版本不一致的提示语（`version_mismatch`）、`operor web` 的工作目录（选文件从这里开始）、面板文件名的后缀（`panel_suffix`，页面用它给面板文件起名），以及各种消息的措辞和行级别（`message_levels`、`diagnostic_levels`，8.3.7） |
 | `GET /api/files?dir=<绝对路径>` | 是 | 目录里的子目录和能读写的文件，目录在前，各自按名字排序，不含隐藏的；每项的 `kind` 是 `recipe` 或 `panel`，目录为 null，页面按它挑出 recipe；加上上一级目录（`parent`，根目录时为 null） |
 | `GET /api/file?path=<绝对路径>` | 是 | 读一个 recipe 或面板文件，最大 1 MiB |
 | `PUT /api/file?path=<绝对路径>` | 是 | 写一个文件：先写临时文件再替换，不会留下写了一半的文件；替换的文件保留原来的权限 |
 | `GET /rpc?token=<token>` | 是 | WebSocket，转发给 operord |
 | `GET /repl?token=<token>` | 是 | WebSocket，网关运行的 REPL（8.3.6）：页面发终端的按键，网关发回 REPL 画的内容 |
+
+上述 HTTP 和 WebSocket 的路径、查询参数、token 格式（长度、`#token=`、`Bearer `）以及 `/api/info`、`/api/files` 的 JSON 结构统一定义在 `src/web/api.zig`，由 `src/web/gateway_ts.zig` 生成 `web/src/lib/gateway.gen.ts`（8.3.8），网关用 `serde` 序列化，页面直接引用生成出来的类型和常量。
 
 浏览器的文件选择框只给文件内容、不给路径，也不能写回文件，而 `run.start` 要的是绝对路径（5.5），所以文件由网关读写。能读写的只有 YAML 的 recipe 和面板文件，token 泄露时也读不到用户的其他文件。哪个文件是哪种只在 `src/web/Gateway/files.zig` 的 `kind` 判断：recipe 按 operor 读 recipe 时的规则认 YAML（`doc_parse.detectFormat`：后缀 `.yaml`，不分大小写，`.yml` 它不认）；`operor run` 也能跑 TOML 的 recipe，但编辑器只写 YAML，所以页面不列也不读写它们；面板文件以 `.panel.json` 结尾。列表、读写、拒绝时的 403 文字和 `/api/info` 的后缀都从这里来。路径要做百分号编码。第一版只在本机用，能读写的文件和用户自己的权限一样；开放远程访问时再限制在某个根目录下。

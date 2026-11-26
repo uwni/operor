@@ -1,3 +1,4 @@
+import { daemonExeName, exeName } from "./gateway.gen";
 import { protocolVersion, type HelloResult, type Methods, type Notifications, type RpcError } from "./protocol.gen";
 
 /** Where a connection to operord stands. */
@@ -16,8 +17,8 @@ export class RpcFailure extends Error {
 
 /** The connection was not open, or was lost before the answer came. */
 class Disconnected extends Error {
-  constructor() {
-    super("not connected to operord");
+  constructor(daemonName: string) {
+    super(`not connected to ${daemonName}`);
     this.name = "Disconnected";
   }
 }
@@ -42,6 +43,8 @@ const maxRetryDelay = 10_000;
 export class Rpc {
   readonly #url: string;
   readonly #client: string;
+  readonly #exeName: string;
+  readonly #daemonExeName: string;
   #socket: WebSocket | null = null;
   #nextId = 1;
   readonly #pending = new Map<number, Pending>();
@@ -56,9 +59,11 @@ export class Rpc {
   onState: (state: ConnectionState) => void = () => {};
 
   /** `client` is how operord names this page, e.g. to a run that wants an instrument the page has. */
-  constructor(url: string, client: string) {
+  constructor(url: string, client: string, names: { exeName?: string; daemonExeName?: string } = {}) {
     this.#url = url;
     this.#client = client;
+    this.#exeName = names.exeName ?? exeName;
+    this.#daemonExeName = names.daemonExeName ?? daemonExeName;
   }
 
   connect(): void {
@@ -74,7 +79,7 @@ export class Rpc {
 
   /** Sends a request once the connection is open, and resolves with its result. */
   call<M extends keyof Methods>(method: M, params: Methods[M]["params"]): Promise<Methods[M]["result"]> {
-    if (this.#state.status !== "open") return Promise.reject(new Disconnected());
+    if (this.#state.status !== "open") return Promise.reject(new Disconnected(this.#daemonExeName));
     return this.#send(method, params);
   }
 
@@ -106,7 +111,7 @@ export class Rpc {
     this.#socket = socket;
     socket.onopen = () => void this.#greet();
     socket.onmessage = (event: MessageEvent<string>) => this.#receive(event.data);
-    socket.onclose = (event) => this.#lost(socket, event.reason || "lost the connection to operor web");
+    socket.onclose = (event) => this.#lost(socket, event.reason || `lost the connection to ${this.#exeName} web`);
   }
 
   async #greet(): Promise<void> {
@@ -125,7 +130,7 @@ export class Rpc {
 
   #send<M extends keyof Methods>(method: M, params: Methods[M]["params"]): Promise<Methods[M]["result"]> {
     const socket = this.#socket;
-    if (!socket || socket.readyState !== WebSocket.OPEN) return Promise.reject(new Disconnected());
+    if (!socket || socket.readyState !== WebSocket.OPEN) return Promise.reject(new Disconnected(this.#daemonExeName));
     const id = this.#nextId++;
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve: resolve as (result: unknown) => void, reject });
@@ -156,7 +161,7 @@ export class Rpc {
   #lost(socket: WebSocket, reason: string): void {
     if (socket !== this.#socket) return;
     this.#socket = null;
-    for (const pending of this.#pending.values()) pending.reject(new Disconnected());
+    for (const pending of this.#pending.values()) pending.reject(new Disconnected(this.#daemonExeName));
     this.#pending.clear();
     // A failed hello already said why.
     if (this.#state.status !== "closed") this.#setState({ status: "closed", reason });

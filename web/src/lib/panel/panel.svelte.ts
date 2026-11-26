@@ -3,7 +3,7 @@
 // holds up nothing else on the page, and a session on it that holds the
 // instrument until it is released. Its requests go one at a time, the
 // user's before the periodic reads.
-import { app, token } from "../app.svelte";
+import { info, token } from "../app.svelte";
 import { messageText } from "../events";
 import { joinPath } from "../format";
 import { FileFailure, readFile, rpcUrl, writeFile } from "../gateway";
@@ -90,12 +90,16 @@ export class InstrumentPanel {
     this.adapterName = adapterName;
     this.resource = resource;
     // The page shows panels once it has the gateway's info.
-    this.layoutPath = joinPath(adapterDir, panelFileName(adapterName, app.info!.panel_suffix));
+    this.layoutPath = joinPath(adapterDir, panelFileName(adapterName, info().panel_suffix));
   }
 
   /** Connects, describes the adapter, loads the layout and opens the session. */
   start(): void {
-    const rpc = new Rpc(rpcUrl(token()), `operor web ${app.info?.version ?? ""}`.trim());
+    const gatewayInfo = info();
+    const rpc = new Rpc(rpcUrl(token()), gatewayInfo.client_name, {
+      exeName: gatewayInfo.exe_name,
+      daemonExeName: gatewayInfo.daemon_exe_name,
+    });
     this.#rpc = rpc;
     rpc.onState = (state) => {
       this.connection = state;
@@ -149,7 +153,8 @@ export class InstrumentPanel {
         return true;
       }
       const reason = result.events.find((event) => event.type === "diagnostic");
-      this.problem = `${this.adapterName} is not an adapter operord can use${reason?.type === "diagnostic" ? `: ${messageText(reason.data.item.message, app.info?.diagnostics ?? {})}` : ""}.`;
+      const gatewayInfo = info();
+      this.problem = `${this.adapterName} is not an adapter ${gatewayInfo.daemon_exe_name} can use${reason?.type === "diagnostic" ? `: ${messageText(reason.data.item.message, gatewayInfo.diagnostics)}` : ""}.`;
     } catch (error) {
       this.problem = failureText(error);
     }
@@ -390,5 +395,5 @@ function failureText(error: unknown): string {
   if (diagnostic?.type !== "diagnostic") return error.message;
   const item = diagnostic.data.item;
   const argument = item.context?.argument_name;
-  return `${messageText(item.message, app.info?.diagnostics ?? {})}${argument ? ` (${argument})` : ""}`;
+  return `${messageText(item.message, info().diagnostics)}${argument ? ` (${argument})` : ""}`;
 }

@@ -38,6 +38,13 @@ pub fn build(b: *std.Build) !void {
         },
     });
 
+    // Wording tables, placeholder validation and log line levels shared by the
+    // CLI and the web UI.
+    const messages_mod = b.addModule("messages", .{
+        .root_source_file = b.path("src/messages.zig"),
+        .target = target,
+    });
+
     const operor_mod = b.addModule("operor", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
@@ -45,6 +52,7 @@ pub fn build(b: *std.Build) !void {
         .imports = &.{
             .{ .name = "serde", .module = serde },
             .{ .name = "protocol", .module = protocol_mod },
+            .{ .name = "messages", .module = messages_mod },
         },
     });
     operor_mod.addIncludePath(b.path("include/"));
@@ -76,8 +84,9 @@ pub fn build(b: *std.Build) !void {
     // with npm and embedded in operor, which serves it with `operor web`.
     const web_ui = b.option(bool, "web", "Build the web UI into operor; needs Node.js and npm (default: true)") orelse true;
 
-    // The protocol's types for the page, generated from src/protocol/. They
-    // stay in the source tree, where editors and `npm run dev` see them.
+    // The protocol and gateway types for the page, generated from src/protocol/,
+    // src/web/api.zig and src/messages.zig. They stay in the source tree, where
+    // editors and `npm run dev` see them.
     const host_protocol_mod = b.createModule(.{
         .root_source_file = b.path("src/protocol/root.zig"),
         .target = b.graph.host,
@@ -85,6 +94,10 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "serde", .module = b.dependency("serde", .{ .target = b.graph.host }).module("serde") },
             .{ .name = "known_folders", .module = b.dependency("known_folders", .{ .target = b.graph.host }).module("known-folders") },
         },
+    });
+    const host_messages_mod = b.createModule(.{
+        .root_source_file = b.path("src/messages.zig"),
+        .target = b.graph.host,
     });
     const protocol_ts = b.addExecutable(.{
         .name = "protocol-ts",
@@ -94,9 +107,20 @@ pub fn build(b: *std.Build) !void {
             .imports = &.{.{ .name = "protocol", .module = host_protocol_mod }},
         }),
     });
+    const gateway_ts_mod = b.createModule(.{
+        .root_source_file = b.path("src/web/gateway_ts.zig"),
+        .target = b.graph.host,
+        .imports = &.{.{ .name = "messages", .module = host_messages_mod }},
+    });
+    gateway_ts_mod.addOptions("build_options", build_options);
+    const gateway_ts = b.addExecutable(.{
+        .name = "gateway-ts",
+        .root_module = gateway_ts_mod,
+    });
     const update_web_types = b.addUpdateSourceFiles();
     update_web_types.addCopyFileToSource(b.addRunArtifact(protocol_ts).captureStdOut(.{}), "web/src/lib/protocol.gen.ts");
-    b.step("web-types", "Generate web/src/lib/protocol.gen.ts from src/protocol/").dependOn(&update_web_types.step);
+    update_web_types.addCopyFileToSource(b.addRunArtifact(gateway_ts).captureStdOut(.{}), "web/src/lib/gateway.gen.ts");
+    b.step("web-types", "Generate web/src/lib/protocol.gen.ts and gateway.gen.ts").dependOn(&update_web_types.step);
 
     const exe_options: ExeModuleOptions = .{
         .target = target,
@@ -156,7 +180,7 @@ pub fn build(b: *std.Build) !void {
 
     // The CLI's tests do not need the page, so they run without Node.js.
     const exe_test_module = exeModule(b, exe_options, webAssets(b, operor_mod, null));
-    const test_modules = [_]*std.Build.Module{ protocol_mod, operor_mod, exe_test_module, daemon_exe.root_module };
+    const test_modules = [_]*std.Build.Module{ protocol_mod, messages_mod, operor_mod, exe_test_module, daemon_exe.root_module };
     // src/reach_test.zig checks that these modules' root files reach every
     // file with tests under src/. It is one of the CLI's tests, whose module
     // only the tests build.

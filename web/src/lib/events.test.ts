@@ -6,22 +6,26 @@ import eventLines from "../../../src/executor/event_lines.json?raw";
 import runMessages from "../../../src/run_messages.zon?raw";
 import { fill, logLines, messageText, type Texts } from "./events";
 import { FrameSeries, toNumber } from "./frames";
+import { diagnosticLevels, messageLevels, type DiagnosticLineKey, type DiagnosticMessageKey, type LineLevel, type RunMessageKey } from "./gateway.gen";
 import type { Event } from "./protocol.gen";
 
 /** The strings of a .zon table by name, as /api/info serves them. */
-function zonTable(source: string): Record<string, string> {
+function zonTable<K extends string>(source: string): Record<K, string> {
   const table: Record<string, string> = {};
   for (const [, name, text] of source.matchAll(/^\s*\.(\w+) = ("(?:[^"\\]|\\.)*"),$/gm)) table[name!] = JSON.parse(text!) as string;
-  return table;
+  return table as Record<K, string>;
 }
 
-// The tables as /api/info serves them. What instrument errors mean is a Zig
-// struct (`InstrumentSession.error_descriptions`), which this test cannot
-// read, so the one entry the events below need is copied.
+// The tables as /api/info serves them. Line levels come from the Zig-generated
+// `messageLevels` and `diagnosticLevels` (computed by `messages.lineLevel`).
+// What instrument errors mean is a Zig struct (`InstrumentSession.error_descriptions`),
+// which this test cannot read, so the one entry the events below need is copied.
 const texts: Texts = {
-  diagnostics: zonTable(diagnosticMessages),
-  diagnostic_line: zonTable(diagnosticLine),
-  messages: zonTable(runMessages),
+  diagnostics: zonTable<DiagnosticMessageKey>(diagnosticMessages),
+  diagnostic_line: zonTable<DiagnosticLineKey>(diagnosticLine),
+  diagnostic_levels: diagnosticLevels,
+  messages: zonTable<RunMessageKey>(runMessages),
+  message_levels: messageLevels,
   instrument_errors: { InstrumentLocked: "another program or VISA session is using it" },
 };
 
@@ -29,6 +33,13 @@ describe("formats", () => {
   it("are filled from the event's fields", () => {
     expect(fill("{[a]s} and {[b]d}", { a: "x", b: 2 })).toBe("x and 2");
     expect(fill("closing '}}' or '{{'", {})).toBe("closing '}' or '{'");
+    // Unsupported std.fmt modifiers are rejected at comptime in Zig (`src/messages.zig`)
+    // and intentionally left unfilled here.
+    expect(fill("{[count]d:>3}", { count: 7 })).toBe("{[count]d:>3}");
+  });
+
+  it("have generated line levels for every key of run_messages.zon", () => {
+    expect(Object.keys(texts.messages).sort()).toEqual(Object.keys(messageLevels).sort());
   });
 });
 
@@ -40,19 +51,20 @@ describe("diagnostics", () => {
 });
 
 describe("events", () => {
-  it("print the lines operor run prints for them", () => {
-    // src/executor/TextRenderer.zig prints the same events and expects the same lines.
-    const cases = JSON.parse(eventLines) as { event: Event; lines: string[] }[];
+  it("print the same lines and levels operor run prints for them", () => {
+    // src/executor/TextRenderer.zig prints the same events and expects the same lines and levels.
+    const cases = JSON.parse(eventLines) as { event: Event; lines: string[]; levels: LineLevel[] }[];
     expect(cases.map(({ event }) => logLines(event, texts).map((line) => line.text))).toEqual(cases.map(({ lines }) => lines));
+    expect(cases.map(({ event }) => logLines(event, texts).map((line) => line.level))).toEqual(cases.map(({ levels }) => levels));
   });
 
-  it("show what kind of line each is", () => {
-    const levels = (event: Event) => logLines(event, texts).map((line) => line.level);
-    expect(levels({ type: "dry_run", data: { adapter: "psu.yaml", command: "VOLT 5" } })).toEqual(["dry-run"]);
-    expect(levels({ type: "warning", data: { kind: "buffer_usage_high", percent: 92 } })).toEqual(["warning", "info"]);
-    expect(levels({ type: "setup_error", data: { kind: "data_file_exists", path: "/data/s.csv" } })).toEqual(["error"]);
-    expect(levels({ type: "diagnostic", data: { file_path: "r.yaml", item: { severity: "warning", message: { kind: "duplicate_record_column", column: "v" } } } })).toEqual(["warning"]);
-    expect(levels({ type: "state", data: { status: "failed", err: null } })).toEqual(["error"]);
+  it("color lines from Zig-owned message_levels rather than event kinds", () => {
+    const custom: Texts = {
+      ...texts,
+      message_levels: { ...texts.message_levels, task: "warning", buffer_usage_high: "error" },
+    };
+    expect(logLines({ type: "task", data: { index: 0, name: "t" } }, custom)[0]?.level).toBe("warning");
+    expect(logLines({ type: "warning", data: { kind: "buffer_usage_high", percent: 90 } }, custom).map((line) => line.level)).toEqual(["error", "info"]);
   });
 
   it("note the states a run passes through, which operor run leaves out", () => {

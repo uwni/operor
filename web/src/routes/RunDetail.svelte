@@ -1,7 +1,7 @@
 <script lang="ts">
   import Plot from "../components/Plot.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
-  import { app, hasEnded, removeRun, rpc, stopRun } from "../lib/app.svelte";
+  import { app, hasEnded, info, removeRun, rpc, stopRun } from "../lib/app.svelte";
   import { logLines, type LogLine, type Texts } from "../lib/events";
   import { dataString, saveFile } from "../lib/files";
   import { baseName, dateTime, duration, ordinal } from "../lib/format";
@@ -36,8 +36,7 @@
   const fetched = new Map<string, Data>();
   /** The next event to ask for when subscribing (again). */
   let nextSeq = 1;
-  const noTexts: Texts = { diagnostics: {}, diagnostic_line: {}, messages: {}, instrument_errors: {} };
-  const texts: Texts = $derived(app.info ?? noTexts);
+  const texts: Texts = $derived(info());
 
   $effect(() => {
     const connection = rpc();
@@ -374,7 +373,7 @@
     color: var(--err);
   }
 
-  .line.dry-run {
+  .line.dry_run {
     color: var(--dry);
   }
 

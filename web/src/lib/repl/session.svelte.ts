@@ -4,6 +4,7 @@
 // does on a terminal, so the page passes keys one way and what the REPL
 // draws the other.
 import type { Terminal } from "@xterm/xterm";
+import { exeName } from "../gateway.gen";
 
 type ReplState =
   | { status: "connecting" }
@@ -24,6 +25,7 @@ export class Repl {
   constructor(
     readonly terminal: ReplTerminal,
     readonly connect: () => WebSocket,
+    readonly gatewayExeName: string = exeName,
   ) {
     terminal.onData((keys) => {
       if (this.state.status === "open") this.#socket?.send(keys);
@@ -52,7 +54,7 @@ export class Repl {
         if (this.terminal.buffer.active.cursorX > 0) this.terminal.write("\r\n");
       });
       // 1000: the REPL ended, as it does after `quit`.
-      const reason = event.code === 1000 ? null : event.reason || "the connection to operor web broke";
+      const reason = event.code === 1000 ? null : event.reason || `the connection to ${this.gatewayExeName} web broke`;
       this.state = { status: "ended", reason };
     };
   }

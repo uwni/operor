@@ -29,6 +29,8 @@ const TestGateway = struct {
         try self.gateway.init(t.serverAllocator(), self.io, .{
             .assets = &assets,
             .operord = .{ .context = self, .connectFn = connectOperord },
+            .exe_name = "operor",
+            .daemon_exe_name = "operord",
             .version = "test",
             .cwd = "/",
         });
@@ -126,7 +128,8 @@ test "the page and the API answer only to their own host, and the API only with 
     defer gpa.free(info);
     try std.testing.expect(std.mem.startsWith(u8, info, "HTTP/1.1 200"));
     // The page names panel files with the suffix the gateway lists and reads them by.
-    try std.testing.expect(std.mem.indexOf(u8, info, "\"protocol\":2,\"cwd\":\"/\",\"panel_suffix\":\"" ++ files.panel_suffix ++ "\",\"diagnostics\":{\"file_not_found\":\"file not found\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, info, "\"protocol\":2,") != null);
+    try std.testing.expect(std.mem.indexOf(u8, info, "\"cwd\":\"/\",\"panel_suffix\":\"" ++ files.panel_suffix ++ "\",\"diagnostics\":{\"file_not_found\":\"file not found\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, info, "\"InstrumentLocked\":\"another program or VISA session is using it\"") != null);
     // The words of a diagnostic's line around its message.
     try std.testing.expect(std.mem.indexOf(u8, info, "\"diagnostic_line\":{\"fatal\":\"error: '{[file]s}'\"") != null);

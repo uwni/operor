@@ -1,5 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
+const messages = @import("messages");
 const is_windows = builtin.target.os.tag == .windows;
 const posix = std.posix;
 
@@ -54,48 +55,21 @@ pub fn styledText(comptime text: []const u8, comptime attrs: anytype) []const u8
     return comptime attrPrefix(attrs) ++ text ++ reset;
 }
 
-/// Wrap each real std.fmt placeholder in ANSI attributes at comptime.
-/// Escaped braces (`{{` and `}}`) remain escaped for std.fmt to unescape.
+/// Wrap each real wording placeholder in ANSI attributes at comptime.
+/// Uses `messages.TemplateIterator` so placeholder syntax is parsed one way;
+/// escaped braces (`{{` and `}}`) remain escaped for `std.fmt` to unescape.
 pub fn styledPlaceholders(comptime fmt: []const u8, comptime attrs: anytype) []const u8 {
     const prefix = comptime attrPrefix(attrs);
     var out: []const u8 = "";
-    var i: usize = 0;
+    var it: messages.TemplateIterator = .{ .fmt = fmt };
 
     @setEvalBranchQuota(@as(comptime_int, fmt.len) * 1000);
-    while (true) {
-        const literal_start = i;
-        while (i < fmt.len) : (i += 1) {
-            switch (fmt[i]) {
-                '{', '}' => break,
-                else => {},
-            }
-        }
-
-        out = out ++ fmt[literal_start..i];
-        if (i >= fmt.len) break;
-
-        const brace = fmt[i];
-        if (i + 1 < fmt.len and fmt[i + 1] == brace) {
-            out = out ++ fmt[i .. i + 2];
-            i += 2;
-            continue;
-        }
-
-        if (brace == '}') {
-            @compileError("missing opening {");
-        }
-
-        i += 1;
-        const placeholder_start = i;
-        while (i < fmt.len and fmt[i] != '}') : (i += 1) {}
-        if (i >= fmt.len) {
-            @compileError("missing closing }");
-        }
-
-        const placeholder = fmt[placeholder_start..i].*;
-        _ = std.fmt.Placeholder.parse(&placeholder);
-        out = out ++ prefix ++ "{" ++ fmt[placeholder_start..i] ++ "}" ++ reset;
-        i += 1;
+    while (it.next() catch |err| @compileError("invalid wording format \"" ++ fmt ++ "\": " ++ @errorName(err))) |token| {
+        out = out ++ switch (token) {
+            .literal => |text| text,
+            .escaped_brace => |raw| raw,
+            .placeholder => |p| prefix ++ p.raw ++ reset,
+        };
     }
 
     return out;
@@ -106,12 +80,37 @@ pub const error_prefix = styledText("error: ", .{.red});
 /// Styled prefix for warnings.
 pub const warning_prefix = styledText("warning: ", .{.yellow});
 
+/// ANSI color for a log line's leading tag or severity prefix.
+pub fn levelAttr(level: messages.LineLevel) Attr {
+    return switch (level) {
+        .info => .aqua,
+        .dry_run => .fuchsia,
+        .warning => .yellow,
+        .@"error" => .red,
+    };
+}
+
+/// `text` with its leading tag or severity prefix (`[WARN]`, `[ERROR]`,
+/// `[dry-run]`, `[PLAN]`, `error: `, `warning: `, ...) colored by
+/// `messages.lineLevel`.
+pub fn styledLeadingTag(comptime text: []const u8) []const u8 {
+    comptime {
+        @setEvalBranchQuota(10_000);
+        const tag = messages.leadingTag(text);
+        if (tag.len == 0) return text;
+        return styledText(tag, .{levelAttr(messages.levelForTag(tag))}) ++ text[tag.len..];
+    }
+}
+
 /// `text` with a leading "error: " or "warning: " styled as `error_prefix`
 /// or `warning_prefix`, as the wording tables (src/*.zon) write them.
 pub fn styledSeverity(comptime text: []const u8) []const u8 {
     comptime {
-        if (std.mem.startsWith(u8, text, "error: ")) return error_prefix ++ text["error: ".len..];
-        if (std.mem.startsWith(u8, text, "warning: ")) return warning_prefix ++ text["warning: ".len..];
+        @setEvalBranchQuota(10_000);
+        const tag = messages.leadingTag(text);
+        if (std.mem.eql(u8, tag, "error: ") or std.mem.eql(u8, tag, "warning: ")) {
+            return styledText(tag, .{levelAttr(messages.levelForTag(tag))}) ++ text[tag.len..];
+        }
         return text;
     }
 }
@@ -400,4 +399,23 @@ test "keys are read from the bytes a terminal sends" {
     // An ESC that nothing follows is the Esc key.
     var esc: std.Io.Reader = .fixed("\x1b");
     try std.testing.expectEqualDeep(@as(?Event, .{ .key = .{ .code = .esc } }), try readKey(&esc));
+}
+
+test "styledPlaceholders wraps named placeholders via shared parser and preserves escaped braces" {
+    try std.testing.expectEqualStrings(
+        "var '\x1b[4m{[variable]s}\x1b[0m' at \x1b[4m{[index]d}\x1b[0m ({{run}})",
+        comptime styledPlaceholders("var '{[variable]s}' at {[index]d} ({{run}})", .{.underline}),
+    );
+    try std.testing.expectEqualStrings(
+        comptime styledText("[WARN]", .{.yellow}) ++ " low",
+        comptime styledLeadingTag("[WARN] low"),
+    );
+    try std.testing.expectEqualStrings(
+        comptime styledText("[dry-run]", .{.fuchsia}) ++ " cmd",
+        comptime styledLeadingTag("[dry-run] cmd"),
+    );
+    try std.testing.expectEqualStrings(
+        error_prefix ++ "bad",
+        comptime styledLeadingTag("error: bad"),
+    );
 }

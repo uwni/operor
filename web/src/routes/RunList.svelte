@@ -1,6 +1,6 @@
 <script lang="ts">
   import StatusBadge from "../components/StatusBadge.svelte";
-  import { app, hasEnded, removeRun, stopRun } from "../lib/app.svelte";
+  import { app, hasEnded, info, removeRun, stopRun } from "../lib/app.svelte";
   import { baseName, dateTime, duration } from "../lib/format";
   import type { RunInfo } from "../lib/protocol.gen";
   import { href } from "../lib/route.svelte";
@@ -33,10 +33,10 @@
 {/if}
 
 {#if app.runsProblem}
-  <p class="problem">operord did not list the runs: {app.runsProblem}</p>
+  <p class="problem">{info().daemon_exe_name} did not list the runs: {app.runsProblem}</p>
 {:else if runs.length === 0}
   <p class="muted">
-    No runs yet. Runs started with <code>operor submit -d &lt;adapters&gt; &lt;recipe&gt;</code> show up here.
+    No runs yet. Runs started with <code>{info().exe_name} submit -d &lt;adapters&gt; &lt;recipe&gt;</code> show up here.
   </p>
 {:else}
   <table>

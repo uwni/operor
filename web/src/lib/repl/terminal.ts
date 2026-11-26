@@ -4,7 +4,7 @@
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
-import { token } from "../app.svelte";
+import { info, token } from "../app.svelte";
 import { replUrl } from "../gateway";
 import { Repl } from "./session.svelte";
 
@@ -110,7 +110,7 @@ export function pageRepl(): { repl: Repl; view: TerminalView } {
   if (page === null) {
     const view = new TerminalView();
     const url = replUrl(token());
-    const repl = new Repl(view.terminal, () => new WebSocket(url));
+    const repl = new Repl(view.terminal, () => new WebSocket(url), info().exe_name);
     repl.start();
     page = { repl, view };
   }

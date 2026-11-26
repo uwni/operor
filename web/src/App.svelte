@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import ConnectionStatus from "./components/ConnectionStatus.svelte";
   import { app, start } from "./lib/app.svelte";
+  import { exeName, tokenFragment } from "./lib/gateway.gen";
   import { route } from "./lib/route.svelte";
   import Editor from "./routes/Editor.svelte";
   import Instruments from "./routes/Instruments.svelte";
@@ -11,13 +12,15 @@
   import Repl from "./routes/Repl.svelte";
   import RunList from "./routes/RunList.svelte";
 
+  const program = $derived(app.info?.exe_name ?? exeName);
+
   onMount(() => {
     void start();
   });
 </script>
 
 <header>
-  <a class="brand" href="#/">operor</a>
+  <a class="brand" href="#/">{program}</a>
   <nav>
     <a href="#/" class:active={route.current.name === "runs" || route.current.name === "run"}>Runs</a>
     <a href="#/recipes" class:active={route.current.name === "recipes" || route.current.name === "recipe"}>Recipes</a>
@@ -32,14 +35,14 @@
     <section class="panel problem">
       <h2>{app.problem === "no-token" ? "This page needs its token" : "The token is not valid any more"}</h2>
       <p>
-        Open the address that <code>operor web</code> printed in its terminal; it ends with <code>#token=…</code>.
-        Every start of <code>operor web</code> makes a new token.
+        Open the address that <code>{program} web</code> printed in its terminal; it ends with <code>{tokenFragment}…</code>.
+        Every start of <code>{program} web</code> makes a new token.
       </p>
     </section>
   {:else if app.problem === "no-gateway"}
     <section class="panel problem">
-      <h2>operor web is not running</h2>
-      <p>Start it with <code>operor web</code> and open the address it prints.</p>
+      <h2>{program} web is not running</h2>
+      <p>Start it with <code>{program} web</code> and open the address it prints.</p>
     </section>
   {:else if app.info === null}
     <p class="muted">Connecting…</p>

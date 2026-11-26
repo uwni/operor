@@ -59,6 +59,8 @@ pub fn handle(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.En
         .port = res.args.port orelse 0,
         .assets = &web_assets.assets,
         .operord = .{ .context = &connector, .connectFn = Connector.connect },
+        .exe_name = args_mod.exe_name,
+        .daemon_exe_name = args_mod.daemon_exe_name,
         .version = args_mod.version,
         .cwd = cwd,
     });

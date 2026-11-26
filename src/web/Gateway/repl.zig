@@ -8,6 +8,7 @@
 //! connection, so they close with the WebSocket.
 const std = @import("std");
 const protocol = @import("protocol");
+const api = @import("../api.zig");
 const Gateway = @import("../Gateway.zig");
 const websocket = @import("../websocket.zig");
 const repl = @import("../../repl.zig");
@@ -32,11 +33,12 @@ pub fn run(gateway: *Gateway, socket: *websocket.Socket, stream: std.Io.net.Stre
     defer terminal.deinit();
     var backend: repl.RemoteBackend = .{ .gpa = gpa, .client = &client };
     repl.run(gpa, &backend, null, &terminal.input, &terminal.output, .{ .stream = &terminal.input }) catch |err| {
+        var reason_buffer: [123]u8 = undefined;
         const code: websocket.CloseCode, const reason: []const u8 = switch (err) {
             error.ReadFailed => return socket.closeFor(terminal.receive_error.?, max_message_len),
             // The WebSocket is gone, or `operor web` is stopping.
             error.WriteFailed, error.Canceled => return,
-            error.Disconnected => .{ .going_away, "lost the connection to operord" },
+            error.Disconnected => .{ .going_away, lostConnectionReason(&reason_buffer, gateway.options.daemon_exe_name) },
             error.OutOfMemory => .{ .internal_error, "out of memory" },
             else => |e| .{ .internal_error, @errorName(e) },
         };
@@ -46,17 +48,22 @@ pub fn run(gateway: *Gateway, socket: *websocket.Socket, stream: std.Io.net.Stre
     socket.close(.normal, "the REPL ended") catch {};
 }
 
+fn lostConnectionReason(buffer: *[123]u8, daemon_exe_name: []const u8) []const u8 {
+    return std.fmt.bufPrint(buffer, "lost the connection to {s}", .{daemon_exe_name}) catch buffer;
+}
+
 /// Says hello to operord, as the page does on its own connection. When
 /// operord refuses, says why to the page and returns false.
 fn hello(gateway: *Gateway, client: *protocol.Client, socket: *websocket.Socket) bool {
     var arena_state: std.heap.ArenaAllocator = .init(gateway.gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
+    var reason_buffer: [123]u8 = undefined;
     const refusal: []const u8 = refusal: {
-        const name = arena.print("operor web REPL {s}", .{gateway.options.version}) catch break :refusal "out of memory";
+        const name = api.replClientName(arena, gateway.options.exe_name, gateway.options.version) catch break :refusal "out of memory";
         const reply = client.call(arena, .hello, .{ .protocol = protocol.api.version, .client = name }) catch |err| switch (err) {
             error.OutOfMemory => break :refusal "out of memory",
-            else => break :refusal "lost the connection to operord",
+            else => break :refusal lostConnectionReason(&reason_buffer, gateway.options.daemon_exe_name),
         };
         switch (reply) {
             .result => return true,

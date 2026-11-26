@@ -1,6 +1,7 @@
 <!-- The REPL of `operor repl`, which `operor web` runs: its commands, in a
      terminal that edits the lines and goes through those typed before. -->
 <script lang="ts">
+  import { info } from "../lib/app.svelte";
   import { pageRepl } from "../lib/repl/terminal";
 
   const { repl, view } = pageRepl();
@@ -14,7 +15,7 @@
 <section class="repl">
   <div class="heading">
     <h2>REPL</h2>
-    <span class="muted">The commands of <code>operor repl</code>; <code>help</code> lists them.</span>
+    <span class="muted">The commands of <code>{info().exe_name} repl</code>; <code>help</code> lists them.</span>
     <button onclick={() => view.terminal.clear()} title="Ctrl+L while typing">Clear</button>
   </div>
   <div class="terminal" {@attach (host) => view.attach(host)}></div>

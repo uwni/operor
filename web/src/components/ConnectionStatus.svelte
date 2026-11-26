@@ -1,12 +1,15 @@
 <script lang="ts">
   import { app } from "../lib/app.svelte";
+  import { fill } from "../lib/events";
+  import { daemonExeName } from "../lib/gateway.gen";
 
   const connection = $derived(app.connection);
+  const daemon = $derived(app.info?.daemon_exe_name ?? daemonExeName);
   // operor and operord are released together; an operord left running from
   // an older install still answers, but may lack what this page uses.
   const mismatch = $derived(
     connection.status === "open" && app.info !== null && connection.operord.version !== app.info.version
-      ? `operord ${connection.operord.version} is running, but this page is from operor ${app.info.version}. Stop it with 'operor daemon stop' when no run is in progress.`
+      ? fill(app.info.version_mismatch, { daemon_version: connection.operord.version })
       : null,
   );
 </script>
@@ -16,7 +19,7 @@
     <!-- The page says why it does not connect. -->
   {:else if connection.status === "open"}
     <span class="dot ok"></span>
-    operord {connection.operord.version} (pid {connection.operord.pid})
+    {daemon} {connection.operord.version} (pid {connection.operord.pid})
     {#if mismatch}<span class="warn">version differs</span>{/if}
   {:else if connection.status === "connecting"}
     <span class="dot"></span> connecting…

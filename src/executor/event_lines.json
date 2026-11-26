@@ -1,72 +1,88 @@
 [
   {
     "event": { "type": "plan", "data": { "expected_iterations": 3, "data_file": "/data/sweep-1.csv" } },
-    "lines": ["[PLAN] Expected iterations: 3", "[PLAN] Data file: /data/sweep-1.csv"]
+    "lines": ["[PLAN] Expected iterations: 3", "[PLAN] Data file: /data/sweep-1.csv"],
+    "levels": ["info", "info"]
   },
   {
     "event": { "type": "plan", "data": { "expected_iterations": null, "data_file": null } },
-    "lines": ["[PLAN] Expected iterations: Unknown (running until manual stop or time limit)"]
+    "lines": ["[PLAN] Expected iterations: Unknown (running until manual stop or time limit)"],
+    "levels": ["info"]
   },
-  { "event": { "type": "task", "data": { "index": 1, "name": "sweep" } }, "lines": ["[task] sweep"] },
-  { "event": { "type": "dry_run", "data": { "adapter": "psu.yaml", "command": "VOLT 5,(@1,2)" } }, "lines": ["[dry-run] psu.yaml -> VOLT 5,(@1,2)"] },
-  { "event": { "type": "live", "data": { "task_index": 0, "task_name": "sweep", "values": [{ "name": "v", "value": "1.5" }] } }, "lines": [] },
+  { "event": { "type": "task", "data": { "index": 1, "name": "sweep" } }, "lines": ["[task] sweep"], "levels": ["info"] },
+  { "event": { "type": "dry_run", "data": { "adapter": "psu.yaml", "command": "VOLT 5,(@1,2)" } }, "lines": ["[dry-run] psu.yaml -> VOLT 5,(@1,2)"], "levels": ["dry_run"] },
+  { "event": { "type": "live", "data": { "task_index": 0, "task_name": "sweep", "values": [{ "name": "v", "value": "1.5" }] } }, "lines": [], "levels": [] },
   {
     "event": { "type": "warning", "data": { "kind": "buffer_usage_high", "percent": 92 } },
-    "lines": ["[WARN] buffer usage high: 92%", "[HINT] increase buffer size or reduce sampling rate"]
+    "lines": ["[WARN] buffer usage high: 92%", "[HINT] increase buffer size or reduce sampling rate"],
+    "levels": ["warning", "info"]
   },
   {
     "event": { "type": "warning", "data": { "kind": "frame_buffer_overflows", "count": 3 } },
-    "lines": ["[WARN] frame buffer overflows: 3", "[HINT] increase buffer size or reduce sampling rate"]
+    "lines": ["[WARN] frame buffer overflows: 3", "[HINT] increase buffer size or reduce sampling rate"],
+    "levels": ["warning", "info"]
   },
-  { "event": { "type": "warning", "data": { "kind": "frame_buffer_full" } }, "lines": ["[WARN] frame buffer overflow; stopping run"] },
-  { "event": { "type": "warning", "data": { "kind": "dropped_events", "count": 7 } }, "lines": ["[WARN] dropped log messages: 7"] },
+  { "event": { "type": "warning", "data": { "kind": "frame_buffer_full" } }, "lines": ["[WARN] frame buffer overflow; stopping run"], "levels": ["warning"] },
+  { "event": { "type": "warning", "data": { "kind": "dropped_events", "count": 7 } }, "lines": ["[WARN] dropped log messages: 7"], "levels": ["warning"] },
   {
     "event": { "type": "setup_error", "data": { "kind": "adapter_dir", "path": "/a", "err": "FileNotFound" } },
-    "lines": ["error: cannot open adapter directory '/a': FileNotFound"]
+    "lines": ["error: cannot open adapter directory '/a': FileNotFound"],
+    "levels": ["error"]
   },
   {
     "event": { "type": "setup_error", "data": { "kind": "visa_library", "path": "/opt/visa.so", "symbol": "viOpen" } },
-    "lines": ["error: VISA library found but symbol 'viOpen' is missing. Try reinstalling your VISA implementation."]
+    "lines": ["error: VISA library found but symbol 'viOpen' is missing. Try reinstalling your VISA implementation."],
+    "levels": ["error"]
   },
   {
     "event": { "type": "setup_error", "data": { "kind": "visa_library", "path": "/opt/visa.so", "symbol": null } },
-    "lines": ["error: VISA library not found at '/opt/visa.so'."]
+    "lines": ["error: VISA library not found at '/opt/visa.so'."],
+    "levels": ["error"]
   },
   {
     "event": { "type": "setup_error", "data": { "kind": "visa_library", "path": null, "symbol": null } },
-    "lines": ["error: VISA library not found. Install a VISA implementation (e.g. NI-VISA, Keysight IO Libraries) or specify the path with --visa-lib."]
+    "lines": ["error: VISA library not found. Install a VISA implementation (e.g. NI-VISA, Keysight IO Libraries) or specify the path with --visa-lib."],
+    "levels": ["error"]
   },
   {
     "event": { "type": "setup_error", "data": { "kind": "instrument_open", "instrument": "psu", "resource": "GPIB0::5::INSTR", "err": "InstrumentLocked" } },
-    "lines": ["error: cannot open instrument 'psu' at 'GPIB0::5::INSTR': another program or VISA session is using it"]
+    "lines": ["error: cannot open instrument 'psu' at 'GPIB0::5::INSTR': another program or VISA session is using it"],
+    "levels": ["error"]
   },
   {
     "event": { "type": "setup_error", "data": { "kind": "instrument_open", "instrument": "psu", "resource": "GPIB0::5::INSTR", "err": "Unexpected" } },
-    "lines": ["error: cannot open instrument 'psu' at 'GPIB0::5::INSTR': Unexpected"]
+    "lines": ["error: cannot open instrument 'psu' at 'GPIB0::5::INSTR': Unexpected"],
+    "levels": ["error"]
   },
   {
     "event": { "type": "setup_error", "data": { "kind": "instrument_in_use", "instrument": "psu", "resource": "GPIB0::5::INSTR", "owner": "run 20261126-101500-1" } },
-    "lines": ["error: cannot use instrument 'psu' at 'GPIB0::5::INSTR': run 20261126-101500-1 is using it"]
+    "lines": ["error: cannot use instrument 'psu' at 'GPIB0::5::INSTR': run 20261126-101500-1 is using it"],
+    "levels": ["error"]
   },
   {
     "event": { "type": "setup_error", "data": { "kind": "data_file_exists", "path": "/data/s.csv" } },
-    "lines": ["error: data file '/data/s.csv' already exists. Delete it, or put {run} in the recipe's file_path to give each run a file of its own."]
+    "lines": ["error: data file '/data/s.csv' already exists. Delete it, or put {run} in the recipe's file_path to give each run a file of its own."],
+    "levels": ["error"]
   },
   {
     "event": { "type": "setup_error", "data": { "kind": "data_file", "path": "/data/s.csv", "err": "AccessDenied" } },
-    "lines": ["error: cannot create data file '/data/s.csv': AccessDenied"]
+    "lines": ["error: cannot create data file '/data/s.csv': AccessDenied"],
+    "levels": ["error"]
   },
   {
     "event": { "type": "diagnostic", "data": { "file_path": "r.yaml", "item": { "severity": "fatal", "source_kind": "recipe_document", "message": { "kind": "file_not_found" } } } },
-    "lines": ["error: 'r.yaml': file not found"]
+    "lines": ["error: 'r.yaml': file not found"],
+    "levels": ["error"]
   },
   {
     "event": { "type": "diagnostic", "data": { "file_path": "r.yaml", "item": { "severity": "warning", "message": { "kind": "duplicate_record_column", "column": "v" } } } },
-    "lines": ["warning: 'r.yaml': pipeline record lists duplicate column 'v'"]
+    "lines": ["warning: 'r.yaml': pipeline record lists duplicate column 'v'"],
+    "levels": ["warning"]
   },
   {
     "event": { "type": "diagnostic", "data": { "file_path": "r.yaml", "item": { "severity": "fatal", "context": { "task_idx": 1 }, "message": { "kind": "cross_join_with_while" } } } },
-    "lines": ["error: 'r.yaml' at task 2: a task with 'cross_join' cannot also have 'while'"]
+    "lines": ["error: 'r.yaml' at task 2: a task with 'cross_join' cannot also have 'while'"],
+    "levels": ["error"]
   },
   {
     "event": {
@@ -85,7 +101,8 @@
     },
     "lines": [
       "error: 'r.yaml' at task 1 step 2 instrument=psu adapter=psu.yaml command=set_voltage arg=voltage var=reading: invalid argument expression '${v} * 2' at byte 0: variable 'v' is not declared in recipe 'vars' section"
-    ]
+    ],
+    "levels": ["error"]
   },
   {
     "event": {
@@ -102,11 +119,13 @@
         }
       }
     },
-    "lines": ["error: 'parallel_problem.yaml' at task 2 step 3.2 var=out: invalid expression '1 / 0' at byte 0: division by zero"]
+    "lines": ["error: 'parallel_problem.yaml' at task 2 step 3.2 var=out: invalid expression '1 / 0' at byte 0: division by zero"],
+    "levels": ["error"]
   },
   {
     "event": { "type": "diagnostic", "data": { "file_path": "r.yaml", "item": { "severity": "fatal", "context": { "teardown": true }, "message": { "kind": "wrong_type" } } } },
-    "lines": ["error: 'r.yaml' in teardown: invalid configuration value type"]
+    "lines": ["error: 'r.yaml' in teardown: invalid configuration value type"],
+    "levels": ["error"]
   },
   {
     "event": {
@@ -120,7 +139,8 @@
         }
       }
     },
-    "lines": ["error: 'r.yaml' in teardown step 2 instrument=psu adapter=psu.yaml command=off: command not found in adapter: 'psu.off'"]
+    "lines": ["error: 'r.yaml' in teardown step 2 instrument=psu adapter=psu.yaml command=off: command not found in adapter: 'psu.off'"],
+    "levels": ["error"]
   },
   {
     "event": {
@@ -134,7 +154,8 @@
         }
       }
     },
-    "lines": ["error: 'r.yaml' in teardown step 2.1 instrument=dmm command=reset: instrument 'dmm' is not declared in recipe"]
+    "lines": ["error: 'r.yaml' in teardown step 2.1 instrument=dmm command=reset: instrument 'dmm' is not declared in recipe"],
+    "levels": ["error"]
   },
   {
     "event": {
@@ -151,7 +172,8 @@
         }
       }
     },
-    "lines": ["error: 'r.yaml' at task 1 step 1 var=v: invalid expression '${电压} +' at byte 11: expected expression"]
+    "lines": ["error: 'r.yaml' at task 1 step 1 var=v: invalid expression '${电压} +' at byte 11: expected expression"],
+    "levels": ["error"]
   },
   {
     "event": {
@@ -168,7 +190,8 @@
         }
       }
     },
-    "lines": ["error: 'psu.yaml' adapter=psu.yaml command=set: invalid adapter write template '{ch:intt}': template placeholder type 'intt' is not supported"]
+    "lines": ["error: 'psu.yaml' adapter=psu.yaml command=set: invalid adapter write template '{ch:intt}': template placeholder type 'intt' is not supported"],
+    "levels": ["error"]
   },
   {
     "event": {
@@ -184,7 +207,8 @@
         }
       }
     },
-    "lines": ["error: 'psu.yaml' adapter=psu.yaml command=set: invalid adapter write template at byte 5: missing closing '}'"]
+    "lines": ["error: 'psu.yaml' adapter=psu.yaml command=set: invalid adapter write template at byte 5: missing closing '}'"],
+    "levels": ["error"]
   },
   {
     "event": {
@@ -199,13 +223,15 @@
         }
       }
     },
-    "lines": ["error: 'psu.yaml' adapter=psu.yaml: read_termination has 5 bytes, but a termination has at most 4"]
+    "lines": ["error: 'psu.yaml' adapter=psu.yaml: read_termination has 5 bytes, but a termination has at most 4"],
+    "levels": ["error"]
   },
-  { "event": { "type": "run_error", "data": { "kind": "file_sink_write_failed", "err": "NoSpaceLeft" } }, "lines": ["[ERROR] file sink write failed: NoSpaceLeft"] },
-  { "event": { "type": "run_error", "data": { "kind": "teardown_step_failed", "step": 0, "err": "Timeout" } }, "lines": ["[ERROR] teardown step 1 failed: Timeout"] },
+  { "event": { "type": "run_error", "data": { "kind": "file_sink_write_failed", "err": "NoSpaceLeft" } }, "lines": ["[ERROR] file sink write failed: NoSpaceLeft"], "levels": ["error"] },
+  { "event": { "type": "run_error", "data": { "kind": "teardown_step_failed", "step": 0, "err": "Timeout" } }, "lines": ["[ERROR] teardown step 1 failed: Timeout"], "levels": ["error"] },
   {
     "event": { "type": "run_error", "data": { "kind": "teardown_timed_out", "step": 2, "limit_s": 20 } },
-    "lines": ["[ERROR] teardown took longer than 20 s; steps from 3 on did not run"]
+    "lines": ["[ERROR] teardown took longer than 20 s; steps from 3 on did not run"],
+    "levels": ["error"]
   },
   {
     "event": {
@@ -218,7 +244,8 @@
       "[SUMMARY] max buffer usage: 16/64 (25%)",
       "[SUMMARY] current usage ratio: 0/64 (0%)",
       "[SUMMARY] frame buffer overflows: 0"
-    ]
+    ],
+    "levels": ["info", "info", "info", "info", "info"]
   },
   {
     "event": {
@@ -232,10 +259,11 @@
       "[SUMMARY] current usage ratio: 10/64 (15%)",
       "[SUMMARY] frame buffer overflows: 3",
       "[HINT] increase buffer size or reduce sampling rate"
-    ]
+    ],
+    "levels": ["info", "info", "info", "info", "info", "info"]
   },
-  { "event": { "type": "teardown", "data": {} }, "lines": ["[teardown]"] },
-  { "event": { "type": "state", "data": { "status": "stopping", "err": null } }, "lines": [] },
-  { "event": { "type": "state", "data": { "status": "failed", "err": "TeardownFailed" } }, "lines": ["error: the run failed: TeardownFailed"] },
-  { "event": { "type": "state", "data": { "status": "failed", "err": null } }, "lines": ["error: the run failed: unknown error"] }
+  { "event": { "type": "teardown", "data": {} }, "lines": ["[teardown]"], "levels": ["info"] },
+  { "event": { "type": "state", "data": { "status": "stopping", "err": null } }, "lines": [], "levels": [] },
+  { "event": { "type": "state", "data": { "status": "failed", "err": "TeardownFailed" } }, "lines": ["error: the run failed: TeardownFailed"], "levels": ["error"] },
+  { "event": { "type": "state", "data": { "status": "failed", "err": null } }, "lines": ["error: the run failed: unknown error"], "levels": ["error"] }
 ]

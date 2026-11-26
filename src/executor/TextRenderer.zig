@@ -3,13 +3,14 @@
 const TextRenderer = @This();
 
 const std = @import("std");
+const messages_mod = @import("messages");
 const protocol = @import("protocol");
 const tty = @import("../tty.zig");
 const diagnostic = @import("../diagnostic.zig");
 const event = @import("event.zig");
 const InstrumentSession = @import("InstrumentSession.zig");
 /// The wording of every line, shared with the web UI.
-pub const messages = @import("../run_messages.zon");
+pub const messages = messages_mod.run;
 
 const ordinal = protocol.ordinal;
 
@@ -156,24 +157,9 @@ pub fn writeRunFailed(writer: *std.Io.Writer, err: ?[]const u8) !void {
 }
 
 /// `text` as the terminal shows it: its leading tag, "error: " or
-/// "warning: " colored, and a newline.
+/// "warning: " colored by `messages.lineLevel`, and a newline.
 fn line(comptime text: []const u8) []const u8 {
-    comptime {
-        if (text.len > 0 and text[0] == '[') {
-            const end = std.mem.indexOfScalar(u8, text, ']').? + 1;
-            const tag = text[0..end];
-            const styled_tag = if (std.mem.eql(u8, tag, "[dry-run]"))
-                tty.styledText(tag, .{.fuchsia})
-            else if (std.mem.eql(u8, tag, "[WARN]"))
-                tty.styledText(tag, .{.yellow})
-            else if (std.mem.eql(u8, tag, "[ERROR]"))
-                tty.styledText(tag, .{.red})
-            else
-                tty.styledText(tag, .{.aqua});
-            return styled_tag ++ text[end..] ++ "\n";
-        }
-        return tty.styledSeverity(text) ++ "\n";
-    }
+    return comptime tty.styledLeadingTag(text) ++ "\n";
 }
 
 fn writeLive(writer: *std.Io.Writer, live: event.Live) !void {
@@ -187,22 +173,44 @@ fn writeLive(writer: *std.Io.Writer, live: event.Live) !void {
 }
 
 test "prints each event as the web UI does" {
-    // web/src/lib/events.test.ts expects `logLines` to print the same lines
-    // for these events.
+    // web/src/lib/events.test.ts expects `logLines` to produce the same lines
+    // and levels for these events.
     const serde = @import("serde");
     const testing = @import("../testing.zig");
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const Case = struct { event: event.Event, lines: []const []const u8 };
+    const Case = struct {
+        event: event.Event,
+        lines: []const []const u8,
+        levels: []const messages_mod.LineLevel,
+    };
     const cases = try serde.json.fromSlice([]const Case, arena, @embedFile("event_lines.json"));
     for (cases) |case| {
+        try std.testing.expectEqual(case.lines.len, case.levels.len);
         var printed: std.Io.Writer.Allocating = .init(arena);
         try write(&printed.writer, case.event);
         var expected: std.Io.Writer.Allocating = .init(arena);
         for (case.lines) |text| try expected.writer.print("{s}\n", .{text});
         try std.testing.expectEqualStrings(expected.written(), try testing.withoutStyles(arena, printed.written()));
+
+        // Verify each rendered line's leading ANSI color matches the expected LineLevel.
+        var rendered_lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, printed.written(), "\n"), '\n');
+        for (case.levels) |expected_level| {
+            const styled_line = rendered_lines.next().?;
+            const detected = levelFromAnsi(styled_line) orelse return error.TestUnexpectedResult;
+            try std.testing.expectEqual(expected_level, detected);
+        }
+        if (case.levels.len == 0) try std.testing.expectEqual(@as(usize, 0), printed.written().len);
     }
+}
+
+fn levelFromAnsi(styled_line: []const u8) ?messages_mod.LineLevel {
+    inline for (comptime std.meta.fieldNames(messages_mod.LineLevel)) |name| {
+        const level = @field(messages_mod.LineLevel, name);
+        if (std.mem.startsWith(u8, styled_line, comptime tty.attrPrefix(.{tty.levelAttr(level)}))) return level;
+    }
+    return null;
 }
 
 test "live values are only drawn on a terminal" {

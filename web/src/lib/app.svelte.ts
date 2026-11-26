@@ -1,6 +1,7 @@
 // The page's shared state: the gateway's info, the connection to operord,
 // and the list of runs, which operord keeps up to date (`runs.subscribe`).
 import { fetchInfo, forgetToken, readToken, rpcUrl, type GatewayInfo } from "./gateway";
+import { tokenFragment } from "./gateway.gen";
 import { finalStatuses, type RunInfo } from "./protocol.gen";
 import { Rpc, RpcFailure, type ConnectionState } from "./rpc";
 
@@ -32,35 +33,44 @@ export function token(): string {
   return gatewayToken;
 }
 
+/** The gateway's info; present once `start` fetched `/api/info`. */
+export function info(): GatewayInfo {
+  if (app.info === null) throw new Error("not started");
+  return app.info;
+}
+
 /** Reads the token, asks the gateway for its info and connects to operord. */
 export async function start(): Promise<void> {
   // Opening a newer address of `operor web` in this tab, e.g. after it
   // restarted with a new token, changes only the fragment, which does not
   // load the page again; reloading it takes the new token.
   addEventListener("hashchange", () => {
-    if (location.hash.startsWith("#token=")) location.reload();
+    if (location.hash.startsWith(tokenFragment)) location.reload();
   });
   const found = readToken();
   if (found === null) {
     app.problem = "no-token";
     return;
   }
-  let info: GatewayInfo | "unauthorized";
+  let fetched: GatewayInfo | "unauthorized";
   try {
-    info = await fetchInfo(found);
+    fetched = await fetchInfo(found);
   } catch {
     app.problem = "no-gateway";
     return;
   }
-  if (info === "unauthorized") {
+  if (fetched === "unauthorized") {
     forgetToken();
     app.problem = "wrong-token";
     return;
   }
-  app.info = info;
+  app.info = fetched;
   gatewayToken = found;
 
-  connection = new Rpc(rpcUrl(found), `operor web ${info.version}`);
+  connection = new Rpc(rpcUrl(found), fetched.client_name, {
+    exeName: fetched.exe_name,
+    daemonExeName: fetched.daemon_exe_name,
+  });
   connection.onState = (state) => {
     app.connection = state;
   };
