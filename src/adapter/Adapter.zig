@@ -30,4 +30,6 @@ pub fn deinit(self: *Adapter) void {
 
 test {
     std.testing.refAllDecls(@This());
+    _ = @import("parse.zig");
+    _ = @import("template.zig");
 }

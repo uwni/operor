@@ -11,5 +11,11 @@ test {
     _ = @import("setup_test.zig");
     _ = @import("cross_join_test.zig");
     _ = @import("data_file_test.zig");
+    _ = @import("Context.zig");
+    _ = @import("InstrumentRegistry.zig");
     _ = @import("InstrumentSession.zig");
+    _ = @import("pipeline/root.zig");
+    _ = @import("response.zig");
+    _ = @import("scheduler.zig");
+    _ = @import("step.zig");
 }

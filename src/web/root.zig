@@ -9,4 +9,5 @@ test {
     std.testing.refAllDecls(@This());
     _ = @import("gateway_test.zig");
     _ = @import("Gateway/files.zig");
+    _ = @import("websocket.zig");
 }

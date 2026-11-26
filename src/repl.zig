@@ -93,6 +93,7 @@ pub fn run(
 test {
     _ = @import("repl/LineEditor.zig");
     _ = @import("repl/commands.zig");
+    _ = @import("repl/parser.zig");
 }
 
 const MockBackend = @import("repl/MockBackend.zig");

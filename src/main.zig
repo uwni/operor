@@ -23,4 +23,6 @@ fn run(init: std.process.Init) void {
 
 test {
     std.testing.refAllDecls(@This());
+    _ = @import("cli/root.zig");
+    _ = @import("reach_test.zig");
 }

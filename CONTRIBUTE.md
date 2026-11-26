@@ -30,6 +30,8 @@ Run tests with:
 zig build test
 ```
 
+Every file with tests must be reached from a test root by a `test { ... }` block without a name: `_ = @import("x.zig");` in it, or `std.testing.refAllDecls(@This());` for the file's `pub const X = @import("x.zig");`. Code that only uses a file does not count. `zig build test` checks this (`src/reach_test.zig`) and names the files that nothing reaches.
+
 `zig build test` does not need Node.js. The web UI is a Svelte app with its own checks:
 
 ```sh

@@ -87,4 +87,8 @@ fn dispatch(
 
 test {
     std.testing.refAllDecls(@This());
+    _ = @import("args.zig");
+    _ = @import("repl.zig");
+    _ = @import("run.zig");
+    _ = @import("service.zig");
 }

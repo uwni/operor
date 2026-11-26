@@ -1,3 +1,4 @@
+const std = @import("std");
 const bindings = @import("bindings.zig");
 const instrument = @import("../instrument.zig");
 /// Resource manager API for VISA discovery.
@@ -18,3 +19,7 @@ pub const ViStatus = bindings.ViStatus;
 pub const ViUInt32 = bindings.ViUInt32;
 pub const Termination = instrument.Termination;
 pub const ViJobId = bindings.ViJobId;
+
+test {
+    std.testing.refAllDecls(@This());
+}

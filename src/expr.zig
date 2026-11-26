@@ -58,6 +58,10 @@ const expectFloat = test_helpers.expectFloat;
 const expectString = test_helpers.expectString;
 const expectBool = test_helpers.expectBool;
 
+test {
+    _ = @import("expr/list_test.zig");
+}
+
 test "expr arithmetic" {
     const r = NullResolver{};
 

@@ -156,14 +156,37 @@ pub fn build(b: *std.Build) !void {
 
     // The CLI's tests do not need the page, so they run without Node.js.
     const exe_test_module = exeModule(b, exe_options, webAssets(b, operor_mod, null));
+    const test_modules = [_]*std.Build.Module{ protocol_mod, operor_mod, exe_test_module, daemon_exe.root_module };
+    // src/reach_test.zig checks that these modules' root files reach every
+    // file with tests under src/. It is one of the CLI's tests, whose module
+    // only the tests build.
+    exe_test_module.addOptions("test_roots", testRoots(b, &test_modules));
     const test_step = b.step("test", "Run tests");
-    for ([_]*std.Build.Module{ protocol_mod, operor_mod, exe_test_module, daemon_exe.root_module }) |module| {
+    for (test_modules) |module| {
         const tests = b.addTest(.{
             .root_module = module,
             .filters = test_filters,
         });
-        test_step.dependOn(&b.addRunArtifact(tests).step);
+        const run_tests = b.addRunArtifact(tests);
+        // reach_test.zig reads the files under src/: a new or changed one
+        // runs it again, even when the tests' binary stays the same.
+        if (module == exe_test_module) addTreeInputs(b, run_tests, "src") catch |err| std.debug.panic("cannot list src: {t}", .{err});
+        test_step.dependOn(&run_tests.step);
     }
+}
+
+/// The `test_roots` module of src/reach_test.zig: `src_dir`, the path of
+/// src/, and `paths`, the root files of `modules` relative to it.
+fn testRoots(b: *std.Build, modules: []const *std.Build.Module) *std.Build.Step.Options {
+    const options = b.addOptions();
+    options.addOptionPathUntracked("src_dir", b.path("src"));
+    const paths = b.allocator.alloc([]const u8, modules.len) catch @panic("OOM");
+    for (modules, paths) |module, *path| {
+        const root = module.root_source_file.?.src_path.sub_path;
+        path.* = std.mem.cutPrefix(u8, root, "src/") orelse std.debug.panic("test root {s} is not under src/", .{root});
+    }
+    options.addOption([]const []const u8, "paths", paths);
+    return options;
 }
 
 const ExeModuleOptions = struct {

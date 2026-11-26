@@ -17,4 +17,10 @@ pub const Runtime = runtime.Runtime;
 
 test {
     std.testing.refAllDecls(@This());
+    _ = @import("frame.zig");
+    _ = @import("hub.zig");
+    _ = @import("ring_buffer.zig");
+    _ = @import("sinks.zig");
+    // The server of `pipeline.api_port`, which `Runtime` starts.
+    _ = @import("../../api/server.zig");
 }

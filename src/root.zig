@@ -87,6 +87,10 @@ test "preview output" {
 
 test {
     std.testing.refAllDecls(@This());
-    _ = @import("expr/list_test.zig");
-    _ = @import("visa/fake.zig");
+    _ = @import("adapter/Adapter.zig");
+    _ = @import("diagnostic.zig");
+    _ = @import("doc_parse.zig");
+    _ = @import("expr.zig");
+    _ = @import("instrument.zig");
+    _ = @import("visa/root.zig");
 }
