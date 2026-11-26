@@ -195,8 +195,7 @@ fn listResources(conn: *Connection, arena: std.mem.Allocator) !api.Reply(.@"reso
         error.Diagnosed => return .{ .failure = setupFailure("VISA could not be loaded", log.pending.items) },
         else => |e| return e,
     };
-    const resources = try resource_manager.listResources(arena);
-    return .{ .result = .{ .resources = resources.items } };
+    return .{ .result = .{ .resources = try InstrumentSession.listResources(arena, resource_manager) } };
 }
 
 fn describeAdapters(conn: *Connection, arena: std.mem.Allocator, params: api.adapters_describe.Params) !api.Reply(.@"adapters.describe") {

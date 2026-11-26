@@ -33,7 +33,10 @@ pub fn Repl(comptime Backend: type) type {
 
         const Connection = struct {
             name: []u8,
+            /// The address as it was typed.
             resource: []u8,
+            /// The instrument's canonical name, which every address of it has.
+            canonical: []u8,
             handle: Backend.Handle,
         };
 
@@ -65,9 +68,11 @@ pub fn Repl(comptime Backend: type) type {
             const owned_resource = try self.gpa.dupe(u8, resource);
             errdefer self.gpa.free(owned_resource);
             var opened = try self.backend.open(arena, resource);
-            errdefer self.backend.close(&opened);
+            errdefer self.backend.close(&opened.handle);
+            const canonical = try self.gpa.dupe(u8, opened.canonical);
+            errdefer self.gpa.free(canonical);
             const owned_name = if (name) |n| try self.gpa.dupe(u8, n) else try self.automaticName();
-            self.connections.appendAssumeCapacity(.{ .name = owned_name, .resource = owned_resource, .handle = opened });
+            self.connections.appendAssumeCapacity(.{ .name = owned_name, .resource = owned_resource, .canonical = canonical, .handle = opened.handle });
             if (self.selected == null) self.selected = self.connections.items.len - 1;
             return owned_name;
         }
@@ -98,6 +103,7 @@ pub fn Repl(comptime Backend: type) type {
             self.backend.close(&connection.handle);
             self.gpa.free(connection.name);
             self.gpa.free(connection.resource);
+            self.gpa.free(connection.canonical);
         }
 
         pub fn find(self: *const Self, name: []const u8) ?usize {
@@ -107,9 +113,13 @@ pub fn Repl(comptime Backend: type) type {
             return null;
         }
 
+        /// The connection to the instrument at `resource`, an address or a
+        /// canonical name: one whose canonical name or address as typed is
+        /// `resource`, whatever the case, which VISA ignores.
         pub fn findResource(self: *const Self, resource: []const u8) ?usize {
             for (self.connections.items, 0..) |connection, i| {
-                if (std.mem.eql(u8, connection.resource, resource)) return i;
+                if (std.ascii.eqlIgnoreCase(connection.canonical, resource) or
+                    std.ascii.eqlIgnoreCase(connection.resource, resource)) return i;
             }
             return null;
         }

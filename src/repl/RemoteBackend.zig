@@ -7,6 +7,7 @@ const RemoteBackend = @This();
 const std = @import("std");
 const protocol = @import("protocol");
 const Failure = @import("../repl.zig").Failure;
+const Opened = @import("../repl.zig").Opened;
 
 const api = protocol.api;
 
@@ -21,12 +22,13 @@ pub const Handle = u64;
 /// sessions. `error.Canceled`: the task running the REPL was canceled.
 pub const Error = error{ Failed, OutOfMemory, Disconnected, Canceled };
 
-pub fn list(backend: *RemoteBackend, arena: std.mem.Allocator) Error![]const []const u8 {
+pub fn list(backend: *RemoteBackend, arena: std.mem.Allocator) Error![]const api.Resource {
     return (try backend.call(arena, .@"resources.list", .{})).resources;
 }
 
-pub fn open(backend: *RemoteBackend, arena: std.mem.Allocator, resource: []const u8) Error!Handle {
-    return (try backend.call(arena, .@"session.open", .{ .resource = resource })).session;
+pub fn open(backend: *RemoteBackend, arena: std.mem.Allocator, resource: []const u8) Error!Opened(Handle) {
+    const opened = try backend.call(arena, .@"session.open", .{ .resource = resource });
+    return .{ .handle = opened.session, .canonical = opened.canonical };
 }
 
 /// Closes the session. When that fails, operord closes it once the REPL

@@ -10,17 +10,25 @@ const ViUInt32 = bindings.ViUInt32;
 const ViFindList = bindings.ViFindList;
 const default_resource_query = "?*INSTR";
 
-/// Arena-owned list of VISA resource names.
+/// Arena-owned list of VISA resources.
 /// This struct owns an arena and should have a single logical owner until `deinit`.
 pub const ResourceList = struct {
     arena: std.heap.ArenaAllocator,
-    /// Resource names owned by `arena`.
-    items: []const []const u8,
+    /// Owned by `arena`.
+    items: []const Resource,
 
     /// Releases the arena holding all resource names.
     pub fn deinit(self: *ResourceList) void {
         self.arena.deinit();
     }
+};
+
+/// A resource that VISA lists.
+pub const Resource = struct {
+    /// The name as VISA lists it.
+    name: []const u8,
+    /// Its `canonicalName`, which every name of the instrument has.
+    canonical: []const u8,
 };
 
 session: ViSession,
@@ -38,7 +46,8 @@ pub fn deinit(self: *ResourceManager) void {
     bindings.checkStatus(self.vtable.viClose(self.session)) catch {};
 }
 
-/// Enumerates VISA instrument resources that match the default query.
+/// Enumerates VISA instrument resources that match the default query, each
+/// with its canonical name.
 pub fn listResources(self: *ResourceManager, allocator: std.mem.Allocator) bindings.Error!ResourceList {
     var arena: std.heap.ArenaAllocator = .init(allocator);
     errdefer arena.deinit();
@@ -57,24 +66,18 @@ pub fn listResources(self: *ResourceManager, allocator: std.mem.Allocator) bindi
         &count,
         @ptrCast(&buffer),
     )) catch |err| {
-        if (err == error.ResourceNotFound) {
-            const empty = try alloc.alloc([]const u8, 0);
-            return .{ .arena = arena, .items = empty };
-        }
+        if (err == error.ResourceNotFound) return .{ .arena = arena, .items = &.{} };
         return err;
     };
     defer bindings.checkStatus(self.vtable.viClose(find_list)) catch {};
 
-    var resources: std.ArrayList([]const u8) = .empty;
-
-    try resources.append(alloc, try copyBufferString(alloc, buffer[0..]));
-    var index: usize = 1;
-    while (index < count) : (index += 1) {
-        try bindings.checkStatus(self.vtable.viFindNext(find_list, @ptrCast(&buffer)));
-        try resources.append(alloc, try copyBufferString(alloc, buffer[0..]));
+    const resources = try alloc.alloc(Resource, count);
+    for (resources, 0..) |*resource, index| {
+        if (index > 0) try bindings.checkStatus(self.vtable.viFindNext(find_list, @ptrCast(&buffer)));
+        const name = try copyBufferString(alloc, buffer[0..]);
+        resource.* = .{ .name = name, .canonical = try self.canonicalName(alloc, name) };
     }
-
-    return .{ .arena = arena, .items = try resources.toOwnedSlice(alloc) };
+    return .{ .arena = arena, .items = resources };
 }
 
 /// Returns the name VISA resolves `resource` to: aliases replaced,

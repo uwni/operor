@@ -27,7 +27,7 @@
   async function findResources(): Promise<void> {
     resourcesProblem = null;
     try {
-      resources = (await rpc().call("resources.list", {})).resources;
+      resources = (await rpc().call("resources.list", {})).resources.map((found) => found.address);
       if (resources.length === 0) resourcesProblem = "VISA found no instruments.";
     } catch (error) {
       resourcesProblem = errorText(error);

@@ -56,8 +56,8 @@ fn handleOpen(
         }
     }
     const resource = args.addr orelse try pickResource(arena, repl, input, out) orelse return;
-    if (repl.findResource(resource) != null) {
-        try out.print(err_label ++ " already connected to {s}\n", .{resource});
+    if (repl.findResource(resource)) |index| {
+        try out.print(err_label ++ " already connected to {s} ({s})\n", .{ resource, repl.connections.items[index].name });
         return;
     }
     const name = try repl.open(arena, resource, args.name);
@@ -75,9 +75,9 @@ fn pickResource(arena: std.mem.Allocator, repl: anytype, input: Input, out: *std
     }
     var candidates: std.ArrayList([]const u8) = .empty;
     for (resources) |resource| {
-        if (repl.findResource(resource) != null) continue;
-        try candidates.append(arena, resource);
-        try out.print("  {d}) {s}\n", .{ candidates.items.len, resource });
+        if (repl.findResource(resource.canonical) != null) continue;
+        try candidates.append(arena, resource.address);
+        try out.print("  {d}) {s}\n", .{ candidates.items.len, resource.address });
     }
     if (candidates.items.len == 0) {
         try out.writeAll("All instruments already connected.\n");
@@ -228,15 +228,15 @@ fn handleList(arena: std.mem.Allocator, repl: anytype, out: *std.Io.Writer) !voi
         return;
     }
     for (resources) |resource| {
-        const index = repl.findResource(resource) orelse {
-            try out.print("  {s}\n", .{resource});
+        const index = repl.findResource(resource.canonical) orelse {
+            try out.print("  {s}\n", .{resource.address});
             continue;
         };
         const name = repl.connections.items[index].name;
         if (repl.selected == index) {
-            try out.print("  " ++ comptime tty.styledText("{s}) {s}", .{ .bold, .green }) ++ "\n", .{ name, resource });
+            try out.print("  " ++ comptime tty.styledText("{s}) {s}", .{ .bold, .green }) ++ "\n", .{ name, resource.address });
         } else {
-            try out.print("  " ++ comptime tty.styledText("{s}) {s}", .{.yellow}) ++ "\n", .{ name, resource });
+            try out.print("  " ++ comptime tty.styledText("{s}) {s}", .{.yellow}) ++ "\n", .{ name, resource.address });
         }
     }
 }

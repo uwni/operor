@@ -59,7 +59,7 @@
     finding = true;
     resourcesProblem = null;
     try {
-      resources = (await rpc().call("resources.list", {})).resources;
+      resources = (await rpc().call("resources.list", {})).resources.map((found) => found.address);
       if (resource === "" && resources[0]) resource = resources[0];
     } catch (error) {
       resourcesProblem = errorText(error);

@@ -22,7 +22,7 @@ export interface Methods {
   "run.remove": { params: RunRef; result: Empty };
   "run.file": { params: RunFileParams; result: RunFileResult };
   "runs.subscribe": { params: Empty; result: RunListResult };
-  "session.open": { params: SessionOpenParams; result: SessionRef };
+  "session.open": { params: SessionOpenParams; result: SessionOpenResult };
   "session.close": { params: SessionRef; result: Empty };
   "session.set": { params: SessionSetParams; result: Empty };
   "session.write": { params: SessionWriteParams; result: Empty };
@@ -265,7 +265,12 @@ export interface DaemonShutdownParams {
 }
 
 export interface ResourcesListResult {
-  resources: string[];
+  resources: Resource[];
+}
+
+export interface Resource {
+  address: string;
+  canonical: string;
 }
 
 export interface AdaptersDescribeParams {
@@ -402,6 +407,11 @@ export interface SessionOpenParams {
   resource: string;
   adapter_dir?: string | null;
   adapter?: string | null;
+}
+
+export interface SessionOpenResult {
+  session: number;
+  canonical: string;
 }
 
 export interface SessionRef {

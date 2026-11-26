@@ -4,6 +4,7 @@
 const LocalBackend = @This();
 
 const std = @import("std");
+const protocol = @import("protocol");
 const visa = @import("../visa/root.zig");
 const Env = @import("../executor/Env.zig");
 const Run = @import("../executor/Run.zig");
@@ -11,6 +12,7 @@ const InstrumentRegistry = @import("../executor/InstrumentRegistry.zig");
 const InstrumentSession = @import("../executor/InstrumentSession.zig");
 const event = @import("../executor/event.zig");
 const Failure = @import("../repl.zig").Failure;
+const Opened = @import("../repl.zig").Opened;
 
 gpa: std.mem.Allocator,
 env: *Env,
@@ -29,20 +31,22 @@ pub fn init(gpa: std.mem.Allocator, env: *Env, sink: event.EventSink) !LocalBack
     return .{ .gpa = gpa, .env = env, .resource_manager = try Run.loadVisa(env, sink) };
 }
 
-pub fn list(backend: *LocalBackend, arena: std.mem.Allocator) Error![]const []const u8 {
-    const resources = backend.resource_manager.listResources(arena) catch |err| return backend.fail(err);
-    return resources.items;
+pub fn list(backend: *LocalBackend, arena: std.mem.Allocator) Error![]const protocol.api.Resource {
+    return InstrumentSession.listResources(arena, backend.resource_manager) catch |err| backend.fail(err);
 }
 
-pub fn open(backend: *LocalBackend, arena: std.mem.Allocator, resource: []const u8) Error!Handle {
+/// The canonical name is the one the session claimed, as operord's sessions
+/// do (`InstrumentSession.open`).
+pub fn open(backend: *LocalBackend, arena: std.mem.Allocator, resource: []const u8) Error!Opened(Handle) {
     var conflict: InstrumentRegistry.Conflict = undefined;
-    return InstrumentSession.open(backend.gpa, backend.resource_manager, &backend.env.registry, resource, owner, null, arena, &conflict) catch |err| switch (err) {
-        error.OutOfMemory => |e| e,
+    const session = InstrumentSession.open(backend.gpa, backend.resource_manager, &backend.env.registry, resource, owner, null, arena, &conflict) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
         else => {
             backend.failure = .{ .message = try InstrumentSession.describeOpenError(arena, resource, err, conflict) };
             return error.Failed;
         },
     };
+    return .{ .handle = session, .canonical = session.claim };
 }
 
 pub fn close(_: *LocalBackend, handle: *Handle) void {

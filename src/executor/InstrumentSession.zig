@@ -72,6 +72,15 @@ pub fn open(
     };
 }
 
+/// The instruments VISA finds, each with the canonical name that a session
+/// opened on it claims, as `resources.list` gives them. Allocated in `arena`.
+pub fn listResources(arena: std.mem.Allocator, rm: *visa.ResourceManager) visa.Error![]const api.Resource {
+    const found = try rm.listResources(arena);
+    const resources = try arena.alloc(api.Resource, found.items.len);
+    for (found.items, resources) |item, *resource| resource.* = .{ .address = item.name, .canonical = item.canonical };
+    return resources;
+}
+
 /// Closes the instrument, which releases its lock, and gives back the claim.
 pub fn close(session: *InstrumentSession) void {
     if (session.adapter) |*adapter| adapter.deinit();

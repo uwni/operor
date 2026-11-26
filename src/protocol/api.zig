@@ -145,9 +145,17 @@ pub const daemon_shutdown = struct {
 pub const resources_list = struct {
     pub const Params = Empty;
     pub const Result = struct {
-        /// VISA resource addresses.
-        resources: []const []const u8,
+        resources: []const Resource,
     };
+};
+
+/// An instrument that VISA finds.
+pub const Resource = struct {
+    /// VISA resource address, as VISA lists it.
+    address: []const u8,
+    /// The name that runs and sessions claim the instrument by (see
+    /// `session.open`), which every address of the instrument has.
+    canonical: []const u8,
 };
 
 /// The adapters in a directory and their commands, for clients that build
@@ -371,7 +379,13 @@ pub const session_open = struct {
         /// loaded fails with `setup_failed`.
         adapter: ?[]const u8 = null,
     };
-    pub const Result = SessionRef;
+    pub const Result = struct {
+        session: u64,
+        /// The instrument's canonical name, which the session claimed: aliases
+        /// replaced, abbreviations expanded and in upper case, so that every
+        /// address of the instrument has it.
+        canonical: []const u8,
+    };
 };
 
 /// Closes the session, which gives the instrument back.

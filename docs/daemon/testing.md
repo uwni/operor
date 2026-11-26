@@ -15,7 +15,7 @@ dry-run 不接触硬件，下面的测试都能在现在的 CI（Ubuntu）上跑
   - 另外还有：`events.jsonl` 和 `attach --json` 一致；kill -9 之后记为失败；`rm`；几个命令共用一个输出文件。
   
   真实的 systemd 没有跑过。这些检查目前是开发时手动跑的脚本，还没有进 CI。
-- **仪器**（已实现）：注册表、`set` 的单元测试；teardown 在任务结束和取消之后都执行，出错的步骤被报告、其余照样执行；预编译检查 teardown；会话在没有 VISA 时返回 `setup_failed`、不存在的会话返回 `session_not_found`，终止符过长的 adapter 和相对的 `adapter_dir` 被会话和运行以同样的方式拒绝（`session_test.zig`）；REPL 的命令处理用模拟后端测试；`data` 的 base64 往返。
+- **仪器**（已实现）：注册表、`set` 的单元测试；teardown 在任务结束和取消之后都执行，出错的步骤被报告、其余照样执行；预编译检查 teardown；会话在没有 VISA 时返回 `setup_failed`、不存在的会话返回 `session_not_found`，终止符过长的 adapter 和相对的 `adapter_dir` 被会话和运行以同样的方式拒绝（`session_test.zig`）；REPL 的命令处理用模拟后端测试，同一台仪器的另一种写法由 REPL 自己拒绝，`list` 按规范名标出它；`session.open` 和 `resources.list` 给出规范名（`session_test.zig`）；`data` 的 base64 往返。
   
   端到端用 NI-VISA 和一个 TCP 上的假 SCPI 仪器（`TCPIP0::127.0.0.1::5025::SOCKET`）手动跑过：REPL 经 operord 收发；REPL 占着仪器时提交运行，报出是哪个会话；kill -9 掉 REPL 之后会话被关闭，运行能开始；运行占着仪器时 REPL 打不开它，报出运行 ID；同时在另一个进程里 `operor run` 被 VISA 锁挡住；operord 关闭后 REPL 报告断开；没有 operord 时 REPL 在本进程打开仪器，用别的写法再打开同一台时报冲突；二进制块经 base64 原样返回；超时和错误的设置在两种方式下输出相同；取消运行后 teardown 的命令确实发到了仪器。这些检查还没有进 CI。
 - **Web UI**（第 5 步）：

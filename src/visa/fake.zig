@@ -326,6 +326,9 @@ test "an instrument answers what it was set to, and takes one exclusive session"
     var found = try rm.listResources(gpa_test);
     defer found.deinit();
     try std.testing.expectEqual(resources.len, found.items.len);
+    // Each is listed with its canonical name, which is not how VISA lists it.
+    try std.testing.expectEqualStrings(resources[1], found.items[1].name);
+    try std.testing.expectEqualStrings("USB0::0X1234::0X5678::FAKE01::INSTR", found.items[1].canonical);
 
     var instrument: VisaInstrument = .init(rm.session, &vtable);
     try instrument.open(gpa_test, "tcpip0::fake-psu::INSTR", .{ .read_termination = try .init("\n") });

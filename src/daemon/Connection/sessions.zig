@@ -49,7 +49,7 @@ pub fn openSession(conn: *Connection, arena: std.mem.Allocator, params: api.sess
     adapter = null;
     conn.sessions.putAssumeCapacityNoClobber(id, session);
     std.log.info("{s} opened {s}", .{ owner, params.resource });
-    return .{ .result = .{ .session = id } };
+    return .{ .result = .{ .session = id, .canonical = try arena.dupe(u8, session.claim) } };
 }
 
 pub fn closeSession(conn: *Connection, arena: std.mem.Allocator, params: api.SessionRef) !api.Reply(.@"session.close") {

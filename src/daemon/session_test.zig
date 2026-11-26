@@ -34,6 +34,33 @@ test "sessions need VISA, and only their own connection can use them" {
     try std.testing.expectEqual(not_found, (try client.call(arena, .@"session.close", .{ .session = 1 })).failure.code);
 }
 
+test "a session claims the instrument's canonical name, which resources.list gives too" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    fake.reset();
+    defer fake.reset();
+    var t: TestServer = undefined;
+    try t.init();
+    defer t.deinit();
+    t.visa = .{ .functions = &fake.vtable };
+    try t.start(null);
+    defer t.stop() catch |err| std.debug.panic("server failed: {s}", .{@errorName(err)});
+
+    var client = try t.connect();
+    defer client.deinit();
+    const listed = (try client.call(arena, .@"resources.list", .{})).result.resources;
+    try std.testing.expectEqualStrings(fake.resources[1], listed[1].address);
+    try std.testing.expectEqualStrings("USB0::0X1234::0X5678::FAKE01::INSTR", listed[1].canonical);
+
+    const opened = (try client.call(arena, .@"session.open", .{ .resource = "tcpip0::fake-psu::instr" })).result;
+    try std.testing.expectEqualStrings("TCPIP0::FAKE-PSU::INSTR", opened.canonical);
+    try std.testing.expectEqualStrings(listed[0].canonical, opened.canonical);
+    // The address as VISA lists it is the same instrument.
+    try std.testing.expectEqual(Code.instrument_in_use, (try client.call(arena, .@"session.open", .{ .resource = listed[0].address })).failure.code);
+}
+
 test "sessions and runs refuse the same adapters and paths" {
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();

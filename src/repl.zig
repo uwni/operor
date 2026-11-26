@@ -26,8 +26,8 @@ pub const stdin_buffer_bytes: usize = LineEditor.repl_max_line_bytes + 1;
 /// for an open instrument, a `failure` field of this type, and these
 /// methods, which allocate what they return in `arena`:
 ///
-///     list(backend, arena) ![]const []const u8
-///     open(backend, arena, resource) !Handle
+///     list(backend, arena) ![]const protocol.api.Resource
+///     open(backend, arena, resource) !Opened(Handle)
 ///     close(backend, *Handle) void
 ///     write(backend, arena, *Handle, data) !void
 ///     read(backend, arena, *Handle) ![]const u8
@@ -42,6 +42,16 @@ pub const Failure = union(enum) {
     /// Printed the way `operor run` prints them.
     events: []const protocol.event.Event,
 };
+
+/// What a backend's `open` returns.
+pub fn Opened(comptime Handle: type) type {
+    return struct {
+        handle: Handle,
+        /// The instrument's canonical name, as `session.open` gives it: every
+        /// address of the instrument has it.
+        canonical: []const u8,
+    };
+}
 
 /// Reads commands from `reader` until `quit` or the end of the input, and
 /// runs them on the instruments that `backend` reaches. With `keys`, the
@@ -235,6 +245,36 @@ test "repl rejects duplicate address" {
     defer gpa.free(output);
 
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "already connected to USB0::INSTR"));
+}
+
+test "repl knows an instrument by its canonical name, whichever address opened it" {
+    const gpa = std.testing.allocator;
+    var backend: MockBackend = .{
+        .gpa = gpa,
+        .resources = &.{ "GPIB0::1::INSTR", "GPIB0::2::INSTR" },
+        .canonical = &.{.{ "gpib::1", "GPIB0::1::INSTR" }},
+    };
+    defer backend.deinit();
+    const output = try testRun(&backend,
+        \\open gpib::1 as psu
+        \\open GPIB0::1::INSTR as dmm
+        \\open gpib0::1::instr as dmm
+        \\list
+        \\open
+        \\1
+        \\quit
+        \\
+    );
+    defer gpa.free(output);
+
+    // The REPL refuses the other addresses itself, without opening them.
+    try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, err_label ++ " already connected to GPIB0::1::INSTR (psu)\n"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, err_label ++ " already connected to gpib0::1::instr (psu)\n"));
+    try std.testing.expect(!std.mem.containsAtLeast(u8, output, 1, "(dmm)"));
+    // `list` names it, and `open` no longer offers it.
+    try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "psu) GPIB0::1::INSTR"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "  1) GPIB0::2::INSTR\n"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "Connected to GPIB0::2::INSTR (d1)"));
 }
 
 test "repl rejects commands when disconnected" {

@@ -5,11 +5,16 @@ const MockBackend = @This();
 const std = @import("std");
 const protocol = @import("protocol");
 const Failure = @import("../repl.zig").Failure;
+const Opened = @import("../repl.zig").Opened;
 
 const Settings = protocol.api.SessionSettings;
 
 gpa: std.mem.Allocator,
+/// What `list` finds.
 resources: []const []const u8 = &.{},
+/// The canonical names of addresses, which `list` and `open` give; other
+/// addresses are their own.
+canonical: []const struct { []const u8, []const u8 } = &.{},
 responses: []const []const u8 = &.{},
 next_response: usize = 0,
 /// Resources that cannot be opened, with the failure.
@@ -37,19 +42,29 @@ pub fn deinit(backend: *MockBackend) void {
     backend.settings.deinit(backend.gpa);
 }
 
-pub fn list(backend: *MockBackend, _: std.mem.Allocator) ![]const []const u8 {
-    return backend.resources;
+pub fn list(backend: *MockBackend, arena: std.mem.Allocator) ![]const protocol.api.Resource {
+    const resources = try arena.alloc(protocol.api.Resource, backend.resources.len);
+    for (backend.resources, resources) |address, *resource| resource.* = .{ .address = address, .canonical = backend.canonicalName(address) };
+    return resources;
 }
 
-pub fn open(backend: *MockBackend, _: std.mem.Allocator, resource: []const u8) !Handle {
+pub fn open(backend: *MockBackend, _: std.mem.Allocator, resource: []const u8) !Opened(Handle) {
     for (backend.unavailable) |unavailable| {
         if (std.mem.eql(u8, unavailable, resource)) {
             backend.failure = .{ .message = "cannot open it: run 1 is using it" };
             return error.Failed;
         }
     }
+    const handle = try backend.gpa.dupe(u8, resource);
     backend.open_count += 1;
-    return backend.gpa.dupe(u8, resource);
+    return .{ .handle = handle, .canonical = backend.canonicalName(resource) };
+}
+
+fn canonicalName(backend: *const MockBackend, address: []const u8) []const u8 {
+    for (backend.canonical) |entry| {
+        if (std.mem.eql(u8, entry[0], address)) return entry[1];
+    }
+    return address;
 }
 
 pub fn close(backend: *MockBackend, handle: *Handle) void {

@@ -59,7 +59,7 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 | `hello` | `protocol`、`client` | `protocol`、`version`、`pid` | 协议版本不同时返回 `protocol_mismatch` |
 | `daemon.status` | — | `version`、`protocol`、`pid`、`started_at`、`active_runs`、`clients`、`log_file` | 不要求 `hello` |
 | `daemon.shutdown` | `cancel_runs`（默认 false） | `{}` | 不要求 `hello`。有进行中的运行且 `cancel_runs` 为 false 时返回 `run_active`；响应发出后 operord 开始关闭 |
-| `resources.list` | — | `resources` | VISA 资源地址；加载不了 VISA 时返回 `setup_failed` |
+| `resources.list` | — | `resources` | VISA 找到的仪器，每台是 `address`（VISA 列出的地址）和 `canonical`（规范名，同 `session.open` 返回的）；加载不了 VISA 时返回 `setup_failed` |
 | `adapters.describe` | `adapter_dir` | `adapters`、`events` | 目录里每个 adapter（`.yaml`、`.toml`，按文件名）的说明、版本、厂商、型号和命令。命令按 adapter 里的顺序，参数按在模板里出现的顺序，带类型、能否省略、默认值和 `option` 的选项，还有 `read` 的形状。解析不了的 adapter、预编译会拒绝的命令不列出，诊断放在 `events`；目录打不开时返回 `setup_failed` |
 | `recipe.preview` | `adapter_dir`、`recipe`、`source`（可选） | `text`、`events` | 对应 `operor run --preview`；给出 `source` 时编译这段内容而不读文件，`recipe` 仍用来解析相对路径和标注诊断，编辑器用它检查还没保存的内容；`events` 是预编译时的警告 |
 | `run.start` | `adapter_dir`、`recipe`、`dry_run`（默认 false） | `run` | 准备失败时返回 `setup_failed`，原因在 `error.data.events`。数据文件（`file_path` 填好占位符后）已经存在时是 `setup_error` 的 `data_file_exists`（`path`），建不了时是 `data_file`（`path`、`err`）；运行绝不覆盖数据文件 |
@@ -71,7 +71,7 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 | `run.file` | `run`、`name` | `data` | 读 `run.get` 的 `files` 里列出的一个文件，`data` 同会话的 `data`（见下）；别的名字返回 `invalid_params` |
 | `run.remove` | `run` | `{}` | 只能删除已结束的运行，否则返回 `run_active`；同时删除它在磁盘上的记录。运行刚停下、还在记录结果时，等记录完再删，所以客户端看到最终状态后马上删除也不会失败 |
 | `runs.subscribe` | — | `runs` | 和 `run.list` 的返回相同。之后有运行新增或状态改变时推送 `run.updated`，删除时推送 `run.removed`；连接断开时取消。响应总是先于第一条通知，列表之后的变化都会推送；同一个运行连续变化几次时，可能只推送最后的状态。同一连接重复订阅返回 `already_subscribed`。结果太长、发不出去时（见 5.2），订阅随之取消 |
-| `session.open` | `resource`、`adapter_dir` 和 `adapter`（可选） | `session` | 打开交互会话（第 7 节）：先占用仪器，再加 VISA 独占锁。仪器被运行或别的会话占用时返回 `instrument_in_use`，打不开（包括被别的程序锁住）时返回 `instrument_error`，加载不了 VISA 时返回 `setup_failed`。带 adapter（`adapter_dir` 里的文件名，同 recipe 的 `adapter`）时按它的 `instrument` 设置终止符、超时等，之后可以 `session.call`；adapter 加载不了时返回 `setup_failed`，`error.data.events` 说明原因，比如终止符超过 4 字节（`termination_too_long` 诊断，运行也一样拒绝这个 adapter）。会话属于这个连接，连接断开时自动关闭 |
+| `session.open` | `resource`、`adapter_dir` 和 `adapter`（可选） | `session`、`canonical` | 打开交互会话（第 7 节）：先占用仪器，再加 VISA 独占锁。`canonical` 是占用时用的规范名（第 7 节），同一台仪器的各种写法都得到它，客户端用它认出自己已经打开的仪器。仪器被运行或别的会话占用时返回 `instrument_in_use`，打不开（包括被别的程序锁住）时返回 `instrument_error`，加载不了 VISA 时返回 `setup_failed`。带 adapter（`adapter_dir` 里的文件名，同 recipe 的 `adapter`）时按它的 `instrument` 设置终止符、超时等，之后可以 `session.call`；adapter 加载不了时返回 `setup_failed`，`error.data.events` 说明原因，比如终止符超过 4 字节（`termination_too_long` 诊断，运行也一样拒绝这个 adapter）。会话属于这个连接，连接断开时自动关闭 |
 | `session.close` | `session` | `{}` | 关闭会话，归还仪器 |
 | `session.set` | `session`、`settings` | `{}` | 只改 `settings` 里给出的：`timeout_ms`、`read_termination`、`write_termination`、`query_delay_ms`、`chunk_size`；终止符最多 4 字节 |
 | `session.write` | `session`、`data` | `{}` | 发送 `data`，后面跟上写终止符 |
