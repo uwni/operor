@@ -236,11 +236,10 @@ pub const NullResolver = struct {
     }
 };
 
+/// The built-in variable whose `BuiltinVar.name` is `name`, if one is.
 pub fn resolveBuiltin(name: []const u8) ?VariableBinding {
-    const map = comptime std.StaticStringMap(BuiltinVar).initComptime(.{
-        .{ "$ITER", .iter },
-        .{ "$TASK_IDX", .task_idx },
-        .{ "$ELAPSED_MS", .elapsed_ms },
-    });
-    return if (map.get(name)) |v| .{ .builtin = v } else null;
+    for (BuiltinVar.vars) |builtin| {
+        if (std.mem.eql(u8, builtin.name(), name)) return .{ .builtin = builtin };
+    }
+    return null;
 }

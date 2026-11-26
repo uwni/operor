@@ -196,12 +196,14 @@ test "expr parse reuse" {
     try expectInt(21, (try expr_obj.eval(&tc, std.testing.allocator)).value);
 }
 
-test "resolveBuiltin recognizes $ELAPSED_MS" {
-    const binding = resolveBuiltin("$ELAPSED_MS") orelse return error.TestUnexpectedResult;
-    switch (binding) {
-        .builtin => |b| try std.testing.expect(b == .elapsed_ms),
-        .slot => return error.TestUnexpectedResult,
+test "every built-in variable resolves by its name, and nothing else does" {
+    for (BuiltinVar.vars) |builtin| {
+        const binding = resolveBuiltin(builtin.name()) orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqual(VariableBinding{ .builtin = builtin }, binding);
     }
+    try std.testing.expectEqual(VariableBinding{ .builtin = .elapsed_ms }, resolveBuiltin("$ELAPSED_MS").?);
+    try std.testing.expectEqual(@as(?VariableBinding, null), resolveBuiltin("$iter"));
+    try std.testing.expectEqual(@as(?VariableBinding, null), resolveBuiltin("ITER"));
 }
 
 test "expr stack overflow records diagnostic" {

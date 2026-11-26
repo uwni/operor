@@ -59,18 +59,18 @@ pub const Encoding = enum {
     string,
     bool,
 
-    const map = std.StaticStringMap(Encoding).initComptime(.{
-        .{ "raw", .raw },
-        .{ "float", .float },
-        .{ "int", .int },
-        .{ "string", .string },
-        .{ "bool", .bool },
-    });
-
+    /// The encoding an adapter's `read` names, as the tag is spelled.
     pub fn fromString(tag: []const u8) ?Encoding {
-        return map.get(tag);
+        return std.meta.stringToEnum(Encoding, tag);
     }
 };
+
+test "every encoding is read by its name" {
+    for (std.enums.values(Encoding)) |encoding| {
+        try std.testing.expectEqual(encoding, Encoding.fromString(@tagName(encoding)));
+    }
+    try std.testing.expectEqual(@as(?Encoding, null), Encoding.fromString("double"));
+}
 
 /// Parsed response shape declared by adapter commands.
 pub const ResponseSpec = union(enum) {
