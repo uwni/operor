@@ -65,6 +65,7 @@ export type Code = (typeof Code)[keyof typeof Code];
 
 export interface ErrorData {
   events: Event[];
+  outline?: RecipeOutline | null;
 }
 
 export type Event =
@@ -237,6 +238,79 @@ export interface State {
 
 export type Status = "ready" | "running" | "stopping" | "finished" | "failed" | "cancelled";
 
+export interface RecipeOutline {
+  default_iter: boolean;
+  allows_nested_parallel: boolean;
+  teardown_allows_parallel: boolean;
+  variables: string[];
+  instruments: InstrumentOutline[];
+  tasks: TaskOutline[];
+  steps: StepOutline[];
+}
+
+export interface InstrumentOutline {
+  name: string;
+  commands: CommandCall[];
+}
+
+export interface CommandCall {
+  name: string;
+  call: string;
+}
+
+export interface TaskOutline {
+  index: number;
+  iter: boolean;
+  allows_parallel: boolean;
+  cross_join: CrossJoinOutline | null;
+}
+
+export interface CrossJoinOutline {
+  axes: CrossJoinAxisOutline[];
+  combinations: number;
+}
+
+export interface CrossJoinAxisOutline {
+  name: string;
+  count: number;
+}
+
+export interface StepOutline {
+  path: StepPath;
+  kind: StepKind;
+  instrument: string | null;
+  command: string | null;
+  allows_parallel: boolean;
+  assigns: StepOutput[];
+  connect: ConnectOutline | null;
+  reads: VariableRead[];
+}
+
+export interface StepPath {
+  task_idx?: number | null;
+  step_idx: number;
+  group_idx?: number | null;
+  teardown?: boolean;
+}
+
+export type StepKind = "call" | "compute" | "sleep" | "parallel";
+
+export interface StepOutput {
+  field: string | null;
+  variable: string;
+  reference: string;
+}
+
+export interface ConnectOutline {
+  assign: string;
+  outputs: StepOutput[];
+}
+
+export interface VariableRead {
+  arg: string | null;
+  variable: string;
+}
+
 export interface HelloParams {
   protocol: number;
   client: string;
@@ -341,6 +415,7 @@ export interface RecipePreviewParams {
 export interface RecipePreviewResult {
   text: string;
   events: Event[];
+  outline: RecipeOutline;
 }
 
 export interface RunStartParams {

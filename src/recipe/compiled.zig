@@ -219,11 +219,14 @@ pub const Step = struct {
 
 /// Task variant describing when and how steps are executed.
 pub const Task = struct {
+    /// Default value of `iter` when a task omits it.
+    pub const default_iter = true;
+
     /// Display name shown in plan and log output.
     name: []const u8,
     /// When false, this task does not increment $ITER and produces no pipeline frame.
-    /// Defaults to true.
-    iter: bool = true,
+    /// Defaults to `default_iter`.
+    iter: bool = default_iter,
     kind: Kind,
 
     pub const Kind = union(enum) {
@@ -278,10 +281,15 @@ pub const CrossJoinTask = struct {
         values: []const Value,
     };
 
+    /// Multiplies an axis size into a running combination count, saturating on overflow.
+    pub fn combineCounts(count: u64, axis_len: usize) u64 {
+        return count *| axis_len;
+    }
+
     /// How many combinations there are.
     pub fn combinations(task: CrossJoinTask) u64 {
         var count: u64 = 1;
-        for (task.axes) |axis| count *|= axis.values.len;
+        for (task.axes) |axis| count = combineCounts(count, axis.values.len);
         return count;
     }
 };

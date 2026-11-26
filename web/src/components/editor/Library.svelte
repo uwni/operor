@@ -30,8 +30,16 @@
   {#each editor.recipe?.instruments ?? [] as instrument (instrument.name)}
     <h3 title={instrument.adapter}>{instrument.name} <span class="muted">{instrument.adapter}</span></h3>
     {#each editor.commands(instrument.name) as command (command.name)}
-      {@const step: NewStep = { kind: "call", call: `${instrument.name}.${command.name}` }}
-      <div class="item command" role="listitem" draggable="true" title={command.description ?? ""} ondragstart={(event) => ondragstart(event, step)} ondblclick={() => editor.appendStep(step)}>
+      {@const call = editor.callName(instrument.name, command.name)}
+      {@const step: NewStep | null = call === null ? null : { kind: "call", call }}
+      <div
+        class="item command"
+        role="listitem"
+        draggable={step !== null}
+        title={command.description ?? ""}
+        ondragstart={(event) => step && ondragstart(event, step)}
+        ondblclick={() => step && editor.appendStep(step)}
+      >
         {command.name}{#if command.read}<span class="muted"> → value</span>{/if}
       </div>
     {:else}

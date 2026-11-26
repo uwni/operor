@@ -5,6 +5,7 @@
 const std = @import("std");
 
 pub const api = @import("api.zig");
+pub const outline = @import("outline.zig");
 pub const rpc = @import("rpc.zig");
 pub const event = @import("event.zig");
 pub const diagnostic = @import("diagnostic.zig");

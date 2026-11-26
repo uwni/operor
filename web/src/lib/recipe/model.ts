@@ -26,8 +26,8 @@ export interface Task {
   name: string;
   while: string | null;
   if: string | null;
-  /** False for setup tasks, which do not count as iterations. */
-  iter: boolean;
+  /** Written value of `iter`, or null when omitted (precompile supplies the default). */
+  iter: boolean | null;
   /** The variables of its `cross_join` and their values, in order; null without one. */
   crossJoin: { name: string; values: Scalar[] }[] | null;
   steps: Step[];
@@ -97,7 +97,7 @@ function readTask(doc: Document, value: unknown, path: Path): Task {
     name: text(fields.name),
     while: condition(fields.while),
     if: condition(fields.if),
-    iter: fields.iter !== false,
+    iter: typeof fields.iter === "boolean" ? fields.iter : null,
     crossJoin: crossJoin(fields.cross_join),
     steps: readSteps(doc, fields.steps, [...path, "steps"]),
   };
@@ -195,23 +195,6 @@ function text(value: unknown): string {
   return value === undefined || value === null ? "" : String(value);
 }
 
-/**
- * Names of the variables `text` refers to as `${name}`, in order, once each.
- * A name is everything up to the brace, as expressions read it, so the
- * fields of an object result, `${error.code}`, are names too.
- */
-export function variableRefs(text: string): string[] {
-  const names = new Set<string>();
-  for (const match of text.matchAll(/\$\{([^}]+)\}/g)) names.add(match[1]!);
-  return [...names];
-}
-
-/** The variable a value refers to when it is exactly `${name}`, which recipes take as a reference, not text. */
-export function variableOf(value: Value | undefined): string | null {
-  if (typeof value !== "string") return null;
-  return /^\$\{([^}]+)\}$/.exec(value)?.[1] ?? null;
-}
-
 /** Every step of the recipe, the steps inside `parallel` included, in the order they run. */
 export function allSteps(recipe: Recipe): Step[] {
   const steps: Step[] = [];
@@ -226,30 +209,15 @@ export function allSteps(recipe: Recipe): Step[] {
   return steps;
 }
 
-/** The variables a step reads: in its arguments, expression and guard. */
-export function stepRefs(step: Step): { arg: string | null; name: string }[] {
-  const refs: { arg: string | null; name: string }[] = [];
-  if (step.kind === "call") {
-    for (const [arg, value] of Object.entries(step.args)) {
-      for (const item of "list" in value ? value.list : [value.scalar]) {
-        if ("string" in item) for (const name of variableRefs(item.string)) refs.push({ arg, name });
-      }
-    }
-  }
-  if (step.kind === "compute") for (const name of variableRefs(step.compute)) refs.push({ arg: null, name });
-  if (step.kind !== "invalid" && step.if !== null) for (const name of variableRefs(step.if)) refs.push({ arg: null, name });
-  return refs;
-}
-
 /** The node ID of what is at `path`, e.g. "tasks.0.steps.2". */
 export function nodeId(path: Path): string {
   return path.join(".");
 }
 
 /**
- * The node a diagnostic is about, by where in the recipe its context says
- * it is: a task or the teardown, or a step of it, which may be inside a
- * parallel step ("tasks.1.steps.2.parallel.0"). Null when it is about none.
+ * The node a diagnostic or outline step path is about, by where in the recipe
+ * its indices say it is: a task or the teardown, or a step of it, which may be
+ * inside a parallel step ("tasks.1.steps.2.parallel.0"). Null when about none.
  */
 export function diagnosticNode(context: Context | undefined): string | null {
   let owner: Path;

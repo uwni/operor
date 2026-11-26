@@ -30,6 +30,16 @@ pub const Reporter = struct {
         add: *const fn (*anyopaque, Diagnostic) error{OutOfMemory}!void,
     };
 
+    /// A reporter that drops every diagnostic.
+    pub const discard: Reporter = .{
+        .diagnostics = undefined,
+        .vtable = &discard_vtable,
+    };
+
+    const discard_vtable = VTable{ .add = discardAdd };
+
+    fn discardAdd(_: *anyopaque, _: Diagnostic) error{OutOfMemory}!void {}
+
     pub fn withContext(self: Reporter, context: Context) Reporter {
         var out = self;
         out.context = context;

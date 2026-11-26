@@ -6,13 +6,14 @@ const command_mod = @import("../command.zig");
 const expr = @import("../../expr.zig");
 const slot_map_mod = @import("slot_map.zig");
 const expr_compile = @import("expr_compile.zig");
+const rules = @import("rules.zig");
 
 const SlotMap = slot_map_mod.SlotMap;
 const DiagnosticContext = slot_map_mod.DiagnosticContext;
 pub fn compileStepArgs(
     arena: std.mem.Allocator,
     command: *const command_mod.PrecompiledCommand,
-    doc_args: ?std.StringHashMap(config.ArgValueDoc),
+    doc_args: ?std.array_hash_map.String(config.ArgValueDoc),
     slot_map: *const SlotMap,
     diag: diagnostic.Reporter,
     base_context: DiagnosticContext,
@@ -143,7 +144,7 @@ pub fn compileArgScalar(
 ) !expr.Expression {
     return switch (value) {
         .string => |text| {
-            if (std.mem.indexOf(u8, text, "${") != null) {
+            if (rules.isArgExpression(text)) {
                 return expr_compile.compileExpr(slot_map, arena, diag, context, text, .argument);
             }
             return makeLiteralExpr(arena, .{ .push_string = try arena.dupe(u8, text) });
@@ -189,7 +190,7 @@ pub fn validateOptionDocScalar(
         .string => |s| s,
         else => return diag.withContext(context).fail(null, .{ .invalid_option_value = {} }),
     };
-    if (std.mem.indexOf(u8, key, "${") != null) return;
+    if (rules.isArgExpression(key)) return;
     for (entries) |entry| {
         if (std.mem.eql(u8, entry.key, key)) return;
     }

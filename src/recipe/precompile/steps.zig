@@ -9,6 +9,7 @@ const adapter_mod = @import("adapter.zig");
 const args_mod = @import("args.zig");
 const expr_compile = @import("expr_compile.zig");
 const cross_join_mod = @import("cross_join.zig");
+const rules = @import("rules.zig");
 
 const SlotMap = slot_map_mod.SlotMap;
 const DiagnosticContext = slot_map_mod.DiagnosticContext;
@@ -36,7 +37,7 @@ pub fn precompileTasks(
         };
 
         const task_name = try arena.dupe(u8, task_cfg.name);
-        const task_iter = task_cfg.iter orelse true;
+        const task_iter = task_cfg.iter orelse recipe_ir.Task.default_iter;
 
         if (task_cfg.cross_join) |cross_join| {
             const task_context: DiagnosticContext = .{ .task_idx = task_idx };
@@ -169,14 +170,11 @@ pub fn precompileCallStep(
     step_context: DiagnosticContext,
     diag: diagnostic.Reporter,
 ) !recipe_ir.Step {
-    const dot_pos = std.mem.findScalar(u8, cfg.call, '.') orelse {
+    const target = rules.splitCall(cfg.call) orelse {
         return diag.withContext(step_context).fail(null, .{ .invalid_call_format = .{ .call = cfg.call } });
     };
-    const instrument_name = cfg.call[0..dot_pos];
-    const command_name = cfg.call[dot_pos + 1 ..];
-    if (instrument_name.len == 0 or command_name.len == 0) {
-        return diag.withContext(step_context).fail(null, .{ .invalid_call_format = .{ .call = cfg.call } });
-    }
+    const instrument_name = target.instrument;
+    const command_name = target.command;
 
     var call_context = step_context;
     call_context.instrument_name = instrument_name;
@@ -221,7 +219,7 @@ pub fn precompileCallStep(
             for (object_spec.segments) |seg| switch (seg) {
                 .literal => {},
                 .field => |f| {
-                    const field_slot_name = try arena.print("{s}.{s}", .{ label, f.name });
+                    const field_slot_name = try rules.objectFieldVariable(arena, label, f.name);
                     object_field_slots[idx] = try slot_map.varSlotIndex(diag, assign_context, field_slot_name);
                     idx += 1;
                 },
@@ -309,9 +307,11 @@ pub fn precompileParallelStep(
     step_context: DiagnosticContext,
     diag: diagnostic.Reporter,
 ) anyerror!recipe_ir.Step {
-    for (cfg.parallel) |*inner| {
-        if (inner.* == .parallel) {
-            return diag.withContext(step_context).fail(null, .{ .nested_parallel_step = {} });
+    if (!rules.allows_nested_parallel) {
+        for (cfg.parallel) |*inner| {
+            if (inner.* == .parallel) {
+                return diag.withContext(step_context).fail(null, .{ .nested_parallel_step = {} });
+            }
         }
     }
 

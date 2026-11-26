@@ -250,11 +250,53 @@ pub const Ast = struct {
                 else => false,
             };
         }
+
+        /// Appends the names of variable references in `self`, in left-to-right order.
+        pub fn collectVarRefs(
+            self: *const Node,
+            allocator: std.mem.Allocator,
+            out: *std.ArrayList([]const u8),
+        ) std.mem.Allocator.Error!void {
+            switch (self.data) {
+                .int, .float, .bool, .string => {},
+                .load_var => |ref| try appendVarRef(ref, allocator, out),
+                .load_list_len => |ref| try appendVarRef(ref, allocator, out),
+                .load_list_elem => |data| {
+                    try appendVarRef(data.ref, allocator, out);
+                    try data.index.collectVarRefs(allocator, out);
+                },
+                .call_join => |data| {
+                    try appendVarRef(data.ref, allocator, out);
+                    try data.delim.collectVarRefs(allocator, out);
+                },
+                .unary => |data| try data.child.collectVarRefs(allocator, out),
+                .binary => |data| {
+                    try data.lhs.collectVarRefs(allocator, out);
+                    try data.rhs.collectVarRefs(allocator, out);
+                },
+                .logical_and => |data| {
+                    try data.lhs.collectVarRefs(allocator, out);
+                    try data.rhs.collectVarRefs(allocator, out);
+                },
+                .logical_or => |data| {
+                    try data.lhs.collectVarRefs(allocator, out);
+                    try data.rhs.collectVarRefs(allocator, out);
+                },
+            }
+        }
     };
 
     pub fn deinit(self: *Ast, allocator: std.mem.Allocator) void {
         destroyNode(allocator, self.root);
         self.* = undefined;
+    }
+
+    pub fn collectVarRefs(
+        self: *const Ast,
+        allocator: std.mem.Allocator,
+        out: *std.ArrayList([]const u8),
+    ) std.mem.Allocator.Error!void {
+        try self.root.collectVarRefs(allocator, out);
     }
 
     pub fn bindVariables(self: *Ast, slots: anytype, diagnostics: diagnostic.Reporter) CompileError!void {
@@ -280,6 +322,13 @@ pub const Ast = struct {
         return .{ .ops = try out.toOwnedSlice(allocator) };
     }
 };
+
+fn appendVarRef(ref: VariableRef, allocator: std.mem.Allocator, out: *std.ArrayList([]const u8)) std.mem.Allocator.Error!void {
+    switch (ref) {
+        .name => |name| try out.append(allocator, name),
+        .binding => {},
+    }
+}
 
 fn bindVariableRef(ref: *VariableRef, slots: anytype, diagnostics: diagnostic.Reporter, span: Span) CompileError!void {
     switch (ref.*) {

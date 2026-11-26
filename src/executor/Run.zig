@@ -268,6 +268,27 @@ pub fn precompile(
     return recipe_mod.precompile(allocator, io, adapter_dir, recipe_path, source, diagnostics.reporter());
 }
 
+/// Like `precompile`, and also builds the recipe's outline in `outline_arena`
+/// whenever the document parses, even if later checks fail.
+pub fn precompilePreview(
+    allocator: std.mem.Allocator,
+    outline_arena: std.mem.Allocator,
+    io: std.Io,
+    adapter_dir_path: []const u8,
+    recipe_path: []const u8,
+    source: ?[]const u8,
+    sink: event.EventSink,
+) !recipe_mod.PreviewResult {
+    const adapter_dir = recipe_mod.openAdapterDir(io, adapter_dir_path) catch |err| {
+        sink.emit(&.{ .setup_error = .{ .adapter_dir = .{ .path = adapter_dir_path, .err = @errorName(err) } } });
+        return .{};
+    };
+    defer adapter_dir.close(io);
+
+    var diagnostics: event.DiagnosticEvents = .{ .sink = sink, .file_path = recipe_path };
+    return recipe_mod.precompilePreview(allocator, outline_arena, io, adapter_dir, recipe_path, source, diagnostics.reporter());
+}
+
 /// Claims the recipe's instruments in the process's registry, as `owner`.
 /// One that another run or session of the process uses is reported as a
 /// `setup_error` event, followed by `error.Diagnosed`.

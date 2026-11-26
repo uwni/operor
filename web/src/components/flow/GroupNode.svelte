@@ -12,13 +12,18 @@
   const task = $derived(data.task);
   /** The middle of the header's first line. */
   const headerMiddle = 17;
+  const iter = $derived(task === null ? null : (task.iter ?? data.defaultIter ?? data.outline?.iter ?? null));
   /** E.g. "voltage (3) × channel (2): 6 runs", and each variable's values for its title. */
   const crossJoin = $derived.by(() => {
     const axes = task?.crossJoin;
     if (!axes) return null;
-    const runs = axes.reduce((count, axis) => count * axis.values.length, 1);
+    const outline = data.outline?.cross_join ?? null;
+    const summaryAxes = outline
+      ? outline.axes.map((axis) => `${axis.name} (${axis.count})`).join(" × ")
+      : axes.map((axis) => `${axis.name} (${axis.values.length})`).join(" × ");
+    const runs = outline ? `: ${outline.combinations} run${outline.combinations === 1 ? "" : "s"}` : "";
     return {
-      summary: `${axes.map((axis) => `${axis.name} (${axis.values.length})`).join(" × ")}: ${runs} run${runs === 1 ? "" : "s"}`,
+      summary: `${summaryAxes}${runs}`,
       values: axes.map((axis) => `${axis.name}: ${axis.values.join(", ")}`).join("\n"),
     };
   });
@@ -45,7 +50,12 @@
         <span class="flow-kind">task</span>
         <input class="nodrag flow-input" value={task.name} onchange={(event) => editor.set([...task.path, "name"], event.currentTarget.value.trim())} />
         <label class="nodrag flow-kind" title="Counts as an iteration: increments $ITER and writes a frame">
-          <input type="checkbox" checked={task.iter} onchange={(event) => editor.set([...task.path, "iter"], event.currentTarget.checked ? null : false)} />
+          <input
+            type="checkbox"
+            checked={iter ?? false}
+            disabled={iter === null}
+            onchange={(event) => editor.set([...task.path, "iter"], event.currentTarget.checked === data.defaultIter ? null : event.currentTarget.checked)}
+          />
           iteration
         </label>
       </div>
