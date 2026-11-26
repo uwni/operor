@@ -31,4 +31,5 @@
     .summary_current_usage = "[SUMMARY] current usage ratio: {[used]d}/{[capacity]d} ({[percent]d}%)",
     .summary_overflows = "[SUMMARY] frame buffer overflows: {[count]d}",
     .run_failed = "error: the run failed: {[err]s}",
+    .run_failed_unknown = "error: the run failed: unknown error",
 }

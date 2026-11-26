@@ -81,7 +81,7 @@ REPL 页面（`#/repl`）是 `operor repl`，放在页面上的终端里：命�
 - **文件**：`run.get` 的 `data_file` 和 `files`。数据文件的路径可以复制；recipe 和 adapter 是运行当时编译的那一份（5.4），用 `run.file` 取回，可以在页面里查看，也可以下载（`Blob`）。取回的内容按文件名缓存在页面里，只取一次（`src/lib/files.ts`）。在有这两个字段之前记录的运行没有这一节。
 - **状态栏**：和网关的连接状态，operord 的版本和 pid（`daemon.status`）。
 
-事件的文字：措辞只有一份，`operor run` 和页面共用。诊断消息在 `src/diagnostic_messages.zon`，其他事件的每一行在 `src/run_messages.zon`，仪器错误的说明在 `InstrumentSession.error_descriptions`；网关把这三张表放进 `/api/info`，页面把 `{[variable]s}` 这样的占位符换成事件里的字段（旧记录里没有的字段显示成 `?`）。缓冲区占用的百分比和 teardown 的时限也写在事件里，页面不用自己算。页面的渲染代码只挑选用哪一行，对事件的每个类型和 `kind` 做穷尽的 switch，类型来自生成的协议类型（8.3.8），新增事件时少写一种，TypeScript 就编译不过。诊断那一行的拼法（位置、上下文、源码片段的先后）在 `diagnostic.write` 和页面里各写了一份。
+事件的文字：措辞只有一份，`operor run` 和页面共用。诊断消息在 `src/diagnostic_messages.zon`，其他事件的每一行在 `src/run_messages.zon`，仪器错误的说明在 `InstrumentSession.error_descriptions`；网关把这三张表放进 `/api/info`，页面把 `{[variable]s}` 这样的占位符换成事件里的字段。缓冲区占用的百分比和 teardown 的时限也写在事件里，旧记录里没有的由 operord 读回时补上（5.4），页面不用自己算，也不用补；失败的运行没有错误名时，和 `operor attach` 一样用 `run_failed_unknown` 那一行。页面的渲染代码只挑选用哪一行，对事件的每个类型和 `kind` 做穷尽的 switch，类型来自生成的协议类型（8.3.8），新增事件时少写一种，TypeScript 就编译不过。诊断那一行的拼法（位置、上下文、源码片段的先后）在 `diagnostic.write` 和页面里各写了一份。
 
 ## 8.3.8 前端
 

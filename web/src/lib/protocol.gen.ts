@@ -216,15 +216,15 @@ export type DiagnosticMessage =
 export type RunError =
   | { kind: "file_sink_write_failed"; err: string }
   | { kind: "teardown_step_failed"; step: number; err: string }
-  | { kind: "teardown_timed_out"; step: number; limit_s?: number | null };
+  | { kind: "teardown_timed_out"; step: number; limit_s: number };
 
 export interface Summary {
   buffer_capacity: number;
   max_buffer_usage: number;
   current_buffer_usage: number;
   frame_buffer_overflows: number;
-  max_usage_percent?: number | null;
-  current_usage_percent?: number | null;
+  max_usage_percent: number;
+  current_usage_percent: number;
 }
 
 export type Teardown = Record<string, never>;

@@ -1,0 +1,27 @@
+{
+  "stored": [
+    "{\"run\":\"20261120-101500-1\",\"seq\":1,\"event\":{\"type\":\"task\",\"data\":{\"index\":0,\"name\":\"sweep\"}}}",
+    "{\"run\":\"20261120-101500-1\",\"seq\":2,\"event\":{\"type\":\"run_error\",\"data\":{\"kind\":\"teardown_timed_out\",\"step\":2}}}",
+    "{\"run\":\"20261120-101500-1\",\"seq\":3,\"event\":{\"type\":\"summary\",\"data\":{\"buffer_capacity\":64,\"max_buffer_usage\":16,\"current_buffer_usage\":3,\"frame_buffer_overflows\":0}}}",
+    "{\"run\":\"20261120-101500-1\",\"seq\":4,\"event\":{\"type\":\"state\",\"data\":{\"status\":\"failed\",\"err\":null}}}"
+  ],
+  "events": [
+    { "type": "task", "data": { "index": 0, "name": "sweep" } },
+    { "type": "run_error", "data": { "kind": "teardown_timed_out", "step": 2, "limit_s": 20 } },
+    {
+      "type": "summary",
+      "data": { "buffer_capacity": 64, "max_buffer_usage": 16, "current_buffer_usage": 3, "frame_buffer_overflows": 0, "max_usage_percent": 25, "current_usage_percent": 4 }
+    },
+    { "type": "state", "data": { "status": "failed", "err": null } }
+  ],
+  "lines": [
+    "[task] sweep",
+    "[ERROR] teardown took longer than 20 s; steps from 2 on did not run",
+    "[SUMMARY] overflow strategy: warn_and_stop",
+    "[SUMMARY] buffer capacity: 64",
+    "[SUMMARY] max buffer usage: 16/64 (25%)",
+    "[SUMMARY] current usage ratio: 3/64 (4%)",
+    "[SUMMARY] frame buffer overflows: 0",
+    "error: the run failed: unknown error"
+  ]
+}

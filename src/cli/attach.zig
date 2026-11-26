@@ -80,7 +80,7 @@ pub fn follow(gpa: std.mem.Allocator, io: std.Io, client: *protocol.Client, run_
         if (state.status == .failed) {
             var buffer: [256]u8 = undefined;
             var stderr = std.Io.File.stderr().writerStreaming(io, &buffer);
-            operor.TextRenderer.writeRunFailed(&stderr.interface, state.err orelse "unknown error") catch {};
+            operor.TextRenderer.writeRunFailed(&stderr.interface, state.err) catch {};
             stderr.interface.flush() catch {};
             return error.Diagnosed;
         }

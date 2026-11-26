@@ -13,6 +13,7 @@ const protocol = @import("protocol");
 const Run = @import("../executor/Run.zig");
 const Activity = @import("Activity.zig");
 const EventLog = @import("EventLog.zig");
+const stored = @import("stored.zig");
 const Record = @import("Runs/Record.zig");
 const snapshot = @import("Runs/snapshot.zig");
 
@@ -356,9 +357,10 @@ fn load(runs: *Runs) !void {
     }{ .records = runs.records.values() });
 }
 
-/// Lists the run recorded in directory `name`. A run that was in progress
-/// when its operord stopped is recorded as failed, as of when its log was
-/// last written.
+/// Lists the run recorded in directory `name`, with what an older operord's
+/// record lacks filled in (`stored.zig`). A run that was in progress when
+/// its operord stopped is recorded as failed, as of when its log was last
+/// written.
 fn loadRecord(runs: *Runs, name: []const u8) !void {
     const io = runs.io;
     var arena_state: std.heap.ArenaAllocator = .init(runs.gpa);
@@ -369,7 +371,7 @@ fn loadRecord(runs: *Runs, name: []const u8) !void {
         error.FileNotFound => return error.NotStarted,
         else => |e| return e,
     };
-    var result = try serde.json.fromSlice(api.run_get.Result, arena, json);
+    var result = try serde.json.fromSliceWithMap(api.run_get.Result, arena, json, stored.map);
     if (!std.mem.eql(u8, result.run.id, name)) return error.WrongRunId;
     const stopped_at: ?i64 = if (result.run.status.isFinal()) null else stopped_at: {
         const events = try runs.dir.statFile(io, try std.fs.path.join(arena, &.{ name, EventLog.file_name }), .{});

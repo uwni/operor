@@ -6,8 +6,6 @@ const std = @import("std");
 const tty = @import("../tty.zig");
 const diagnostic = @import("../diagnostic.zig");
 const event = @import("event.zig");
-const pipeline = @import("pipeline/root.zig");
-const scheduler = @import("scheduler.zig");
 const InstrumentSession = @import("InstrumentSession.zig");
 /// The wording of every line, shared with the web UI.
 pub const messages = @import("../run_messages.zon");
@@ -128,25 +126,14 @@ pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
         .run_error => |run_error| switch (run_error) {
             .file_sink_write_failed => |e| try writer.print(line(messages.file_sink_write_failed), .{ .err = e.err }),
             .teardown_step_failed => |e| try writer.print(line(messages.teardown_step_failed), .{ .step = e.step, .err = e.err }),
-            .teardown_timed_out => |e| try writer.print(line(messages.teardown_timed_out), .{
-                .limit_s = e.limit_s orelse @as(u64, @intCast(scheduler.teardown_timeout.toSeconds())),
-                .step = e.step,
-            }),
+            .teardown_timed_out => |e| try writer.print(line(messages.teardown_timed_out), .{ .limit_s = e.limit_s, .step = e.step }),
         },
         .teardown => try writer.print(line(messages.teardown), .{}),
         .summary => |s| {
             try writer.print(line(messages.summary_strategy), .{});
             try writer.print(line(messages.summary_capacity), .{ .capacity = s.buffer_capacity });
-            try writer.print(line(messages.summary_max_usage), .{
-                .used = s.max_buffer_usage,
-                .capacity = s.buffer_capacity,
-                .percent = s.max_usage_percent orelse pipeline.usagePercent(s.max_buffer_usage, s.buffer_capacity),
-            });
-            try writer.print(line(messages.summary_current_usage), .{
-                .used = s.current_buffer_usage,
-                .capacity = s.buffer_capacity,
-                .percent = s.current_usage_percent orelse pipeline.usagePercent(s.current_buffer_usage, s.buffer_capacity),
-            });
+            try writer.print(line(messages.summary_max_usage), .{ .used = s.max_buffer_usage, .capacity = s.buffer_capacity, .percent = s.max_usage_percent });
+            try writer.print(line(messages.summary_current_usage), .{ .used = s.current_buffer_usage, .capacity = s.buffer_capacity, .percent = s.current_usage_percent });
             try writer.print(line(messages.summary_overflows), .{ .count = s.frame_buffer_overflows });
             if (s.frame_buffer_overflows > 0) try writer.print(line(messages.buffer_hint), .{});
         },
@@ -154,9 +141,11 @@ pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
     }
 }
 
-/// The line that ends `operor run` and `operor attach` when the run failed.
-pub fn writeRunFailed(writer: *std.Io.Writer, err: []const u8) !void {
-    try writer.print(line(messages.run_failed), .{ .err = err });
+/// The line that ends `operor run` and `operor attach` when the run failed
+/// with `err`, the error's name, which a failed state should have.
+pub fn writeRunFailed(writer: *std.Io.Writer, err: ?[]const u8) !void {
+    if (err) |name| return writer.print(line(messages.run_failed), .{ .err = name });
+    try writer.print(line(messages.run_failed_unknown), .{});
 }
 
 /// `text` as the terminal shows it: its leading tag, "error: " or
@@ -202,7 +191,7 @@ test "renders log events as text" {
 
     s.emit(&.{ .plan = .{ .expected_iterations = 3, .data_file = "/data/sweep-1.csv" } });
     s.emit(&.{ .dry_run = .{ .adapter = "psu.yaml", .command = "VOLT 5" } });
-    s.emit(&.{ .summary = .{ .buffer_capacity = 64, .max_buffer_usage = 16, .current_buffer_usage = 0, .frame_buffer_overflows = 0 } });
+    s.emit(&.{ .summary = .{ .buffer_capacity = 64, .max_buffer_usage = 16, .current_buffer_usage = 0, .frame_buffer_overflows = 0, .max_usage_percent = 25, .current_usage_percent = 0 } });
 
     const text = out.written();
     try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, " Expected iterations: 3\n"));

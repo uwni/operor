@@ -7,7 +7,7 @@ dry-run 不接触硬件，下面的测试都能在现在的 CI（Ubuntu）上跑
 - **Run 句柄**（已实现，`src/executor/run_test.zig`）：dry-run recipe 的启动、等待和取消；两个运行同时进行，取消其中一个不影响另一个；事件顺序正确。
 - **CLI 输出**：现有测试检查的文本保持不变。
 - **协议**（已实现，`src/daemon/connection_test.zig`）：在测试里启动服务端，目录指向临时目录，通过真实的 socket 和 `protocol.Client` 调用各个方法：一个客户端收到 dry-run 的全部事件，另一个客户端用 `from_seq` 续订，事件没有缺口也没有重复；`hello` 之前的请求、协议版本不同、相对路径、recipe 有错、运行中删除或关闭、取消运行；关闭时有订阅和帧推送正在进行（`Server.zig`）。另有事件日志、运行 ID、协议消息的单元测试。
-- **生命周期**（已实现）：第二个 operord 实例报错退出、有残留 socket 文件时能正常启动（`RuntimeDir.zig`）；空闲超时后自动退出，有客户端连着时不退出；重启后从 `runs/` 读回已结束的运行，事件和 `run.get` 的结果都和原来一样；运行途中被停掉的运行记为 `OperordExited`，事件日志里写了一半的行被截掉；删除运行时目录也删掉（`Server.zig`）。另有事件日志落盘和读回、日志文件轮转、空闲计时的单元测试。
+- **生命周期**（已实现）：第二个 operord 实例报错退出、有残留 socket 文件时能正常启动（`RuntimeDir.zig`）；空闲超时后自动退出，有客户端连着时不退出；重启后从 `runs/` 读回已结束的运行，事件和 `run.get` 的结果都和原来一样；运行途中被停掉的运行记为 `OperordExited`，事件日志里写了一半的行被截掉；删除运行时目录也删掉（`Server.zig`）。之前的 operord 写的记录读回时补上缺的字段，事件日志只改写一次，`operor attach` 和页面对它们打印的一样（`src/daemon/stored_test.zig` 和 `web/src/lib/events.test.ts` 用同一份 `src/daemon/old_events.json`）。另有事件日志落盘和读回、日志文件轮转、空闲计时的单元测试。
 - **端到端**：三种启动方式都跑过。
   - 在终端里直接运行：SIGHUP 正常关闭并取消运行，不会空闲退出，残留的 socket 被替换，第二个实例被拒绝。
   - 模拟 systemd 的 socket 激活（在 fd 3 上交出监听 socket，并设置 `LISTEN_PID`/`LISTEN_FDS`）：operord 接过 socket 并标明是服务管理器启动的；手动运行的 operord 不抢这个 socket；空闲退出后 socket 文件留给服务管理器。

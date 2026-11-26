@@ -105,6 +105,7 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 - 数据帧只推送实时数据，不回放。完整数据在文件 sink（`file_path`）里。客户端重连后先用 `run.get` 拿最新一帧作为快照。帧推送使用 4.5 的订阅，客户端读得太慢时丢帧，丢了多少在 `dropped` 里。
 - `runs/<id>/run.json` 就是 `run.get` 的返回值：运行开始时写一次，结束时再写一次，每次整份替换（`createFileAtomic`），不会留下写了一半的文件。
 - 运行准备好之后、写 `run.json` 之前，operord 把编译这次运行用的 recipe 和 adapter 原文存进运行目录：`runs/<id>/recipe/<文件名>`、`runs/<id>/adapters/<文件名>`（`src/daemon/Runs/snapshot.zig`）。原文来自预编译读到的那一份（`PrecompiledRecipe.source` 和 `adapter_sources`，只含用到的 adapter），所以就是这次运行编译的内容，之后改了 recipe 或 adapter 也看得到运行当时用的是什么。文件名列在 `run.json` 的 `files` 里，operord 重启后也在；`run.file` 只读这些文件。adapter 的文件名相同时只留第一个。
+- 事件和 `run.get` 的结果后来加了字段（`summary` 的 `max_usage_percent`、`current_usage_percent`，`teardown_timed_out` 的 `limit_s`），协议里它们都是必有的。之前的 operord 写下的记录没有，由 operord 读回时补上，只在 `src/daemon/stored.zig` 这一处：`run.json` 读的时候补；事件日志的行原样发给订阅者，所以启动时读回日志（本来就逐行数），`summary` 和 `run_error` 的行缺字段时，把整个文件补好后替换一次（`createFileAtomic`），以后不用再补；别的行按事件的类型略过，不解析。百分比和运行时一样用 `usagePercent` 算，时限是当时的 20 秒。客户端因此不用自己补，`operor attach` 和页面对同一条旧记录打印的一样。
 - 运行记录一直保留，直到客户端用 `run.remove`（`operor rm`）删除；operord 退出后也还在。operord 启动时读回 `runs/` 里的全部记录，`ps`、`attach`、`run.get` 都能看到。测量数据（`file_path`）不属于运行记录，operord 从不删除。
 - `run.json` 里的状态还没结束，说明上一个 operord 在运行途中停掉了（崩溃、被 kill、断电，或关闭时 30 秒内没停下）。这样的运行读回时记为 `failed`，错误名 `OperordExited`，结束时间取事件日志最后一次写入的时间；事件日志里写了一半的最后一行被截掉，末尾补上这个终态，所以 attach 照样能正常结束。
 - 运行 ID 的序号每个 operord 从 1 开始，和已有记录重名时跳过（创建目录失败即重名）。

@@ -17,4 +17,6 @@ test {
     _ = @import("Runs.zig");
     _ = @import("run_files_test.zig");
     _ = @import("session_test.zig");
+    _ = @import("stored.zig");
+    _ = @import("stored_test.zig");
 }

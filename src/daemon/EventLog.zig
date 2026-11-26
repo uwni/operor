@@ -17,6 +17,7 @@ const EventLog = @This();
 const std = @import("std");
 const protocol = @import("protocol");
 const executor_event = @import("../executor/event.zig");
+const stored = @import("stored.zig");
 
 const Event = protocol.event.Event;
 const State = protocol.event.State;
@@ -99,24 +100,19 @@ pub fn init(allocator: std.mem.Allocator, io: std.Io) EventLog {
 }
 
 /// Opens the log of a run that a previous operord recorded in `dir`. A line
-/// that was cut short when that operord stopped is removed. Call `restoreEnd`
-/// or `end` next.
+/// that was cut short when that operord stopped is removed, and lines that
+/// an older operord wrote get the fields they lack (`stored.readLog`). Call
+/// `restoreEnd` or `end` next.
 pub fn open(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, run_id: []const u8) !EventLog {
     var log: EventLog = .init(allocator, io);
     errdefer log.deinit();
     log.location = try .init(allocator, dir, run_id);
-    const file = try dir.openFile(io, log.location.?.sub_path, .{ .mode = .read_write });
+    const sub_path = log.location.?.sub_path;
+    const read = try stored.readLog(allocator, io, dir, sub_path);
+    log.numbered = read.lines;
+    log.size = read.size;
+    const file = try dir.openFile(io, sub_path, .{ .mode = .read_write });
     errdefer file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var reader = file.reader(io, &buffer);
-    while (reader.interface.discardDelimiterInclusive('\n')) |_| {
-        log.numbered += 1;
-        log.size = reader.logicalPos();
-    } else |err| switch (err) {
-        error.EndOfStream => {},
-        error.ReadFailed => return reader.err.?,
-    }
     if (try file.length(io) != log.size) try file.setLength(io, log.size);
     log.file = file;
     return log;
@@ -344,7 +340,7 @@ test "subscribers read every numbered event once, the latest live values, and an
     try testing.expect(std.mem.containsAtLeast(u8, written, 1, "\"value\":\"2\""));
     try testing.expect(!std.mem.containsAtLeast(u8, written, 1, "\"value\":\"1\""));
 
-    s.emit(&.{ .summary = .{ .buffer_capacity = 4, .max_buffer_usage = 1, .current_buffer_usage = 0, .frame_buffer_overflows = 0 } });
+    s.emit(&.{ .summary = .{ .buffer_capacity = 4, .max_buffer_usage = 1, .current_buffer_usage = 0, .frame_buffer_overflows = 0, .max_usage_percent = 25, .current_usage_percent = 0 } });
     s.emit(&.{ .state = .{ .status = .failed, .err = "FileSinkFailed" } });
     out.clearRetainingCapacity();
     try testing.expect(try log.writeNew(&cursor, &out.writer));

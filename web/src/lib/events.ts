@@ -52,7 +52,7 @@ export function logLines(event: Event, texts: Texts): LogLine[] {
         case "cancelled":
           return [{ level: "state", text: event.data.status }];
         case "failed":
-          return [error(line("run_failed", { err: event.data.err ?? "unknown error" }))];
+          return [error(event.data.err == null ? line("run_failed_unknown") : line("run_failed", event.data))];
         default:
           return [];
       }
@@ -157,16 +157,15 @@ export function messageText(message: DiagnosticMessage, diagnostics: Record<stri
 
 /**
  * Fills in a Zig format string such as "variable '{[variable]s}' is not
- * declared" with `values`. A value that is missing, as in records from
- * before it was part of the event, shows as "?".
+ * declared" with `values`. Events always have the fields their lines name:
+ * operord fills in what older records lack (src/daemon/stored.zig).
  */
 export function fill(format: string, values: object): string {
   const fields = values as Record<string, unknown>;
   return format.replace(/\{\{|\}\}|\{\[(\w+)\]\w*\}/g, (match, name: string | undefined) => {
     if (match === "{{") return "{";
     if (match === "}}") return "}";
-    const value = fields[name ?? ""];
-    return value === undefined || value === null ? "?" : String(value);
+    return String(fields[name ?? ""]);
   });
 }
 

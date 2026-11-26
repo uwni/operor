@@ -1,32 +1,33 @@
 import { describe, expect, it } from "vitest";
+import oldEvents from "../../../src/daemon/old_events.json?raw";
+import runMessages from "../../../src/run_messages.zon?raw";
 import { diagnosticLine, fill, logLines, messageText, type Texts } from "./events";
 import { FrameSeries, toNumber } from "./frames";
+import type { Event } from "./protocol.gen";
 
-// A few entries in the shape /api/info serves them; the real wording lives
-// in src/run_messages.zon and src/diagnostic_messages.zon.
+/** The strings of a .zon table by name, as /api/info serves them. */
+function zonTable(source: string): Record<string, string> {
+  const table: Record<string, string> = {};
+  for (const [, name, text] of source.matchAll(/^\s*\.(\w+) = ("(?:[^"\\]|\\.)*"),$/gm)) table[name!] = JSON.parse(text!) as string;
+  return table;
+}
+
+// The lines of events as `operor run` words them, and a few entries of the
+// other tables in the shape /api/info serves them; their wording lives in
+// src/diagnostic_messages.zon and InstrumentSession.error_descriptions.
 const texts: Texts = {
   diagnostics: {
     unknown_variable: "variable '{[variable]s}' is not declared in recipe 'vars' section",
     list_index_out_of_bounds: "list index {[index]d} is out of bounds for list of length {[len]d}",
     missing_closing_brace: "missing closing '}}'",
   },
-  messages: {
-    plan_unbounded: "[PLAN] Expected iterations: Unknown (running until manual stop or time limit)",
-    plan_data_file: "[PLAN] Data file: {[path]s}",
-    data_file_exists: "error: data file '{[path]s}' already exists. Delete it, or put {{run}} in the recipe's file_path to give each run a file of its own.",
-    dry_run: "[dry-run] {[adapter]s} -> {[command]s}",
-    summary_max_usage: "[SUMMARY] max buffer usage: {[used]d}/{[capacity]d} ({[percent]d}%)",
-    instrument_open: "error: cannot open instrument '{[instrument]s}' at '{[resource]s}': {[reason]s}",
-    teardown_timed_out: "[ERROR] teardown took longer than {[limit_s]d} s; steps from {[step]d} on did not run",
-    run_failed: "error: the run failed: {[err]s}",
-  },
+  messages: zonTable(runMessages),
   instrument_errors: { InstrumentLocked: "another program or VISA session is using it" },
 };
 
 describe("formats", () => {
-  it("are filled from the event's fields, with ? for what older records lack", () => {
+  it("are filled from the event's fields", () => {
     expect(fill("{[a]s} and {[b]d}", { a: "x", b: 2 })).toBe("x and 2");
-    expect(fill("{[missing]d} s", { missing: null })).toBe("? s");
     expect(fill("closing '}}' or '{{'", {})).toBe("closing '}' or '{'");
   });
 });
@@ -76,7 +77,7 @@ describe("events", () => {
       { level: "dry-run", text: "[dry-run] psu.yaml -> VOLT 5" },
     ]);
     const summary = logLines(
-      { type: "summary", data: { buffer_capacity: 64, max_buffer_usage: 16, current_buffer_usage: 0, frame_buffer_overflows: 0, max_usage_percent: 25 } },
+      { type: "summary", data: { buffer_capacity: 64, max_buffer_usage: 16, current_buffer_usage: 0, frame_buffer_overflows: 0, max_usage_percent: 25, current_usage_percent: 0 } },
       texts,
     );
     expect(summary.map((line) => line.text)).toContain("[SUMMARY] max buffer usage: 16/64 (25%)");
@@ -103,9 +104,10 @@ describe("events", () => {
     ]);
   });
 
-  it("show ? for a teardown limit that older records do not have", () => {
-    const [line] = logLines({ type: "run_error", data: { kind: "teardown_timed_out", step: 2 } }, texts);
-    expect(line?.text).toBe("[ERROR] teardown took longer than ? s; steps from 2 on did not run");
+  it("of an older operord's records print what operor attach prints, from the fields operord fills in", () => {
+    // src/daemon/stored_test.zig reads the same records.
+    const records = JSON.parse(oldEvents) as { events: Event[]; lines: string[] };
+    expect(records.events.flatMap((event) => logLines(event, texts)).map((line) => line.text)).toEqual(records.lines);
   });
 
   it("leave live values to the live panel", () => {
