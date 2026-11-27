@@ -13,6 +13,7 @@ const protocol = @import("protocol");
 const operor = @import("operor");
 const Database = @import("Database.zig");
 const PgFrameSink = @import("FrameSink.zig");
+const read = @import("read.zig");
 const schema = @import("schema.zig");
 
 const RunStore = operor.store;
@@ -43,6 +44,7 @@ pub fn asRunStore(self: *PgStore) RunStore {
             .name = nameFn,
             .prepareRun = prepareRunFn,
             .finishRun = finishRunFn,
+            .readRows = read.readRowsFn,
             .logReachability = logReachabilityFn,
             .deinit = deinitFn,
         },

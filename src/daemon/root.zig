@@ -18,6 +18,8 @@ test {
     _ = @import("EventLog.zig");
     _ = @import("peer_user.zig");
     _ = @import("Runs.zig");
+    _ = @import("Runs/csv_read.zig");
+    _ = @import("run_data_test.zig");
     _ = @import("run_files_test.zig");
     _ = @import("session_test.zig");
     _ = @import("stored.zig");

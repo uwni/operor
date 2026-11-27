@@ -29,6 +29,7 @@ pub const Method = enum {
     @"run.unsubscribe",
     @"run.remove",
     @"run.file",
+    @"run.data",
     @"runs.subscribe",
     @"session.open",
     @"session.close",
@@ -73,6 +74,7 @@ pub const Method = enum {
             .@"run.cancel", .@"run.unsubscribe", .@"run.remove" => run_action,
             .@"run.subscribe" => run_subscribe,
             .@"run.file" => run_file,
+            .@"run.data" => run_data,
             .@"runs.subscribe" => runs_subscribe,
             .@"session.open" => session_open,
             .@"session.close" => session_close,
@@ -328,6 +330,55 @@ pub const run_file = struct {
     };
     pub const Result = struct {
         data: Data,
+    };
+};
+
+/// Which persisted output of a run to read in `run.data`.
+pub const DataSource = enum {
+    /// Prefer PostgreSQL when configured and present; otherwise fall back to CSV.
+    auto,
+    database,
+    csv,
+};
+
+/// The persisted storage backing the rows returned by `run.data`.
+pub const ActualDataSource = enum {
+    database,
+    csv,
+};
+
+/// Reads a bounded page or strided sample of persisted rows from a run's CSV
+/// file or PostgreSQL data table.
+pub const run_data = struct {
+    pub const Params = struct {
+        run: []const u8,
+        source: DataSource = .auto,
+        /// Zero-based index of the first data row to read.
+        offset: u64 = 0,
+        /// Maximum rows to return (clamped to 1..=2000).
+        limit: u32 = 100,
+        /// Take every `stride`-th row starting from `offset` (>= 1).
+        stride: u32 = 1,
+    };
+    pub const Result = struct {
+        source: ActualDataSource,
+        /// File path (for CSV) or `<schema>.<table>` (for PostgreSQL).
+        location: []const u8,
+        /// Column names in order.
+        columns: []const []const u8,
+        /// Row cells as text (aligned with `columns`); null is a missing/NULL cell.
+        rows: []const []const ?[]const u8,
+        /// Total number of persisted data rows in this source.
+        total_rows: u64,
+        /// Zero-based index of the first requested row.
+        offset: u64,
+        /// Row step used when sampling rows from `offset`.
+        stride: u32,
+        /// True when fewer rows than requested were returned because the
+        /// response reached the RPC payload byte budget.
+        truncated: bool = false,
+        /// Persisted sources recorded on this run.
+        available_sources: []const ActualDataSource = &.{},
     };
 };
 

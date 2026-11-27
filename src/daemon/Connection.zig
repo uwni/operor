@@ -148,6 +148,7 @@ fn call(conn: *Connection, comptime method: api.Method, arena: std.mem.Allocator
         .@"run.unsubscribe" => subscriptions_mod.unsubscribe(conn, params),
         .@"run.remove" => runs_mod.removeRun(conn, arena, params),
         .@"run.file" => runs_mod.readRunFile(conn, arena, params),
+        .@"run.data" => runs_mod.readRunData(conn, arena, params),
         .@"runs.subscribe" => subscriptions_mod.followRuns(conn, arena),
         .@"session.open" => sessions_mod.openSession(conn, arena, params),
         .@"session.close" => sessions_mod.closeSession(conn, arena, params),

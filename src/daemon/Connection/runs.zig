@@ -3,11 +3,16 @@ const std = @import("std");
 const protocol = @import("protocol");
 const Connection = @import("../Connection.zig");
 const EventLog = @import("../EventLog.zig");
+const csv_read = @import("../Runs/csv_read.zig");
+const RunStore = @import("../../store/RunStore.zig");
 const Run = @import("../../executor/Run.zig");
 
 const api = protocol.api;
 const Config = protocol.Config;
 const Failure = Connection.Failure;
+
+const max_data_limit: u32 = 2000;
+const max_data_bytes: usize = protocol.rpc.max_message_len / 2;
 
 pub fn startRun(conn: *Connection, arena: std.mem.Allocator, params: api.run_start.Params) !api.Reply(.@"run.start") {
     if (try Connection.relativePath(arena, &.{ params.adapter_dir, params.recipe })) |failure| return .{ .failure = failure };
@@ -106,6 +111,111 @@ pub fn readRunFile(conn: *Connection, arena: std.mem.Allocator, params: api.run_
         else => |e| return e,
     };
     return .{ .result = .{ .data = try .encode(arena, bytes) } };
+}
+
+pub fn readRunData(conn: *Connection, arena: std.mem.Allocator, params: api.run_data.Params) !api.Reply(.@"run.data") {
+    if (params.limit == 0) return .{ .failure = .{ .code = .invalid_params, .message = "limit must be at least 1" } };
+    if (params.stride == 0) return .{ .failure = .{ .code = .invalid_params, .message = "stride must be at least 1" } };
+    const limit = @min(params.limit, max_data_limit);
+
+    const record = conn.server.runs.get(params.run) orelse return .{ .failure = try Connection.runNotFound(arena, params.run) };
+    defer record.release();
+    const got = try record.result(arena);
+
+    var sources_buf: [2]api.ActualDataSource = undefined;
+    var sources_len: usize = 0;
+    if (got.database_table != null) {
+        sources_buf[sources_len] = .database;
+        sources_len += 1;
+    }
+    if (got.data_file != null) {
+        sources_buf[sources_len] = .csv;
+        sources_len += 1;
+    }
+    const available_sources = try arena.dupe(api.ActualDataSource, sources_buf[0..sources_len]);
+
+    const chosen: api.ActualDataSource = switch (params.source) {
+        .auto => if (got.database_table != null and conn.server.runs.store != null)
+            .database
+        else if (got.data_file != null)
+            .csv
+        else if (got.database_table) |table| return .{ .failure = .{
+            .code = .internal_error,
+            .message = try arena.print("database is not configured in operord; cannot read '{s}'", .{table}),
+        } } else return .{ .failure = .{
+            .code = .invalid_params,
+            .message = try arena.print("run '{s}' has no persisted data", .{params.run}),
+        } },
+        .database => if (got.database_table != null) .database else return .{ .failure = .{
+            .code = .invalid_params,
+            .message = try arena.print("run '{s}' has no database table", .{params.run}),
+        } },
+        .csv => if (got.data_file != null) .csv else return .{ .failure = .{
+            .code = .invalid_params,
+            .message = try arena.print("run '{s}' has no CSV data file", .{params.run}),
+        } },
+    };
+
+    switch (chosen) {
+        .database => {
+            const table = got.database_table.?;
+            const store = conn.server.runs.store orelse return .{ .failure = .{
+                .code = .internal_error,
+                .message = try arena.print("database is not configured in operord; cannot read '{s}'", .{table}),
+            } };
+            var problem: RunStore.ReadProblem = .{};
+            const page = store.readRows(arena, &.{
+                .table_name = table,
+                .offset = params.offset,
+                .limit = limit,
+                .stride = params.stride,
+                .max_bytes = max_data_bytes,
+            }, &problem) catch |err| {
+                const reason = if (problem.message.len > 0) problem.message else @errorName(err);
+                return .{ .failure = .{
+                    .code = .internal_error,
+                    .message = try arena.print("could not read database table '{s}': {s}", .{ table, reason }),
+                } };
+            };
+            return .{ .result = .{
+                .source = .database,
+                .location = table,
+                .columns = page.columns,
+                .rows = page.rows,
+                .total_rows = page.total_rows,
+                .offset = params.offset,
+                .stride = params.stride,
+                .truncated = page.truncated,
+                .available_sources = available_sources,
+            } };
+        },
+        .csv => {
+            const path = got.data_file.?;
+            const page = csv_read.readFile(
+                arena,
+                conn.server.io,
+                path,
+                params.offset,
+                limit,
+                params.stride,
+                max_data_bytes,
+            ) catch |err| return .{ .failure = .{
+                .code = .internal_error,
+                .message = try arena.print("could not read data file '{s}': {t}", .{ path, err }),
+            } };
+            return .{ .result = .{
+                .source = .csv,
+                .location = path,
+                .columns = page.columns,
+                .rows = page.rows,
+                .total_rows = page.total_rows,
+                .offset = params.offset,
+                .stride = params.stride,
+                .truncated = page.truncated,
+                .available_sources = available_sources,
+            } };
+        },
+    }
 }
 
 /// True when a caller with `(caller_owner, caller_role)` may cancel or remove

@@ -21,6 +21,7 @@ export interface Methods {
   "run.unsubscribe": { params: RunRef; result: Empty };
   "run.remove": { params: RunRef; result: Empty };
   "run.file": { params: RunFileParams; result: RunFileResult };
+  "run.data": { params: RunDataParams; result: RunDataResult };
   "runs.subscribe": { params: Empty; result: RunListResult };
   "session.open": { params: SessionOpenParams; result: SessionOpenResult };
   "session.close": { params: SessionRef; result: Empty };
@@ -514,6 +515,30 @@ export interface RunFileResult {
 export type Data =
   | { "text": string }
   | { "base64": string };
+
+export interface RunDataParams {
+  run: string;
+  source?: DataSource;
+  offset?: number;
+  limit?: number;
+  stride?: number;
+}
+
+export type DataSource = "auto" | "database" | "csv";
+
+export interface RunDataResult {
+  source: ActualDataSource;
+  location: string;
+  columns: string[];
+  rows: ((string | null)[])[];
+  total_rows: number;
+  offset: number;
+  stride: number;
+  truncated?: boolean;
+  available_sources?: ActualDataSource[];
+}
+
+export type ActualDataSource = "database" | "csv";
 
 export interface SessionOpenParams {
   resource: string;

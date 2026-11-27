@@ -8,19 +8,30 @@
 
   let { series }: { series: FrameSeries } = $props();
 
-  const palette = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#65a30d"];
+  const fallbackPalette = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#65a30d"];
+  const metadataColumns = new Set(["seq", "recorded_at"]);
   const height = 320;
   const frameChoice = "frame";
 
   let container: HTMLDivElement | undefined = $state();
-  /** Columns on the vertical axis: at first the recorded variables, not the built-in ones like `$ITER`. */
+  /** Columns on the vertical axis: at first the recorded numeric variables, not metadata like `$ITER`, `seq`, `recorded_at`. */
   let shown = $state<string[]>([]);
   /** Column on the horizontal axis; empty for the frame number. */
   let horizontal = $state("");
+  let palette = $state<string[]>(fallbackPalette);
   let themeTick = $state(0);
 
+  function defaultShown(s: FrameSeries): string[] {
+    const hasPoints = s.x.length > 0;
+    const plottable = (column: string) => !hasPoints || s.hasNumericData(column);
+    const primary = s.columns.filter((column) => !column.startsWith("$") && !metadataColumns.has(column) && plottable(column));
+    if (primary.length > 0) return primary.slice(0, 4);
+    const fallback = s.columns.filter((column) => plottable(column));
+    return (fallback.length > 0 ? fallback : s.columns).slice(0, 4);
+  }
+
   $effect.pre(() => {
-    shown = series.columns.filter((column) => !column.startsWith("$")).slice(0, 4);
+    shown = defaultShown(series);
     horizontal = "";
   });
 
@@ -48,8 +59,10 @@
     const target = container;
     const columns = shown;
     const x = horizontal;
-    // The canvas cannot use CSS variables.
+    // The canvas cannot use CSS variables directly.
     const style = getComputedStyle(target);
+    const colors = fallbackPalette.map((fallback, i) => style.getPropertyValue(`--chart-${i + 1}`).trim() || fallback);
+    palette = colors;
     const muted = style.getPropertyValue("--muted-foreground").trim();
     const grid = style.getPropertyValue("--border").trim();
     const axis = { stroke: muted, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid, width: 1 } };
@@ -60,7 +73,12 @@
         scales: { x: { time: false } },
         series: [
           { label: x === "" ? "frame" : x },
-          ...columns.map((column, i) => ({ label: column, stroke: palette[i % palette.length], width: 1.5 })),
+          ...columns.map((column, i) => ({
+            label: column,
+            stroke: colors[i % colors.length],
+            width: 1.5,
+            points: { show: (u: uPlot) => (u.data[0]?.length ?? 0) <= 32, size: 5 },
+          })),
         ],
         axes: [axis, axis],
         legend: { live: true },

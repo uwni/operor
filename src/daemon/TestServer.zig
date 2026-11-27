@@ -10,6 +10,7 @@ const std = @import("std");
 const protocol = @import("protocol");
 const testing = @import("../testing.zig");
 const Env = @import("../executor/Env.zig");
+const RunStore = @import("../store/RunStore.zig");
 const Server = @import("Server.zig");
 const RuntimeDir = @import("RuntimeDir.zig");
 
@@ -20,6 +21,8 @@ runtime_dir: RuntimeDir,
 /// Where the server's VISA functions come from; by default the platform's
 /// library.
 visa: Env.VisaSource,
+/// Optional `RunStore` injected into `Env`.
+store: ?RunStore,
 safe_allocator: std.heap.SafeAllocator,
 threaded: std.Io.Threaded,
 env: Env,
@@ -30,6 +33,7 @@ pub fn init(self: *TestServer) !void {
     self.workspace = .init(std.testing.allocator);
     errdefer self.workspace.deinit();
     self.visa = .{ .library = null };
+    self.store = null;
     try self.workspace.makePath("run");
     try self.workspace.makePath("state");
 }
@@ -54,7 +58,7 @@ pub fn start(self: *TestServer, idle_timeout: ?std.Io.Duration) !void {
     self.threaded = .init(server_gpa, .{});
     errdefer self.threaded.deinit();
     const io = self.threaded.io();
-    self.env = try .init(server_gpa, io, .{ .visa = self.visa });
+    self.env = try .init(server_gpa, io, .{ .visa = self.visa, .store = self.store });
     errdefer self.env.deinit();
     self.server = try .init(server_gpa, io, &self.env, try self.runtime_dir.listen(io), .{
         .runs_dir = runs_dir,

@@ -185,4 +185,21 @@ test "live PostgreSQL dual-schema storage round-trip" {
         try std.testing.expect(try row.get(i64, 6) > 1_700_000_000_000_000);
     }
     try std.testing.expectEqual(@as(i64, 4), seq);
+
+    // 4. RunStore.readRows reads back columns and strided rows as text.
+    var read_problem: operor.store.ReadProblem = .{};
+    const page = try run_store.readRows(arena, &.{
+        .table_name = try std.fmt.allocPrint(arena, "{s}.phase_power_20261127_032055_001_aaaa", .{data_schema}),
+        .offset = 0,
+        .limit = 10,
+        .stride = 2,
+    }, &read_problem);
+    try std.testing.expectEqual(@as(u64, 3), page.total_rows);
+    try std.testing.expectEqual(@as(usize, 8), page.columns.len);
+    try std.testing.expectEqualStrings("seq", page.columns[0]);
+    try std.testing.expectEqualStrings("x", page.columns[2]);
+    try std.testing.expectEqual(@as(usize, 2), page.rows.len);
+    try std.testing.expectEqualStrings("1", page.rows[0][0].?);
+    try std.testing.expectEqualStrings("3", page.rows[1][0].?);
+    try std.testing.expectEqualStrings("4", page.rows[1][2].?);
 }

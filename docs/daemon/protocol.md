@@ -69,7 +69,8 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 | `run.cancel` | `run` | `{}` | 幂等；运行带有 `owner` 时，仅属主本人或 `admin` 角色可取消，否则返回 `permission_denied` |
 | `run.subscribe` | `run`、`from_seq`（默认 1）、`frames`（默认 false） | `seq` | 之后推送 `run.event`；`frames` 为 true 时还推送 `run.frames`。同一连接重复订阅返回 `already_subscribed` |
 | `run.unsubscribe` | `run` | `{}` | 没订阅也不报错；连接断开时自动取消 |
-| `run.file` | `run`、`name` | `data` | 读 `run.get` 的 `files` 里列出的一个文件，`data` 同会话的 `data`（见下）；别的名字返回 `invalid_params` |
+| `run.file` | `run`、`name` | `data` | 读 `run.get` 的 `files` 里列出的文件，别的返回 `invalid_params` |
+| `run.data` | `run`、`source`（`auto`/`database`/`csv`）、`offset`、`limit`（≤2000）、`stride` | `source`、`location`、`columns`、`rows`、`total_rows`、`offset`、`stride`、`truncated`、`available_sources` | 分页或抽样读回运行持久化的 CSV 或 PostgreSQL 数据行（按字节预算截断） |
 | `run.remove` | `run` | `{}` | 只能删除已结束的运行，否则返回 `run_active`；同时删除它在磁盘上的记录。运行带有 `owner` 时，仅属主本人或 `admin` 可删除，否则返回 `permission_denied`。运行刚停下、还在记录结果时，等记录完再删 |
 | `runs.subscribe` | — | `runs` | 和 `run.list` 的返回相同。之后有运行新增或状态改变时推送 `run.updated`，删除时推送 `run.removed`；连接断开时取消。响应总是先于第一条通知，列表之后的变化都会推送；同一个运行连续变化几次时，可能只推送最后的状态。同一连接重复订阅返回 `already_subscribed`。结果太长、发不出去时（见 5.2），订阅随之取消 |
 | `session.open` | `resource`、`adapter_dir` 和 `adapter`（可选） | `session`、`canonical`、`owner` | 打开交互会话（第 7 节）：先占用仪器，再加 VISA 独占锁。`canonical` 是占用时用的规范名（第 7 节），同一台仪器的各种写法都得到它，客户端用它认出自己已经打开的仪器。仪器被运行或别的会话占用时返回 `instrument_in_use`，打不开（包括被别的程序锁住）时返回 `instrument_error`，加载不了 VISA 时返回 `setup_failed`。带 adapter（`adapter_dir` 里的文件名，同 recipe 的 `adapter`）时按它的 `instrument` 设置终止符、超时等，之后可以 `session.call`；adapter 加载不了时返回 `setup_failed`，`error.data.events` 说明原因，比如终止符超过 4 字节（`termination_too_long` 诊断，运行也一样拒绝这个 adapter）。会话属于这个连接，连接断开时自动关闭 |

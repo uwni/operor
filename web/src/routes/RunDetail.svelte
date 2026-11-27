@@ -1,13 +1,12 @@
 <script lang="ts">
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
-  import CopyIcon from "@lucide/svelte/icons/copy";
   import FileCode2Icon from "@lucide/svelte/icons/file-code-2";
   import FolderArchiveIcon from "@lucide/svelte/icons/folder-archive";
-  import InfoIcon from "@lucide/svelte/icons/info";
   import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
   import SearchXIcon from "@lucide/svelte/icons/search-x";
   import SquareIcon from "@lucide/svelte/icons/square";
+  import Table2Icon from "@lucide/svelte/icons/table-2";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import { toast } from "svelte-sonner";
   import * as Alert from "$lib/components/ui/alert";
@@ -19,17 +18,25 @@
   import { Spinner } from "$lib/components/ui/spinner";
   import * as Tabs from "$lib/components/ui/tabs";
   import * as Tooltip from "$lib/components/ui/tooltip";
-  import Plot from "../components/Plot.svelte";
   import RemoveRunDialog from "../components/RemoveRunDialog.svelte";
   import RunFiles from "../components/RunFiles.svelte";
   import RunLiveStrip from "../components/RunLiveStrip.svelte";
   import RunLog from "../components/RunLog.svelte";
+  import RunPlotCard, { type PlotMeta } from "../components/RunPlotCard.svelte";
+  import RunResults from "../components/RunResults.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
   import { app, hasEnded, info, rpc, stopRun } from "../lib/app.svelte";
   import { logLines, type LogLine, type Texts } from "../lib/events";
   import { baseName, dateTime, duration } from "../lib/format";
   import { FrameSeries } from "../lib/frames";
-  import { Code, finalStatuses, type Live, type RunInfo } from "../lib/protocol.gen";
+  import {
+    Code,
+    finalStatuses,
+    type ActualDataSource,
+    type DataSource,
+    type Live,
+    type RunInfo,
+  } from "../lib/protocol.gen";
   import { href } from "../lib/route.svelte";
   import { errorText, RpcFailure } from "../lib/rpc";
 
@@ -37,12 +44,20 @@
 
   /** Most log lines kept; a long dry run logs every command. */
   const maxLines = 5000;
+  /** Maximum points pulled from persisted storage for the overview plot. */
+  const maxPlotPoints = 2000;
 
   const run = $derived<RunInfo | undefined>(app.runs.find((known) => known.id === id));
   let lines = $state<LogLine[]>([]);
   let hiddenLines = $state(0);
   let live = $state<Live | null>(null);
   let series = $state<FrameSeries | null>(null);
+  let plotMeta = $state<PlotMeta>({ kind: "live" });
+  let plotLoading = $state(false);
+  let plotError = $state<string | null>(null);
+  let preferredSource = $state<DataSource>("auto");
+  let persistedRows = $state<number | null>(null);
+  let resultsRefreshKey = $state(0);
   /** Frames operord dropped because the page read too slowly. */
   let dropped = $state(0);
   let problem = $state<string | null>(null);
@@ -51,11 +66,14 @@
   let databaseTable = $state<string | null>(null);
   let files = $state<string[]>([]);
   let confirmRemoveOpen = $state(false);
-  let activeTab = $state<"log" | "files">("log");
+  let activeTab = $state<"results" | "log" | "files">("log");
+  let tabInitialized = false;
+  let plotRequestSeq = 0;
   /** The next event to ask for when subscribing (again). */
   let nextSeq = 1;
   const texts: Texts = $derived(info());
   const issueCount = $derived(lines.filter((line) => line.level === "warning" || line.level === "error").length);
+  const hasPersisted = $derived(dataFile !== null || databaseTable !== null);
 
   $effect(() => {
     const connection = rpc();
@@ -67,13 +85,16 @@
       }
       if (params.seq < nextSeq) return;
       nextSeq = params.seq + 1;
-      if (params.event.type === "state" && finalStatuses.includes(params.event.data.status)) live = null;
+      if (params.event.type === "state" && finalStatuses.includes(params.event.data.status)) {
+        live = null;
+        if (dataFile !== null || databaseTable !== null) resultsRefreshKey++;
+      }
       append(logLines(params.event, texts));
     });
     const stopFrames = connection.on("run.frames", (params) => {
       if (params.run !== id || series === null) return;
       dropped = params.dropped;
-      series.add(params.frames);
+      if (plotMeta.kind === "live") series.add(params.frames);
     });
     const stopOpen = connection.onOpen(() => void follow());
     return () => {
@@ -90,16 +111,83 @@
       dataFile = got.data_file ?? null;
       databaseTable = got.database_table ?? null;
       files = got.files ?? [];
-      if (series === null) {
+      const persisted = dataFile !== null || databaseTable !== null;
+      const ended = finalStatuses.includes(got.run.status);
+
+      if (!tabInitialized) {
+        tabInitialized = true;
+        if (ended && persisted) activeTab = "results";
+      }
+
+      if (persisted && (ended || (series === null && got.frame_count > 1))) {
+        void hydratePlot(got.frame_count, preferredSource);
+      } else if (series === null) {
         series = new FrameSeries(got.columns, got.frame_count - (got.latest_frame ? 1 : 0));
         if (got.latest_frame) series.add([got.latest_frame]);
+        plotMeta = { kind: "live" };
       }
+
       await rpc().call("run.subscribe", { run: id, from_seq: nextSeq, frames: true });
       problem = null;
     } catch (error) {
       if (error instanceof RpcFailure && error.error.code === Code.run_not_found) gone = true;
       else problem = errorText(error);
     }
+  }
+
+  async function hydratePlot(knownRows: number, source: DataSource): Promise<void> {
+    const seq = ++plotRequestSeq;
+    plotLoading = true;
+    plotError = null;
+    try {
+      const initialStride = Math.max(1, Math.ceil(Math.max(1, knownRows) / maxPlotPoints));
+      let res = await rpc().call("run.data", {
+        run: id,
+        source,
+        offset: 0,
+        limit: maxPlotPoints,
+        stride: initialStride,
+      });
+      if (seq !== plotRequestSeq) return;
+      const neededStride = Math.max(1, Math.ceil(res.total_rows / maxPlotPoints));
+      if (neededStride > res.stride) {
+        res = await rpc().call("run.data", {
+          run: id,
+          source: res.source,
+          offset: 0,
+          limit: maxPlotPoints,
+          stride: neededStride,
+        });
+        if (seq !== plotRequestSeq) return;
+      }
+      persistedRows = res.total_rows;
+      series = FrameSeries.fromTable(res.columns, res.rows, res.offset, res.stride);
+      plotMeta = {
+        kind: "persisted",
+        source: res.source,
+        location: res.location,
+        totalRows: res.total_rows,
+        stride: res.stride,
+        truncated: res.truncated ?? false,
+      };
+    } catch (err) {
+      if (seq !== plotRequestSeq) return;
+      plotError = errorText(err);
+    } finally {
+      if (seq === plotRequestSeq) plotLoading = false;
+    }
+  }
+
+  function handleResultsSourceChange(source: ActualDataSource): void {
+    preferredSource = source;
+    if (plotMeta.kind === "persisted" && plotMeta.source !== source) {
+      void hydratePlot(persistedRows ?? 0, source);
+    }
+  }
+
+  function reloadPlot(): void {
+    const known = persistedRows ?? (plotMeta.kind === "persisted" ? plotMeta.totalRows : 0);
+    void hydratePlot(known, preferredSource);
   }
 
   function append(added: LogLine[]): void {
@@ -109,15 +197,6 @@
     if (excess > 0) {
       lines.splice(0, excess);
       hiddenLines += excess;
-    }
-  }
-
-  async function copyText(text: string, label: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast.success(label);
-    } catch (error) {
-      problem = errorText(error);
     }
   }
 
@@ -285,58 +364,31 @@
       <RunLiveStrip {live} />
     {/if}
 
-    {#if series && series.columns.length > 0}
-      {#if run && hasEnded(run) && series.x.length < 2}
-        <Alert.Root>
-          <InfoIcon />
-          <Alert.Title>Live plot unavailable for completed run</Alert.Title>
-          <Alert.Description>
-            The page plots frames streamed while a run is active; this run finished before it was opened.
-            {#if dataFile !== null && databaseTable !== null}
-              Data saved to <code class="font-mono text-xs">{dataFile}</code> and table <code class="font-mono text-xs">{databaseTable}</code>.
-            {:else if dataFile !== null}
-              Data saved to <code class="font-mono text-xs">{dataFile}</code>.
-            {:else if databaseTable !== null}
-              Data saved to table <code class="font-mono text-xs">{databaseTable}</code>.
-            {:else if run.dry_run}
-              Dry runs write no data file.
-            {:else}
-              Data are written to the recipe's <code class="font-mono text-xs">pipeline.file_path</code>.
-            {/if}
-          </Alert.Description>
-          {#if dataFile !== null || databaseTable !== null}
-            <Alert.Action>
-              <Button
-                variant="outline"
-                size="xs"
-                onclick={() =>
-                  dataFile
-                    ? void copyText(dataFile, "Data path copied")
-                    : databaseTable && void copyText(databaseTable, "Table name copied")}
-              >
-                <CopyIcon data-icon="inline-start" />
-                {dataFile !== null ? "Copy path" : "Copy table"}
-              </Button>
-            </Alert.Action>
-          {/if}
-        </Alert.Root>
-      {:else}
-        <Card.Root size="sm">
-          <Card.Header>
-            <Card.Title>Live data</Card.Title>
-            <Card.Description>
-              Frames streamed since opening this run{#if dropped > 0}; {dropped} dropped because the page read too slowly{/if}.
-            </Card.Description>
-          </Card.Header>
-          <Card.Content>
-            <Plot {series} />
-          </Card.Content>
-        </Card.Root>
-      {/if}
-    {/if}
+    <RunPlotCard
+      {series}
+      {plotMeta}
+      loading={plotLoading}
+      error={plotError}
+      ended={run ? hasEnded(run) : false}
+      dryRun={run?.dry_run ?? false}
+      {hasPersisted}
+      {dropped}
+      onreload={reloadPlot}
+    />
 
     <Tabs.Root bind:value={activeTab}>
       <Tabs.List>
+        {#if hasPersisted}
+          <Tabs.Trigger value="results">
+            <Table2Icon data-icon="inline-start" />
+            Results
+            {#if persistedRows !== null}
+              <Badge variant="secondary" class="ml-1 font-mono text-[10px] tabular-nums">
+                {persistedRows.toLocaleString()}
+              </Badge>
+            {/if}
+          </Tabs.Trigger>
+        {/if}
         <Tabs.Trigger value="log">
           <ScrollTextIcon data-icon="inline-start" />
           Event log
@@ -347,11 +399,25 @@
         <Tabs.Trigger value="files">
           <FolderArchiveIcon data-icon="inline-start" />
           Files &amp; snapshots
-          {#if files.length > 0 || dataFile !== null || databaseTable !== null}
+          {#if files.length > 0 || hasPersisted}
             <Badge variant="secondary" class="ml-1 font-mono text-[10px]">{files.length}</Badge>
           {/if}
         </Tabs.Trigger>
       </Tabs.List>
+
+      {#if hasPersisted}
+        <Tabs.Content value="results" class="mt-3">
+          <RunResults
+            runId={id}
+            running={run ? !hasEnded(run) : false}
+            {dataFile}
+            {databaseTable}
+            refreshKey={resultsRefreshKey}
+            onSourceChange={handleResultsSourceChange}
+            onTotalRows={(total) => (persistedRows = total)}
+          />
+        </Tabs.Content>
+      {/if}
 
       <Tabs.Content value="log" class="mt-3">
         <RunLog {lines} {hiddenLines} />
