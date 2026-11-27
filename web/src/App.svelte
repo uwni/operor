@@ -20,6 +20,7 @@
   import Repl from "./routes/Repl.svelte";
   import RunDetail from "./routes/RunDetail.svelte";
   import RunList from "./routes/RunList.svelte";
+  import Settings from "./routes/Settings.svelte";
 
   const program = $derived(app.info?.exe_name ?? exeName);
   const fullBleed = $derived(route.current.name === "recipe");
@@ -103,6 +104,8 @@
               {/key}
             {:else if route.current.name === "repl"}
               <Repl />
+            {:else if route.current.name === "settings"}
+              <Settings />
             {:else}
               <RunList />
             {/if}

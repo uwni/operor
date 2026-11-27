@@ -3,6 +3,7 @@
 //! operord executes keep going.
 const std = @import("std");
 const builtin = @import("builtin");
+const build_options = @import("build_options");
 const clap = @import("clap");
 const operor = @import("operor");
 const web_assets = @import("web_assets");
@@ -72,6 +73,9 @@ pub fn handle(ctx: *const Context, iter: *std.process.Args.Iterator) !void {
         .adapter_dir = ctx.config().adapter_dir,
         .users = web_cfg.users,
         .trusted_user_header = web_cfg.trusted_user_header,
+        .config_path = ctx.settings.path,
+        .config_given = ctx.settings.given,
+        .pg_enabled = build_options.enable_pg,
     });
     defer gateway.deinit();
 

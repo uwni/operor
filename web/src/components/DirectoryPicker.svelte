@@ -109,14 +109,13 @@
     {#snippet child({ props })}
       {#if compact}
         <Tooltip.Root>
-          <Tooltip.Trigger>
-            {#snippet child({ props: tipProps })}
+          <Tooltip.Trigger {...props}>
+            {#snippet child({ props: merged })}
               <InputGroup.Button
-                {...props}
-                {...tipProps}
+                {...merged}
                 type="button"
                 size="icon-xs"
-                aria-label="Browse adapter directory"
+                aria-label={title}
               >
                 <FolderOpenIcon />
               </InputGroup.Button>

@@ -5,8 +5,11 @@
 const std = @import("std");
 const build_options = @import("build_options");
 const messages = @import("messages");
+const protocol = @import("protocol");
 const api = @import("api.zig");
 const ts = @import("ts_emit.zig");
+
+const Config = protocol.Config;
 
 pub fn main(init: std.process.Init) !void {
     var buffer: [4096]u8 = undefined;
@@ -27,6 +30,13 @@ const renames = .{
     .{ messages.RunMessageKey, "RunMessageKey" },
     .{ messages.DiagnosticMessageKey, "DiagnosticMessageKey" },
     .{ messages.DiagnosticLineKey, "DiagnosticLineKey" },
+    .{ Config, "SettingsConfig" },
+    .{ Config.Operord, "SettingsOperord" },
+    .{ Config.Web, "SettingsWeb" },
+    .{ Config.WebUser, "SettingsWebUser" },
+    .{ Config.Api, "SettingsApi" },
+    .{ Config.Database, "SettingsDatabase" },
+    .{ Config.Role, "SettingsRole" },
 };
 
 const emit = ts.Emitter(renames);
@@ -37,6 +47,8 @@ fn generate() []const u8 {
     var named: []const type = &.{};
     named = emit.collect(named, api.Info);
     named = emit.collect(named, api.Listing);
+    named = emit.collect(named, api.SettingsResponse);
+    named = emit.collect(named, api.SettingsWriteRequest);
     emit.checkNames(named);
 
     var out: []const u8 = header;

@@ -162,7 +162,7 @@
         >
           {#snippet fileAction(file)}
             <Tooltip.Root>
-              <Tooltip.Trigger>
+              <Tooltip.Trigger onclick={() => void download(file.path)}>
                 {#snippet child({ props })}
                   <Button
                     {...props}
@@ -170,7 +170,6 @@
                     variant="ghost"
                     size="icon-xs"
                     aria-label="Download {file.name}"
-                    onclick={() => void download(file.path)}
                   >
                     <DownloadIcon />
                   </Button>

@@ -154,7 +154,10 @@ pub fn build(b: *std.Build) !void {
     const gateway_ts_mod = b.createModule(.{
         .root_source_file = b.path("src/web/gateway_ts.zig"),
         .target = b.graph.host,
-        .imports = &.{.{ .name = "messages", .module = host_messages_mod }},
+        .imports = &.{
+            .{ .name = "messages", .module = host_messages_mod },
+            .{ .name = "protocol", .module = host_protocol_mod },
+        },
     });
     gateway_ts_mod.addOptions("build_options", build_options);
     const gateway_ts = b.addExecutable(.{

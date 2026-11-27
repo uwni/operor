@@ -12,7 +12,8 @@ type Route =
   | { name: "recipe"; path: string; adapters: string | null }
   | { name: "instruments"; adapters: string | null }
   | { name: "panel"; adapters: string; adapter: string; resource: string }
-  | { name: "repl" };
+  | { name: "repl" }
+  | { name: "settings" };
 
 function parse(hash: string): Route {
   const run = /^#\/runs\/([^/]+)$/.exec(hash);
@@ -25,6 +26,7 @@ function parse(hash: string): Route {
   if (page === "#/recipe" && path) return { name: "recipe", path, adapters: params.get("adapters") };
   if (page === "#/instruments") return { name: "instruments", adapters: params.get("adapters") };
   if (page === "#/repl") return { name: "repl" };
+  if (page === "#/settings") return { name: "settings" };
   const [adapters, adapter, resource] = [params.get("adapters"), params.get("adapter"), params.get("resource")];
   if (page === "#/panel" && adapters && adapter && resource) return { name: "panel", adapters, adapter, resource };
   return { name: "runs" };
@@ -55,5 +57,7 @@ export function href(target: Route): string {
       return `#/panel?${new URLSearchParams({ adapters: target.adapters, adapter: target.adapter, resource: target.resource })}`;
     case "repl":
       return "#/repl";
+    case "settings":
+      return "#/settings";
   }
 }

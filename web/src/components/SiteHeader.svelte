@@ -19,6 +19,8 @@
         return "Instrument Panel";
       case "repl":
         return "REPL";
+      case "settings":
+        return "Settings";
     }
   });
 </script>

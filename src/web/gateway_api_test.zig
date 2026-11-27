@@ -220,3 +220,141 @@ fn drainUntil(client: *ws_client.Client, arena: std.mem.Allocator, suffix: []con
         try out.appendSlice(arena, message.data);
     }
 }
+
+fn httpRequest(
+    arena: std.mem.Allocator,
+    port: u16,
+    host: []const u8,
+    method: []const u8,
+    target: []const u8,
+    token: []const u8,
+    body: []const u8,
+) !struct { status: u16, body: []const u8 } {
+    const io = std.testing.io;
+    const address = try std.Io.net.IpAddress.parse("127.0.0.1", port);
+    const stream = try address.connect(io, .{ .mode = .stream });
+    defer stream.close(io);
+    var write_buffer: [1024]u8 = undefined;
+    var writer = stream.writer(io, &write_buffer);
+    if (body.len > 0) {
+        try writer.interface.print(
+            "{s} {s} HTTP/1.1\r\nHost: {s}\r\nAuthorization: {s}{s}\r\nContent-Type: application/json\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}",
+            .{ method, target, host, api.auth_scheme, token, body.len, body },
+        );
+    } else {
+        try writer.interface.print(
+            "{s} {s} HTTP/1.1\r\nHost: {s}\r\nAuthorization: {s}{s}\r\nConnection: close\r\n\r\n",
+            .{ method, target, host, api.auth_scheme, token },
+        );
+    }
+    try writer.interface.flush();
+    var read_buffer: [4096]u8 = undefined;
+    var reader = stream.reader(io, &read_buffer);
+    const raw = try reader.interface.allocRemaining(arena, .limited(1 << 20));
+    const split = std.mem.indexOf(u8, raw, "\r\n\r\n") orelse return error.InvalidResponse;
+    const first_line_end = std.mem.indexOf(u8, raw, "\r\n") orelse return error.InvalidResponse;
+    var parts = std.mem.splitScalar(u8, raw[0..first_line_end], ' ');
+    _ = parts.next();
+    const status = try std.fmt.parseInt(u16, parts.next() orelse return error.InvalidResponse, 10);
+    return .{ .status = status, .body = raw[split + 4 ..] };
+}
+
+test "/api/settings reads, validates, writes structured and raw TOML, and restricts non-admins" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var t: TestServer = undefined;
+    try t.init();
+    defer t.deinit();
+    try t.start(null);
+    defer t.stop() catch |err| std.debug.panic("server failed: {s}", .{@errorName(err)});
+
+    const ws_root = try t.path(arena, ".");
+    const config_path = try std.fs.path.join(arena, &.{ ws_root, "nested", "config.toml" });
+    const users = [_]protocol.Config.WebUser{
+        .{ .user = "alice", .token = "alice-admin-secret-token-2026", .role = .admin },
+        .{ .user = "bob", .token = "bob-regular-secret-token-2026", .role = .user },
+    };
+
+    var gateway: Gateway = undefined;
+    try gateway.init(t.serverAllocator(), t.serverIo(), .{
+        .assets = &CustomGateway.assets,
+        .operord = .{ .context = undefined, .connectFn = undefined },
+        .exe_name = "operor",
+        .daemon_exe_name = "operord",
+        .version = "test",
+        .cwd = "/work",
+        .users = &users,
+        .config_path = config_path,
+        .config_given = true,
+        .pg_enabled = false,
+    });
+    var task = try t.serverIo().concurrent(Gateway.serve, .{&gateway});
+    defer {
+        gateway.requestShutdown();
+        task.await(t.serverIo()) catch {};
+        gateway.deinit();
+    }
+
+    // Regular user cannot read or write settings.
+    const bob_get = try httpRequest(arena, gateway.port(), gateway.hosts[0], "GET", api.paths.settings, users[1].token, "");
+    try std.testing.expectEqual(@as(u16, 403), bob_get.status);
+    const bob_put = try httpRequest(arena, gateway.port(), gateway.hosts[0], "PUT", api.paths.settings, users[1].token, "{\"raw\":\"\"}");
+    try std.testing.expectEqual(@as(u16, 403), bob_put.status);
+
+    // Missing config.toml returns exists=false and defaults.
+    const initial = try httpRequest(arena, gateway.port(), gateway.hosts[0], "GET", api.paths.settings, users[0].token, "");
+    try std.testing.expectEqual(@as(u16, 200), initial.status);
+    const init_res = try serde.json.fromSlice(api.SettingsResponse, arena, initial.body);
+    try std.testing.expectEqualStrings(config_path, init_res.path.?);
+    try std.testing.expect(!init_res.exists);
+    try std.testing.expect(init_res.given);
+    try std.testing.expect(!init_res.pg_enabled);
+    try std.testing.expectEqualStrings("127.0.0.1", init_res.config.?.api.host);
+
+    // Structured PUT creates parent dir, formats TOML, validates, and writes atomically.
+    const put_json = try serde.json.toSlice(arena, api.SettingsWriteRequest{
+        .config = .{
+            .adapter_dir = "/lab/adapters",
+            .operord = .{ .idle_timeout = 120 },
+            .web = .{ .port = 7070 },
+            .api = .{ .host = "0.0.0.0" },
+            .database = .{
+                .url = "postgresql://operor:pw@127.0.0.1:5432/lab",
+                .pool_size = 6,
+                .meta_schema = "operor",
+                .data_schema = "optical",
+            },
+        },
+    });
+    const saved = try httpRequest(arena, gateway.port(), gateway.hosts[0], "PUT", api.paths.settings, users[0].token, put_json);
+    try std.testing.expectEqual(@as(u16, 200), saved.status);
+    const saved_res = try serde.json.fromSlice(api.SettingsResponse, arena, saved.body);
+    try std.testing.expect(saved_res.exists);
+    try std.testing.expectEqualStrings("/lab/adapters", saved_res.config.?.adapter_dir.?);
+    try std.testing.expectEqual(@as(?u32, 120), saved_res.config.?.operord.idle_timeout);
+    try std.testing.expectEqual(@as(?u16, 7070), saved_res.config.?.web.port);
+    try std.testing.expectEqualStrings("0.0.0.0", saved_res.config.?.api.host);
+    try std.testing.expectEqualStrings("optical", saved_res.config.?.database.?.data_schema);
+    try std.testing.expect(std.mem.indexOf(u8, saved_res.raw, "adapter_dir = \"/lab/adapters\"") != null);
+
+    // Invalid PUT is rejected with 400 and leaves the file on disk untouched.
+    const bad = try httpRequest(arena, gateway.port(), gateway.hosts[0], "PUT", api.paths.settings, users[0].token, "{\"raw\":\"[api]\\nhost = \\\"not-an-ip\\\"\\n\"}");
+    try std.testing.expectEqual(@as(u16, 400), bad.status);
+    try std.testing.expect(std.mem.indexOf(u8, bad.body, "api.host") != null);
+
+    const after_bad = try httpRequest(arena, gateway.port(), gateway.hosts[0], "GET", api.paths.settings, users[0].token, "");
+    const after_bad_res = try serde.json.fromSlice(api.SettingsResponse, arena, after_bad.body);
+    try std.testing.expectEqualStrings("0.0.0.0", after_bad_res.config.?.api.host);
+
+    // Raw TOML PUT preserves comments.
+    const raw_req = try serde.json.toSlice(arena, api.SettingsWriteRequest{
+        .raw = "# Lab bench settings\nadapter_dir = \"/bench/adapters\"\n",
+    });
+    const raw_saved = try httpRequest(arena, gateway.port(), gateway.hosts[0], "PUT", api.paths.settings, users[0].token, raw_req);
+    try std.testing.expectEqual(@as(u16, 200), raw_saved.status);
+    const raw_res = try serde.json.fromSlice(api.SettingsResponse, arena, raw_saved.body);
+    try std.testing.expect(std.mem.startsWith(u8, raw_res.raw, "# Lab bench settings\n"));
+    try std.testing.expectEqualStrings("/bench/adapters", raw_res.config.?.adapter_dir.?);
+}

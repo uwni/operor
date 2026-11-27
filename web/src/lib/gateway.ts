@@ -1,9 +1,36 @@
 // What the page needs from `operor web` before it talks to operord: the
 // token and `/api/info` (src/web/Gateway.zig). Paths, parameters, token format
 // and response shapes are generated from src/web/api.zig in ./gateway.gen.
-import { authScheme, exeName, params, paths, tokenFragment, type Entry, type FileKind, type GatewayInfo, type Listing } from "./gateway.gen";
+import {
+  authScheme,
+  exeName,
+  params,
+  paths,
+  tokenFragment,
+  type Entry,
+  type FileKind,
+  type GatewayInfo,
+  type Listing,
+  type SettingsConfig,
+  type SettingsDatabase,
+  type SettingsResponse,
+  type SettingsRole,
+  type SettingsWebUser,
+  type SettingsWriteRequest,
+} from "./gateway.gen";
 
-export type { Entry, FileKind, GatewayInfo, Listing };
+export type {
+  Entry,
+  FileKind,
+  GatewayInfo,
+  Listing,
+  SettingsConfig,
+  SettingsDatabase,
+  SettingsResponse,
+  SettingsRole,
+  SettingsWebUser,
+  SettingsWriteRequest,
+};
 
 const tokenKey = `${exeName}-web-token`;
 /** Accepts both the 64-hex random token and configured `[[web.users]]` tokens (≥16 URL-safe chars). */
@@ -103,4 +130,23 @@ export async function readFile(token: string, path: string): Promise<string> {
 /** Replaces the file at `path` with `text`, or creates it. */
 export async function writeFile(token: string, path: string, text: string): Promise<void> {
   await fileRequest(token, `${paths.file}?${params.path}=${encodeURIComponent(path)}`, { method: "PUT", body: text });
+}
+
+/** Reads the active `config.toml` settings and raw TOML from `operor web`. */
+export async function fetchSettings(token: string): Promise<SettingsResponse> {
+  return (await (await fileRequest(token, paths.settings)).json()) as SettingsResponse;
+}
+
+/** Validates and saves settings (`raw` TOML or structured `config`) to `config.toml`. */
+export async function saveSettings(token: string, payload: SettingsWriteRequest): Promise<SettingsResponse> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (token !== "") headers.authorization = `${authScheme}${token}`;
+  const response = await fetch(paths.settings, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify(payload),
+    cache: "no-store",
+  });
+  if (!response.ok) throw new FileFailure(response.status, (await response.text()).trim() || `${paths.settings} answered ${response.status}`);
+  return (await response.json()) as SettingsResponse;
 }

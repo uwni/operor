@@ -24,6 +24,7 @@ const auth = @import("Gateway/auth.zig");
 const bridge = @import("Gateway/bridge.zig");
 const files = @import("Gateway/files.zig");
 const repl = @import("Gateway/repl.zig");
+const settings = @import("Gateway/settings.zig");
 
 const Config = protocol.Config;
 
@@ -68,6 +69,12 @@ pub const Options = struct {
     users: []const Config.WebUser = &.{},
     /// Optional trusted reverse-proxy header (e.g. `"X-Auth-User"`).
     trusted_user_header: ?[]const u8 = null,
+    /// Resolved path of `config.toml` edited through `/api/settings`.
+    config_path: ?[]const u8 = null,
+    /// Whether `--config` was given explicitly on the command line.
+    config_given: bool = false,
+    /// Whether PostgreSQL support was compiled into this binary.
+    pg_enabled: bool = true,
 };
 
 /// The token as lowercase hex digits.
@@ -221,7 +228,7 @@ fn handle(gateway: *Gateway, request: *std.http.Server.Request) !bool {
 
 /// Answers a request to the API, which needs the token or trusted user header.
 fn handleApi(gateway: *Gateway, request: *std.http.Server.Request, path: []const u8, query: []const u8) !bool {
-    if (auth.authenticateHttp(gateway, request) == null) return respondText(request, .unauthorized, "the token is missing or wrong");
+    const identity = auth.authenticateHttp(gateway, request) orelse return respondText(request, .unauthorized, "the token is missing or wrong");
     var arena_state: std.heap.ArenaAllocator = .init(gateway.gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -230,6 +237,9 @@ fn handleApi(gateway: *Gateway, request: *std.http.Server.Request, path: []const
     if (std.mem.eql(u8, path, api.paths.info)) {
         if (!isRead(method)) return respondMethodNotAllowed(request, "GET, HEAD");
         return respondJson(request, gateway.info);
+    }
+    if (std.mem.eql(u8, path, api.paths.settings)) {
+        return settings.handle(gateway, request, identity, arena);
     }
     if (std.mem.eql(u8, path, api.paths.files)) {
         if (!isRead(method)) return respondMethodNotAllowed(request, "GET, HEAD");

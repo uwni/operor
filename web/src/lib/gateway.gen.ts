@@ -12,6 +12,7 @@ export const paths = {
   info: "/api/info",
   files: "/api/files",
   file: "/api/file",
+  settings: "/api/settings",
   rpc: "/rpc",
   repl: "/repl",
 } as const;
@@ -107,3 +108,59 @@ export interface Entry {
 }
 
 export type FileKind = "recipe" | "panel";
+
+export interface SettingsResponse {
+  path: string | null;
+  exists: boolean;
+  given: boolean;
+  raw: string;
+  config: SettingsConfig | null;
+  parse_error?: string | null;
+  pg_enabled?: boolean;
+}
+
+export interface SettingsConfig {
+  runtime_dir?: string | null;
+  state_dir?: string | null;
+  recipe_dir?: string | null;
+  adapter_dir?: string | null;
+  visa_lib?: string | null;
+  operord?: SettingsOperord;
+  web?: SettingsWeb;
+  api?: SettingsApi;
+  database?: SettingsDatabase | null;
+}
+
+export interface SettingsOperord {
+  idle_timeout?: number | null;
+}
+
+export interface SettingsWeb {
+  port?: number | null;
+  trusted_user_header?: string | null;
+  users?: SettingsWebUser[];
+}
+
+export interface SettingsWebUser {
+  user: string;
+  token: string;
+  role?: SettingsRole;
+}
+
+export type SettingsRole = "user" | "admin";
+
+export interface SettingsApi {
+  host?: string;
+}
+
+export interface SettingsDatabase {
+  url: string;
+  pool_size?: number;
+  meta_schema?: string;
+  data_schema?: string;
+}
+
+export interface SettingsWriteRequest {
+  raw?: string | null;
+  config?: SettingsConfig | null;
+}

@@ -13,6 +13,7 @@ test {
     _ = @import("Gateway/auth.zig");
     _ = @import("Gateway/bridge.zig");
     _ = @import("Gateway/files.zig");
+    _ = @import("Gateway/settings.zig");
     _ = @import("ts_emit.zig");
     _ = @import("websocket.zig");
 }

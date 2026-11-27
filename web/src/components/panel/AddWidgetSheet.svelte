@@ -16,9 +16,9 @@
 </script>
 
 <Sheet.Root>
-  <Sheet.Trigger>
+  <Sheet.Trigger disabled={availableCount === 0}>
     {#snippet child({ props })}
-      <Button variant="outline" size="sm" disabled={availableCount === 0} {...props}>
+      <Button variant="outline" size="sm" {...props}>
         <PlusIcon data-icon="inline-start" />
         Add widget
         {#if availableCount > 0}

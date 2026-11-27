@@ -5,6 +5,9 @@
 //! so the gateway and the page cannot drift.
 const std = @import("std");
 const messages = @import("messages");
+const protocol = @import("protocol");
+
+const Config = protocol.Config;
 
 /// Random bytes in a gateway authentication token.
 pub const token_entropy = 32;
@@ -28,6 +31,7 @@ pub const paths = .{
     .info = "/api/info",
     .files = "/api/files",
     .file = "/api/file",
+    .settings = "/api/settings",
     .rpc = "/rpc",
     .repl = "/repl",
 };
@@ -95,6 +99,32 @@ pub const Info = struct {
     instrument_errors: messages.StringMap,
     /// Optional default adapter directory from `config.toml`, if configured.
     adapter_dir: ?[]const u8 = null,
+};
+
+/// What `GET /api/settings` and `PUT /api/settings` return.
+pub const SettingsResponse = struct {
+    /// Resolved path of `config.toml`, or null when no settings directory is available.
+    path: ?[]const u8,
+    /// True when the settings file already exists on disk.
+    exists: bool,
+    /// True when `--config` was passed explicitly on the command line.
+    given: bool,
+    /// Raw TOML text of the file (empty when the file does not exist yet).
+    raw: []const u8,
+    /// Parsed settings (defaults when the file does not exist yet; null if the file on disk has errors).
+    config: ?Config,
+    /// Validation or syntax problem when the existing file on disk could not be parsed.
+    parse_error: ?[]const u8 = null,
+    /// True when this binary was built with PostgreSQL support (`-Dpg=true`).
+    pg_enabled: bool = true,
+};
+
+/// Request body of `PUT /api/settings`: either raw TOML or structured settings.
+pub const SettingsWriteRequest = struct {
+    /// Raw TOML text to validate and save directly.
+    raw: ?[]const u8 = null,
+    /// Structured settings to format as TOML, validate, and save.
+    config: ?Config = null,
 };
 
 /// How the web UI identifies itself in `hello` to operord.

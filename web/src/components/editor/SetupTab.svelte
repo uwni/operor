@@ -7,7 +7,6 @@
   import PlusIcon from "@lucide/svelte/icons/plus";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import XIcon from "@lucide/svelte/icons/x";
-  import { mergeProps } from "bits-ui";
   import { toast } from "svelte-sonner";
   import * as Alert from "$lib/components/ui/alert";
   import { Badge } from "$lib/components/ui/badge";
@@ -114,10 +113,9 @@
         </div>
         <div class="flex items-center gap-1">
           <Tooltip.Root>
-            <Tooltip.Trigger>
+            <Tooltip.Trigger onclick={() => void findResources()} disabled={scanning}>
               {#snippet child({ props })}
-                {@const buttonProps = mergeProps(props, { onclick: () => void findResources() })}
-                <Button variant="ghost" size="icon-xs" aria-label="Scan VISA instruments" {...buttonProps} disabled={scanning}>
+                <Button variant="ghost" size="icon-xs" aria-label="Scan VISA instruments" {...props}>
                   {#if scanning}
                     <Spinner />
                   {:else}
@@ -163,16 +161,13 @@
               <div class="flex items-center justify-between gap-2">
                 <code class="truncate font-mono text-xs font-semibold">{instrument.name}</code>
                 <Tooltip.Root>
-                  <Tooltip.Trigger>
+                  <Tooltip.Trigger onclick={() => editor.set(["instruments", instrument.name], null)}>
                     {#snippet child({ props })}
-                      {@const buttonProps = mergeProps(props, {
-                        onclick: () => editor.set(["instruments", instrument.name], null),
-                      })}
                       <Button
                         variant="ghost"
                         size="icon-xs"
                         aria-label="Remove {instrument.name}"
-                        {...buttonProps}
+                        {...props}
                       >
                         <XIcon />
                       </Button>

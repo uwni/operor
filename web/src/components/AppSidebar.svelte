@@ -2,6 +2,7 @@
   import ActivityIcon from "@lucide/svelte/icons/activity";
   import CpuIcon from "@lucide/svelte/icons/cpu";
   import FileCode2Icon from "@lucide/svelte/icons/file-code-2";
+  import SettingsIcon from "@lucide/svelte/icons/settings";
   import TerminalIcon from "@lucide/svelte/icons/terminal";
   import type { ComponentProps } from "svelte";
   import * as Sidebar from "$lib/components/ui/sidebar";
@@ -73,6 +74,22 @@
               </Sidebar.MenuButton>
             </Sidebar.MenuItem>
           {/each}
+        </Sidebar.Menu>
+      </Sidebar.GroupContent>
+    </Sidebar.Group>
+    <Sidebar.Group class="mt-auto">
+      <Sidebar.GroupContent>
+        <Sidebar.Menu>
+          <Sidebar.MenuItem>
+            <Sidebar.MenuButton isActive={route.current.name === "settings"} tooltipContent="Settings">
+              {#snippet child({ props })}
+                <a href="#/settings" {...props}>
+                  <SettingsIcon />
+                  <span>Settings</span>
+                </a>
+              {/snippet}
+            </Sidebar.MenuButton>
+          </Sidebar.MenuItem>
         </Sidebar.Menu>
       </Sidebar.GroupContent>
     </Sidebar.Group>
