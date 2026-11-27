@@ -1,5 +1,6 @@
 /* The flowchart's nodes. Their sizes come from the layout (src/lib/recipe/layout.ts):
-   a header of 34px, rows of 30px and 10px below; groups have a header of 64px. */
+   a header of 34px, rows of 30px and 10px below; groups have a header of 64px,
+   growing by 30px per cross-join axis plus an add row when expanded. */
 
 .svelte-flow {
   --xy-background-color: var(--bg);
@@ -48,10 +49,20 @@
 
 .flow-group-header {
   display: grid;
-  grid-template-rows: 30px 30px;
+  grid-auto-rows: 30px;
   align-items: center;
-  height: 64px;
   padding: 2px 8px;
+}
+
+.flow-group-header.flow-group-cross-join {
+  border-bottom: 1px solid var(--border);
+}
+
+.flow-group-header .flow-note {
+  padding: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .flow-line {
@@ -144,9 +155,24 @@
   background: var(--accent);
 }
 
+.svelte-flow__edge.variable,
+.svelte-flow__edge.variable path,
+.svelte-flow__edge.order .svelte-flow__edge-interaction {
+  pointer-events: none;
+}
+
 .svelte-flow__edge.variable path {
   stroke-dasharray: 5 4;
   stroke: var(--accent);
+}
+
+.svelte-flow__edge-labels {
+  z-index: 5;
+  pointer-events: none;
+}
+
+.svelte-flow__edge-label {
+  pointer-events: none !important;
 }
 
 /* The order of the steps, which the layout shows already: quiet lines. */
@@ -185,6 +211,41 @@
 .flow-cross-join {
   font: 12px var(--mono);
   font-weight: 400;
+  white-space: nowrap;
+}
+
+.flow-mode {
+  flex: none;
+  width: auto;
+  padding: 0 4px;
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.flow-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font: 11px var(--mono);
+  white-space: nowrap;
+}
+
+.flow-axis-name {
+  flex: 0 0 96px;
+}
+
+.flow-axis-remove {
+  flex: none;
+  padding: 0 5px;
+  color: var(--muted);
+}
+
+.flow-axis-remove:hover {
+  color: var(--err);
+  border-color: var(--err);
 }
 
 .flow-folded {

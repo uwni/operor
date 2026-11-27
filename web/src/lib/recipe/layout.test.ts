@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { CommandInfo, RecipeOutline } from "../protocol.gen";
-import { dropTarget, layoutRecipe, sizes, taskIndexAt, visibleEdges } from "./layout";
+import { dropTarget, groupHeaderHeight, layoutRecipe, sizes, taskIndexAt, visibleEdges } from "./layout";
 import { nodeId, parseRecipe, readRecipe } from "./model";
 
 const commented = `# Sweeps the supply.
@@ -202,5 +202,119 @@ describe("the layout", () => {
     // The order is always drawn.
     const order = layout.edges.filter((edge) => edge.class === "order");
     expect(visibleEdges(layout.edges, new Set(), false).filter((edge) => edge.class === "order")).toEqual(order);
+  });
+
+  test("cross-join tasks expand their header without overlapping steps and wire axis edges until folded", () => {
+    const sweepYaml = `instruments:
+  psu:
+    adapter: psu.yaml
+    resource: "USB0::1::INSTR"
+vars:
+  voltage: 0.0
+  channel: 1
+pipeline:
+  record: all
+tasks:
+  - name: Setup
+    steps:
+      - sleep_ms: 10
+  - name: Sweep
+    cross_join:
+      voltage: [1.0, 2.0, 3.0]
+      channel: [1, 2]
+    steps:
+      - call: psu.set_voltage
+        args:
+          voltage: "\${voltage}"
+          channels: ["\${channel}"]
+teardown:
+  - call: psu.set_voltage
+    args:
+      voltage: "\${voltage}"
+`;
+    const sweepOutline: RecipeOutline = {
+      default_iter: true,
+      allows_nested_parallel: false,
+      teardown_allows_parallel: true,
+      variables: ["${voltage}", "${channel}", "$ITER", "$TASK_IDX", "$ELAPSED_MS"],
+      instruments: [{ name: "psu", commands: [{ name: "set_voltage", call: "psu.set_voltage" }] }],
+      tasks: [
+        { index: 0, iter: true, allows_parallel: true, cross_join: null },
+        {
+          index: 1,
+          iter: true,
+          allows_parallel: true,
+          cross_join: {
+            axes: [
+              { name: "voltage", count: 3, reference: "${voltage}" },
+              { name: "channel", count: 2, reference: "${channel}" },
+            ],
+            combinations: 6,
+          },
+        },
+      ],
+      steps: [
+        { path: { task_idx: 0, step_idx: 0 }, kind: "sleep", instrument: null, command: null, allows_parallel: false, assigns: [], connect: null, reads: [] },
+        {
+          path: { task_idx: 1, step_idx: 0 },
+          kind: "call",
+          instrument: "psu",
+          command: "set_voltage",
+          allows_parallel: false,
+          assigns: [],
+          connect: null,
+          reads: [
+            { arg: "voltage", variable: "voltage" },
+            { arg: "channels", variable: "channel" },
+          ],
+        },
+        {
+          path: { teardown: true, step_idx: 0 },
+          kind: "call",
+          instrument: "psu",
+          command: "set_voltage",
+          allows_parallel: false,
+          assigns: [],
+          connect: null,
+          reads: [{ arg: "voltage", variable: "voltage" }],
+        },
+      ],
+    };
+
+    const recipe = readRecipe(parseRecipe(sweepYaml));
+    expect(groupHeaderHeight(recipe.tasks[0]!, false)).toBe(sizes.groupHeader);
+    expect(groupHeaderHeight(null, false)).toBe(sizes.groupHeader);
+    const expectedHeader = sizes.groupHeader + 3 * sizes.row + sizes.padding;
+    expect(groupHeaderHeight(recipe.tasks[1]!, false)).toBe(expectedHeader);
+    expect(groupHeaderHeight(recipe.tasks[1]!, true)).toBe(sizes.groupHeader);
+
+    const layout = layoutRecipe(recipe, sweepOutline, lookup, new Map());
+    const sweep = layout.nodes.find((n) => n.id === "tasks.1")!;
+    const step0 = layout.nodes.find((n) => n.id === "tasks.1.steps.0")!;
+    expect(step0.position.y).toBe(expectedHeader);
+    expect(sweep.height).toBe(expectedHeader + step0.height! + sizes.groupPadding);
+
+    const varEdges = layout.edges.filter((edge) => edge.class === "variable");
+    expect(varEdges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ source: "tasks.1", sourceHandle: "axis:voltage", target: "tasks.1.steps.0", targetHandle: "arg:voltage", label: "voltage" }),
+        expect.objectContaining({ source: "tasks.1", sourceHandle: "axis:channel", target: "tasks.1.steps.0", targetHandle: "arg:channels", label: "channel" }),
+        expect.objectContaining({ source: "tasks.1", sourceHandle: "axis:voltage", target: "teardown.0", targetHandle: "arg:voltage", label: "voltage" }),
+      ]),
+    );
+
+    // Focus rules: task focus, reading-step focus, and all-links show axis edges; unrelated task hides them.
+    const countShown = (focused: string[], all = false) => visibleEdges(layout.edges, new Set(focused), all).filter((e) => e.class === "variable").length;
+    expect(countShown([], false)).toBe(0);
+    expect(countShown(["tasks.0"], false)).toBe(0);
+    expect(countShown(["tasks.1"], false)).toBe(3);
+    expect(countShown(["tasks.1.steps.0"], false)).toBe(2);
+    expect(countShown(["teardown.0"], false)).toBe(1);
+    expect(countShown([], true)).toBe(3);
+
+    // Folding the cross-join task collapses its height and hides all its axis edges (even to unfolded teardown).
+    const foldedLayout = layoutRecipe(recipe, sweepOutline, lookup, new Map(), (path) => nodeId(path) === "tasks.1");
+    expect(foldedLayout.nodes.find((n) => n.id === "tasks.1")!.height).toBe(sizes.groupHeader + sizes.row + sizes.groupPadding);
+    expect(foldedLayout.edges.filter((edge) => edge.class === "variable")).toEqual([]);
   });
 });

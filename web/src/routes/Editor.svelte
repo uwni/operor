@@ -8,7 +8,7 @@
   import Canvas from "../components/flow/Canvas.svelte";
   import { rpc } from "../lib/app.svelte";
   import { baseName, dirName } from "../lib/format";
-  import { setEditor, variablesList } from "../lib/recipe/context";
+  import { scalarVarsList, setEditor, variablesList } from "../lib/recipe/context";
   import { RecipeEditor } from "../lib/recipe/editor.svelte";
   import { href } from "../lib/route.svelte";
 
@@ -76,6 +76,9 @@
   {/if}
   <datalist id={variablesList}>
     {#each editor.variables as name (name)}<option value={name}></option>{/each}
+  </datalist>
+  <datalist id={scalarVarsList}>
+    {#each editor.scalarVars as entry (entry.name)}<option value={entry.name}></option>{/each}
   </datalist>
 </div>
 

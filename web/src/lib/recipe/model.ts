@@ -21,6 +21,11 @@ export type Step =
   /** A step the editor cannot show; precompile says what is wrong with it. */
   | { kind: "invalid"; path: Path };
 
+export interface CrossJoinAxis {
+  name: string;
+  values: ArgScalar[];
+}
+
 export interface Task {
   path: Path;
   name: string;
@@ -28,8 +33,8 @@ export interface Task {
   if: string | null;
   /** Written value of `iter`, or null when omitted (precompile supplies the default). */
   iter: boolean | null;
-  /** The variables of its `cross_join` and their values, in order; null without one. */
-  crossJoin: { name: string; values: Scalar[] }[] | null;
+  /** The variables of its `cross_join` and their typed values, in order; null without one. */
+  crossJoin: CrossJoinAxis[] | null;
   steps: Step[];
 }
 
@@ -98,14 +103,25 @@ function readTask(doc: Document, value: unknown, path: Path): Task {
     while: condition(fields.while),
     if: condition(fields.if),
     iter: typeof fields.iter === "boolean" ? fields.iter : null,
-    crossJoin: crossJoin(fields.cross_join),
+    crossJoin: readCrossJoin(doc.getIn([...path, "cross_join"], true)),
     steps: readSteps(doc, fields.steps, [...path, "steps"]),
   };
 }
 
-function crossJoin(value: unknown): Task["crossJoin"] {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  return Object.entries(value).map(([name, values]) => ({ name, values: asList(values).filter(isScalar) }));
+function readCrossJoin(node: unknown): CrossJoinAxis[] | null {
+  if (!isMap(node)) return null;
+  const axes: CrossJoinAxis[] = [];
+  for (const pair of node.items) {
+    const values: ArgScalar[] = [];
+    if (isSeq(pair.value)) {
+      for (const item of pair.value.items) {
+        const scalar = isYamlScalar(item) ? readScalar(item) : null;
+        if (scalar !== null) values.push(scalar);
+      }
+    }
+    axes.push({ name: mapKey(pair.key), values });
+  }
+  return axes;
 }
 
 function readSteps(doc: Document, value: unknown, path: Path): Step[] {
@@ -137,9 +153,13 @@ function readNamed(node: unknown): Named[] {
   if (!isMap(node)) return named;
   for (const pair of node.items) {
     const value = readValue(pair.value);
-    if (value !== null) named.push({ name: String(isYamlScalar(pair.key) ? pair.key.value : pair.key), value });
+    if (value !== null) named.push({ name: mapKey(pair.key), value });
   }
   return named;
+}
+
+function mapKey(key: unknown): string {
+  return String(isYamlScalar(key) ? key.value : key);
 }
 
 /** A scalar or a list of scalars, with its types as a recipe reads them. */
@@ -179,10 +199,6 @@ function condition(value: unknown): string | null {
   return String(value);
 }
 
-function isScalar(value: unknown): value is Scalar {
-  return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
-}
-
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
@@ -212,6 +228,22 @@ export function allSteps(recipe: Recipe): Step[] {
 /** The node ID of what is at `path`, e.g. "tasks.0.steps.2". */
 export function nodeId(path: Path): string {
   return path.join(".");
+}
+
+/** The path of node `id`, e.g. "tasks.0.steps.2" → ["tasks", 0, "steps", 2]. */
+export function pathOf(id: string): Path {
+  return id.split(".").map((key) => (/^\d+$/.test(key) ? Number(key) : key));
+}
+
+export function comparePaths(a: Path, b: Path): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x === y) continue;
+    if (typeof x === "number" && typeof y === "number") return x - y;
+    return String(x) < String(y) ? -1 : 1;
+  }
+  return a.length - b.length;
 }
 
 /**

@@ -1,9 +1,9 @@
 // Changes the editor makes to a recipe's YAML document. Each changes only
 // the nodes it is about, so the rest keeps its comments and formatting.
-import { isMap, isNode, isScalar as isYamlScalar, isSeq, Scalar, visit, type Document, type Node, YAMLSeq } from "yaml";
+import { isMap, isNode, isScalar as isYamlScalar, isSeq, Scalar, visit, type Document, type Node, YAMLMap, YAMLSeq } from "yaml";
 import { plainScalar } from "../args";
-import type { ArgScalar, ArgValue, ConnectOutline, ReadShape } from "../protocol.gen";
-import { allSteps, type Path, type Recipe, type Step, type Value } from "./model";
+import type { ArgScalar, ArgValue, ConnectOutline, CrossJoinAxisOutline, ReadShape } from "../protocol.gen";
+import { allSteps, nodeId, type Path, type Recipe, type Step, type Value } from "./model";
 
 /** A new step, as the node library makes it. */
 export type NewStep =
@@ -90,6 +90,86 @@ export function insertTask(doc: Document, index: number, name: string): void {
 
 export function moveTask(doc: Document, from: number, index: number): void {
   moveStep(doc, ["tasks", from], ["tasks"], index);
+}
+
+/** Switches a task between `while` and `cross_join` mode (which are mutually exclusive). */
+export function setCrossJoin(doc: Document, taskPath: Path, enabled: boolean, initial?: { name: string; values: ArgScalar[] }): void {
+  if (!enabled) {
+    doc.deleteIn([...taskPath, "cross_join"]);
+    return;
+  }
+  const task = doc.getIn(taskPath, true);
+  if (!isMap(task)) return;
+  const whileIdx = task.items.findIndex((pair) => pairKey(pair.key) === "while");
+  if (whileIdx !== -1) task.items.splice(whileIdx, 1);
+  if (isMap(doc.getIn([...taskPath, "cross_join"], true))) return;
+  const map = new YAMLMap();
+  if (initial) map.items.push(doc.createPair(initial.name, valueNode(doc, { list: initial.values })));
+  const stepsIdx = task.items.findIndex((pair) => pairKey(pair.key) === "steps");
+  const insertAt = whileIdx !== -1 ? whileIdx : stepsIdx !== -1 ? stepsIdx : task.items.length;
+  task.items.splice(insertAt, 0, doc.createPair("cross_join", map));
+}
+
+/** Appends a cross-join axis unless one with `name` already exists. */
+export function addCrossJoinAxis(doc: Document, taskPath: Path, name: string, values: ArgScalar[]): boolean {
+  const cj = doc.getIn([...taskPath, "cross_join"], true);
+  if (!isMap(cj)) {
+    setCrossJoin(doc, taskPath, true, { name, values });
+    return true;
+  }
+  if (cj.items.some((pair) => pairKey(pair.key) === name)) return false;
+  openUp(cj);
+  cj.items.push(doc.createPair(name, valueNode(doc, { list: values })));
+  return true;
+}
+
+/** Renames the axis at `index` in place, preserving its order and values; refuses duplicates. */
+export function renameCrossJoinAxis(doc: Document, taskPath: Path, index: number, name: string): boolean {
+  const cj = doc.getIn([...taskPath, "cross_join"], true);
+  if (!isMap(cj)) return false;
+  const pair = cj.items[index];
+  if (!pair) return false;
+  const trimmed = name.trim();
+  if (cj.items.some((other, i) => i !== index && pairKey(other.key) === trimmed)) return false;
+  if (isYamlScalar(pair.key)) {
+    pair.key.value = trimmed;
+    pair.key.type = trimmed === "" || mayReadAsOther(trimmed) ? Scalar.QUOTE_DOUBLE : Scalar.PLAIN;
+  } else {
+    pair.key = doc.createNode(trimmed);
+  }
+  return true;
+}
+
+/** Replaces the value list of the cross-join axis at `index` as a flow list. */
+export function setCrossJoinValues(doc: Document, taskPath: Path, index: number, values: ArgScalar[]): void {
+  const cj = doc.getIn([...taskPath, "cross_join"], true);
+  if (!isMap(cj) || !cj.items[index]) return;
+  cj.items[index]!.value = valueNode(doc, { list: values });
+}
+
+/** Removes the cross-join axis at `index`, keeping `cross_join` in place so the task stays in cross-join mode. */
+export function removeCrossJoinAxis(doc: Document, taskPath: Path, index: number): void {
+  const cj = doc.getIn([...taskPath, "cross_join"], true);
+  if (!isMap(cj) || index < 0 || index >= cj.items.length) return;
+  cj.items.splice(index, 1);
+}
+
+/** First declared scalar variable not yet used as an axis of the task at `taskPath`, or null. */
+export function nextCrossJoinAxis(recipe: Recipe | null, taskPath: Path): { name: string; values: ArgScalar[] } | null {
+  if (recipe === null) return null;
+  const task = recipe.tasks.find((candidate) => nodeId(candidate.path) === nodeId(taskPath));
+  const used = new Set((task?.crossJoin ?? []).map((axis) => axis.name));
+  const next = recipe.vars.find((entry) => "scalar" in entry.value && !used.has(entry.name));
+  return next && "scalar" in next.value ? { name: next.name, values: [next.value.scalar] } : null;
+}
+
+/** Makes `arg` of the step at `target` refer to a cross-join `axis`, using its `${...}` reference from precompile's outline. */
+export function connectAxis(doc: Document, axis: CrossJoinAxisOutline, target: Path, arg: string): void {
+  setValue(doc, [...target, "args", arg], axis.reference);
+}
+
+function pairKey(key: unknown): string {
+  return String(isYamlScalar(key) ? key.value : key);
 }
 
 function insertNode(doc: Document, listPath: Path, index: number, node: Node): void {
