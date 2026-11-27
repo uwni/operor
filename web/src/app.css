@@ -1,110 +1,135 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (@media (prefers-color-scheme: dark));
+@custom-variant data-open (&:where([data-state="open"]), &:where([data-open]:not([data-open="false"])));
+@custom-variant data-closed (&:where([data-state="closed"]), &:where([data-closed]:not([data-closed="false"])));
+@custom-variant data-checked (&:where([data-state="checked"]), &:where([data-checked]:not([data-checked="false"])));
+@custom-variant data-unchecked (&:where([data-state="unchecked"]), &:where([data-unchecked]:not([data-unchecked="false"])));
+@custom-variant data-active (&:where([data-state="active"]), &:where([data-active]:not([data-active="false"])));
+@custom-variant data-horizontal (&:where([data-orientation="horizontal"]), &:where([data-horizontal]:not([data-horizontal="false"])));
+@custom-variant data-vertical (&:where([data-orientation="vertical"]), &:where([data-vertical]:not([data-vertical="false"])));
+@custom-variant data-disabled (&:where([data-disabled="true"]), &:where([data-disabled]:not([data-disabled="false"])));
+@custom-variant data-selected (&:where([data-selected="true"]), &:where([data-selected]:not([data-selected="false"])));
+@custom-variant data-highlighted (&:where([data-highlighted]:not([data-highlighted="false"])));
+@custom-variant data-placeholder (&:where([data-placeholder]:not([data-placeholder="false"])));
+@custom-variant data-inset (&:where([data-inset]:not([data-inset="false"])));
+
 :root {
   color-scheme: light dark;
-  --bg: #ffffff;
-  --panel: #f6f7f9;
-  --fg: #1c1e21;
-  --muted: #6a6f76;
-  --border: #dadde1;
-  --accent: #2563eb;
+  --radius: 0.5rem;
+  --background: #ffffff;
+  --foreground: #09090b;
+  --card: #ffffff;
+  --card-foreground: #09090b;
+  --popover: #ffffff;
+  --popover-foreground: #09090b;
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #18181b;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #2563eb;
+
+  /* Lab semantic status & canvas/xterm tokens (literal values for Canvas 2D and xterm.js) */
   --ok: #15803d;
   --warn: #b45309;
-  --err: #b91c1c;
+  --err: #dc2626;
   --dry: #a21caf;
+  --bg: #ffffff;
+  --panel: #f4f4f5;
+  --fg: #09090b;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Noto Sans Mono CJK JP", monospace;
-  font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Microsoft YaHei", sans-serif;
-  font-size: 14px;
-  line-height: 1.45;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #15171a;
-    --panel: #1e2125;
-    --fg: #e4e6e9;
-    --muted: #9aa0a6;
-    --border: #33373d;
-    --accent: #6ea0ff;
+    --background: #09090b;
+    --foreground: #fafafa;
+    --card: #111114;
+    --card-foreground: #fafafa;
+    --popover: #111114;
+    --popover-foreground: #fafafa;
+    --primary: #60a5fa;
+    --primary-foreground: #09090b;
+    --secondary: #27272a;
+    --secondary-foreground: #fafafa;
+    --muted: #1c1c20;
+    --muted-foreground: #a1a1aa;
+    --accent: #27272a;
+    --accent-foreground: #fafafa;
+    --destructive: #f87171;
+    --destructive-foreground: #09090b;
+    --border: #27272a;
+    --input: #27272a;
+    --ring: #60a5fa;
+
     --ok: #4ade80;
     --warn: #fbbf24;
     --err: #f87171;
     --dry: #e879f9;
+    --bg: #09090b;
+    --panel: #1c1c20;
+    --fg: #fafafa;
   }
 }
 
-* {
-  box-sizing: border-box;
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-status-ok: var(--ok);
+  --color-status-warn: var(--warn);
+  --color-status-err: var(--err);
+  --color-status-dry: var(--dry);
+
+  --font-mono: var(--mono);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
 }
 
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--fg);
-}
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
 
-a {
-  color: var(--accent);
-  text-decoration: none;
-}
+  body {
+    @apply bg-background text-foreground antialiased;
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans CJK JP", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    line-height: 1.45;
+  }
 
-a:hover {
-  text-decoration: underline;
+  code,
+  pre {
+    font-family: var(--mono);
+  }
 }
-
-button {
-  font: inherit;
-  padding: 4px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--panel);
-  color: var(--fg);
-  cursor: pointer;
-}
-
-button:hover:not(:disabled) {
-  border-color: var(--accent);
-}
-
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-button.danger {
-  color: var(--err);
-}
-
-code,
-pre {
-  font-family: var(--mono);
-  font-size: 13px;
-}
-
-table {
-  border-collapse: collapse;
-  width: 100%;
-}
-
-th,
-td {
-  text-align: left;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-
-th {
-  color: var(--muted);
-  font-weight: 500;
-}
-
-.muted {
-  color: var(--muted);
-}
-
-.panel {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 12px 16px;
-}
-

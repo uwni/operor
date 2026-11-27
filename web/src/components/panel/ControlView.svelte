@@ -2,6 +2,13 @@
      when a switch, an option or a slider changes, on Enter in a text field,
      or with the button. -->
 <script lang="ts">
+  import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
+  import SendIcon from "@lucide/svelte/icons/send";
+  import * as Alert from "$lib/components/ui/alert";
+  import { Button } from "$lib/components/ui/button";
+  import * as Card from "$lib/components/ui/card";
+  import * as Field from "$lib/components/ui/field";
+  import { Spinner } from "$lib/components/ui/spinner";
   import { defaultInput, type Control } from "../../lib/panel/layout";
   import type { InstrumentPanel } from "../../lib/panel/panel.svelte";
   import { formatAge } from "../../lib/panel/values";
@@ -16,68 +23,49 @@
   const inputs = $derived(panel.inputs[id] ?? {});
 </script>
 
-<header>
-  <h3 title={command?.description ?? undefined}>{control.label || control.command}</h3>
-</header>
-{#if command === null}
-  <p class="error">The adapter has no command {control.command} any more.</p>
-{:else}
-  {#if command.args.length > 0}
-    <div class="args">
-      {#each command.args as arg (arg.name)}
-        <ArgField
-          {arg}
-          bind:value={inputs[arg.name]}
-          style={control.inputs[arg.name] ?? defaultInput(arg)}
-          range={control.ranges[arg.name]}
-          disabled={!usable}
-          oncommit={() => panel.send(id)}
-        />
-      {/each}
+<Card.Header>
+  <Card.Title class="truncate font-mono text-xs" title={command?.description ?? undefined}>
+    {control.label || control.command}
+  </Card.Title>
+</Card.Header>
+
+<Card.Content class="flex flex-col gap-2.5">
+  {#if command === null}
+    <Alert.Root variant="destructive">
+      <CircleAlertIcon />
+      <Alert.Description class="text-xs">The adapter has no command {control.command} any more.</Alert.Description>
+    </Alert.Root>
+  {:else}
+    {#if command.args.length > 0}
+      <Field.FieldGroup class="gap-2">
+        {#each command.args as arg (arg.name)}
+          <ArgField
+            {arg}
+            bind:value={inputs[arg.name]}
+            style={control.inputs[arg.name] ?? defaultInput(arg)}
+            range={control.ranges[arg.name]}
+            disabled={!usable}
+            oncommit={() => panel.send(id)}
+          />
+        {/each}
+      </Field.FieldGroup>
+    {/if}
+    <div class="flex min-w-0 items-center gap-2">
+      <Button variant="outline" size="sm" disabled={!usable || request.pending} onclick={() => panel.send(id)}>
+        {#if request.pending}
+          <Spinner data-icon="inline-start" />
+        {:else}
+          <SendIcon data-icon="inline-start" />
+        {/if}
+        {command.args.length > 0 ? "Send" : control.label || control.command}
+      </Button>
+      {#if request.error}
+        <span class="truncate text-xs text-destructive" title={request.error}>{request.error}</span>
+      {:else if request.pending}
+        <span class="truncate text-xs text-muted-foreground">Sending…</span>
+      {:else if request.at !== null}
+        <span class="truncate text-xs tabular-nums text-muted-foreground">Sent {formatAge(request.at, panel.now)}</span>
+      {/if}
     </div>
   {/if}
-  <footer>
-    <button type="button" disabled={!usable || request.pending} onclick={() => panel.send(id)}>{command.args.length > 0 ? "Send" : control.label || control.command}</button>
-    {#if request.error}
-      <span class="error" title={request.error}>{request.error}</span>
-    {:else if request.pending}
-      <span class="muted">Sending…</span>
-    {:else if request.at !== null}
-      <span class="muted">Sent {formatAge(request.at, panel.now)}</span>
-    {/if}
-  </footer>
-{/if}
-
-<style>
-  h3 {
-    margin: 0;
-    font-size: 13px;
-    font-family: var(--mono);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .args {
-    display: grid;
-    gap: 6px;
-  }
-
-  footer {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  footer span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 12px;
-  }
-
-  .error {
-    color: var(--err);
-  }
-</style>
+</Card.Content>

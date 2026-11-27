@@ -2,33 +2,41 @@
    a header of 34px, rows of 30px and 10px below; groups have a header of 64px. */
 
 .svelte-flow {
-  --xy-background-color: var(--bg);
+  --xy-background-color: var(--background);
   --xy-node-border-radius: 8px;
+  --xy-controls-button-background-color: var(--card);
+  --xy-controls-button-background-color-hover: var(--muted);
+  --xy-controls-button-color: var(--foreground);
+  --xy-controls-button-border-color: var(--border);
+  --xy-minimap-background-color: var(--card);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--background) 70%, transparent);
 }
 
 .flow-node {
   height: 100%;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--bg);
-  color: var(--fg);
+  background: var(--card);
+  color: var(--card-foreground);
   font-size: 12px;
   overflow: hidden;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
 }
 
 .flow-node.flow-has-problem {
-  border-color: var(--err);
-  box-shadow: 0 0 0 1px var(--err);
+  border-color: var(--destructive);
+  box-shadow: 0 0 0 1px var(--destructive);
 }
 
 .selected > .flow-node {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
 
 .flow-group {
-  background: color-mix(in srgb, var(--panel) 70%, transparent);
+  background: color-mix(in srgb, var(--muted) 65%, transparent);
   border-style: dashed;
+  box-shadow: none;
 }
 
 .flow-group.flow-task {
@@ -42,7 +50,7 @@
   height: 34px;
   padding: 0 8px;
   border-bottom: 1px solid var(--border);
-  background: var(--panel);
+  background: var(--muted);
   white-space: nowrap;
 }
 
@@ -62,16 +70,21 @@
 }
 
 .flow-kind {
-  color: var(--muted);
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted-foreground);
+  font-size: 10px;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
 }
 
 .flow-title {
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   flex: 1;
   min-width: 0;
 }
@@ -91,6 +104,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--mono);
+  color: var(--muted-foreground);
 }
 
 .flow-input {
@@ -98,16 +112,18 @@
   min-width: 0;
   height: 22px;
   padding: 0 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg);
-  color: var(--fg);
+  border: 1px solid var(--input);
+  border-radius: 5px;
+  background: var(--background);
+  color: var(--foreground);
   font: 12px var(--mono);
+  transition: border-color 120ms, box-shadow 120ms;
 }
 
 .flow-input:focus {
   outline: none;
-  border-color: var(--accent);
+  border-color: var(--ring);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 25%, transparent);
 }
 
 .flow-input.flow-missing {
@@ -115,20 +131,32 @@
 }
 
 .flow-mini {
+  height: 20px;
   padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--background);
+  color: var(--foreground);
   font-size: 11px;
   line-height: 18px;
+  cursor: pointer;
+  transition: background-color 120ms, border-color 120ms;
+}
+
+.flow-mini:hover {
+  background: var(--accent);
+  border-color: var(--ring);
 }
 
 .flow-problem-mark {
-  color: var(--err);
+  color: var(--destructive);
   font-weight: 700;
   cursor: help;
 }
 
 .flow-note {
   padding: 6px 8px;
-  color: var(--muted);
+  color: var(--muted-foreground);
 }
 
 /* The order of the steps: handles that cannot be connected by hand. */
@@ -141,12 +169,14 @@
 .svelte-flow__handle.flow-result {
   width: 9px;
   height: 9px;
-  background: var(--accent);
+  background: var(--primary);
+  border: 1.5px solid var(--card);
 }
 
 .svelte-flow__edge.variable path {
   stroke-dasharray: 5 4;
-  stroke: var(--accent);
+  stroke: var(--primary);
+  stroke-width: 1.5;
 }
 
 /* The order of the steps, which the layout shows already: quiet lines. */
@@ -158,28 +188,32 @@
 /* Between tasks, which go from left to right: an arrow, so that tasks side
    by side do not look as if they ran at the same time. */
 .svelte-flow__edge.next-task path {
-  stroke: var(--muted);
+  stroke: var(--muted-foreground);
 }
 
 .svelte-flow__arrowhead polyline {
-  stroke: var(--muted);
-  fill: var(--muted);
+  stroke: var(--muted-foreground);
+  fill: var(--muted-foreground);
 }
 
 .flow-fold {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 20px;
   height: 20px;
   padding: 0;
   border: none;
+  border-radius: 4px;
   background: none;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 20px;
+  color: var(--muted-foreground);
+  cursor: pointer;
 }
 
 .flow-fold:hover {
-  color: var(--fg);
+  background: var(--accent);
+  color: var(--foreground);
 }
 
 .flow-cross-join {
@@ -196,24 +230,24 @@
   border: 1px dashed var(--border);
   border-radius: 6px;
   background: none;
-  color: var(--muted);
+  color: var(--muted-foreground);
   font-size: 12px;
   text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms, color 120ms;
 }
 
-.flow-links {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--fg);
-  font-size: 12px;
+.flow-folded:hover {
+  background: var(--accent);
+  color: var(--foreground);
 }
 
 .svelte-flow__edge.variable .svelte-flow__edge-label,
 .svelte-flow__edge-label {
   font: 11px var(--mono);
+  background: var(--card);
+  color: var(--card-foreground);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 4px;
 }

@@ -1,6 +1,8 @@
 <!-- A `parallel` group: its steps run side by side. Folded, it shows only
      its header. -->
 <script lang="ts">
+  import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
+  import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import type { Node, NodeProps } from "@xyflow/svelte";
   import { getEditor, variablesList } from "../../lib/recipe/context";
   import type { StepData } from "../../lib/recipe/layout";
@@ -18,10 +20,14 @@
   <div class="flow-group-header">
     <div class="flow-line">
       <button type="button" class="nodrag flow-fold" aria-label={data.folded ? "Show the steps" : "Fold the steps"} aria-expanded={data.folded === null} onclick={() => editor.toggleFold(step.path)}>
-        {data.folded ? "▸" : "▾"}
+        {#if data.folded}
+          <ChevronRightIcon class="size-3.5" />
+        {:else}
+          <ChevronDownIcon class="size-3.5" />
+        {/if}
       </button>
       <span class="flow-kind">parallel</span>
-      <span class="flow-title muted">{step.steps.length === 0 ? "drop steps here" : "steps run side by side"}</span>
+      <span class="flow-title text-muted-foreground">{step.steps.length === 0 ? "drop steps here" : "steps run side by side"}</span>
     </div>
     <div class="flow-line">
       <span class="flow-kind">if</span>

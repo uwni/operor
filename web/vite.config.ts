@@ -1,5 +1,7 @@
 /// <reference types="vitest/config" />
+import { fileURLToPath } from "node:url";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
+import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 
 // `operor web` serves the page from inside the executable. build.zig embeds
@@ -16,7 +18,12 @@ const gateway = `127.0.0.1:${process.env.OPEROR_WEB_PORT ?? "7070"}`;
 const webSocket = { target: `http://${gateway}`, ws: true, changeOrigin: true, rewriteWsOrigin: true };
 
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [tailwindcss(), svelte()],
+  resolve: {
+    alias: {
+      $lib: fileURLToPath(new URL("./src/lib", import.meta.url)),
+    },
+  },
   build: {
     target: "es2022",
     cssCodeSplit: false,
@@ -24,7 +31,7 @@ export default defineConfig({
     // Everything the page needs is in the three files, so the script is
     // large; most of it is ECharts' gauge and xterm.js, the REPL's terminal.
     assetsInlineLimit: () => true,
-    chunkSizeWarningLimit: 1400,
+    chunkSizeWarningLimit: 2100,
     rolldownOptions: {
       output: {
         entryFileNames: "assets/index.js",

@@ -2,6 +2,16 @@
      outside the alarm limits are red; a value that is not a number shows
      as text, and a list or object as all its parts. -->
 <script lang="ts">
+  import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
+  import * as Alert from "$lib/components/ui/alert";
+  import { Badge } from "$lib/components/ui/badge";
+  import { Button } from "$lib/components/ui/button";
+  import * as Card from "$lib/components/ui/card";
+  import { Progress } from "$lib/components/ui/progress";
+  import { Spinner } from "$lib/components/ui/spinner";
+  import * as Tooltip from "$lib/components/ui/tooltip";
+  import { cn } from "$lib/utils";
   import type { Reading } from "../../lib/panel/layout";
   import { shownPart, type InstrumentPanel } from "../../lib/panel/panel.svelte";
   import { formatAge, formatNumber, isAlarm, partsOf } from "../../lib/panel/values";
@@ -32,147 +42,120 @@
   const fill = $derived(typeof shown === "number" ? Math.min(100, Math.max(0, ((shown - scale.bottom) / (scale.top - scale.bottom)) * 100)) : 0);
 </script>
 
-<header>
-  <h3 title={command?.description ?? undefined}>{reading.label || reading.command}{reading.part !== null ? ` [${reading.part}]` : ""}</h3>
-  <button type="button" class="read" title="Read now" aria-label="Read {reading.label || reading.command} now" disabled={panel.sessionState !== "open" || request.pending} onclick={() => panel.read(id)}>↻</button>
-</header>
-{#if fixed}<p class="fixed muted">{fixed}</p>{/if}
+<Card.Header>
+  <Card.Title class="truncate font-mono text-xs" title={command?.description ?? undefined}>
+    {reading.label || reading.command}{reading.part !== null ? ` [${reading.part}]` : ""}
+  </Card.Title>
+  {#if fixed}
+    <Card.Description class="font-mono text-[11px]">{fixed}</Card.Description>
+  {/if}
+  <Card.Action>
+    <Tooltip.Root>
+      <Tooltip.Trigger>
+        {#snippet child({ props })}
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Read {reading.label || reading.command} now"
+            disabled={panel.sessionState !== "open" || request.pending}
+            onclick={() => panel.read(id)}
+            {...props}
+          >
+            {#if request.pending}
+              <Spinner />
+            {:else}
+              <RefreshCwIcon />
+            {/if}
+          </Button>
+        {/snippet}
+      </Tooltip.Trigger>
+      <Tooltip.Content>Read now</Tooltip.Content>
+    </Tooltip.Root>
+  </Card.Action>
+</Card.Header>
 
-<div class="value">
-  {#if command === null}
-    <p class="error">The adapter has no command {reading.command} any more.</p>
-  {:else if request.value === null}
-    <p class="muted empty">{reading.interval > 0 && panel.sessionState === "open" ? "Waiting for the first read…" : "Not read yet"}</p>
-  {:else if shown === null}
-    <dl class="parts">
-      {#each partsOf(request.value) as part (part.key)}
-        <dt>{part.key}</dt>
-        <dd>{typeof part.value === "number" ? formatNumber(part.value, reading.digits) : String(part.value)}</dd>
-      {/each}
-    </dl>
-  {:else if typeof shown === "boolean"}
-    {#if reading.style === "text"}
-      <output class="digital">{shown ? "true" : "false"}</output>
+<Card.Content class="flex flex-col gap-2.5">
+  <div class="flex min-h-14 flex-col justify-center gap-1.5">
+    {#if command === null}
+      <Alert.Root variant="destructive">
+        <CircleAlertIcon />
+        <Alert.Description class="text-xs">The adapter has no command {reading.command} any more.</Alert.Description>
+      </Alert.Root>
+    {:else if request.value === null}
+      <p class="text-xs text-muted-foreground">
+        {reading.interval > 0 && panel.sessionState === "open" ? "Waiting for the first read…" : "Not read yet"}
+      </p>
+    {:else if shown === null}
+      <dl class="grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-0.5 font-mono text-xs">
+        {#each partsOf(request.value) as part (part.key)}
+          <dt class="text-muted-foreground">{part.key}</dt>
+          <dd class="break-all tabular-nums">{typeof part.value === "number" ? formatNumber(part.value, reading.digits) : String(part.value)}</dd>
+        {/each}
+      </dl>
+    {:else if typeof shown === "boolean"}
+      {#if reading.style === "text"}
+        <output class="font-mono text-2xl tabular-nums">{shown ? "true" : "false"}</output>
+      {:else}
+        <span class="light" class:on={shown} role="img" aria-label={shown ? "on" : "off"}></span>
+      {/if}
+    {:else if typeof shown === "string"}
+      <output class="font-mono text-xs break-all">{shown}</output>
+    {:else if reading.style === "gauge"}
+      <Gauge value={shown} min={scale.bottom} max={scale.top} low={reading.low} high={reading.high} label="{formatNumber(shown, reading.digits)} {reading.unit}" />
+      <span class="-mt-3 flex items-baseline justify-center gap-1.5">
+        <output class={cn("font-mono text-xl tabular-nums", alarm && "text-destructive")}>{formatNumber(shown, reading.digits)}</output>
+        {#if reading.unit}<span class="text-xs text-muted-foreground">{reading.unit}</span>{/if}
+      </span>
+    {:else if reading.style === "segments"}
+      <span class="flex items-baseline gap-1.5">
+        <SevenSegment text={formatNumber(shown, reading.digits)} {alarm} />
+        {#if reading.unit}<span class="text-xs text-muted-foreground">{reading.unit}</span>{/if}
+      </span>
+    {:else if reading.style === "light"}
+      <span class="light" class:on={shown !== 0} class:alarm role="img" aria-label={shown !== 0 ? "on" : "off"}></span>
     {:else}
-      <span class="light" class:on={shown} role="img" aria-label={shown ? "on" : "off"}></span>
+      <span class="flex items-baseline gap-1.5">
+        <output class={cn("font-mono text-[28px] leading-tight tabular-nums", alarm && "text-destructive")}>{formatNumber(shown, reading.digits)}</output>
+        {#if reading.unit}<span class="text-xs text-muted-foreground">{reading.unit}</span>{/if}
+      </span>
+      {#if reading.style === "bar"}
+        <Progress
+          value={fill}
+          max={100}
+          aria-label={reading.label || reading.command}
+          class={cn("h-2.5", alarm && "[&_[data-slot=progress-indicator]]:bg-destructive")}
+        />
+        <div class="flex justify-between font-mono text-[11px] tabular-nums text-muted-foreground">
+          <span>{formatNumber(scale.bottom, null)}</span>
+          <span>{formatNumber(scale.top, null)}</span>
+        </div>
+      {:else if reading.style === "trend"}
+        <Sparkline values={request.history} min={reading.min} max={reading.max} low={reading.low} high={reading.high} />
+      {/if}
     {/if}
-  {:else if typeof shown === "string"}
-    <output class="text">{shown}</output>
-  {:else if reading.style === "gauge"}
-    <Gauge value={shown} min={scale.bottom} max={scale.top} low={reading.low} high={reading.high} label="{formatNumber(shown, reading.digits)} {reading.unit}" />
-    <span class="number centered">
-      <output class="digital small" class:alarm>{formatNumber(shown, reading.digits)}</output>
-      <span class="unit">{reading.unit}</span>
-    </span>
-  {:else if reading.style === "segments"}
-    <span class="number"><SevenSegment text={formatNumber(shown, reading.digits)} {alarm} /><span class="unit">{reading.unit}</span></span>
-  {:else if reading.style === "light"}
-    <span class="light" class:on={shown !== 0} class:alarm role="img" aria-label={shown !== 0 ? "on" : "off"}></span>
-  {:else}
-    <span class="number">
-      <output class="digital" class:alarm>{formatNumber(shown, reading.digits)}</output>
-      <span class="unit">{reading.unit}</span>
-    </span>
-    {#if reading.style === "bar"}
-      <div class="bar" class:alarm role="meter" aria-valuenow={shown} aria-valuemin={scale.bottom} aria-valuemax={scale.top} aria-label={reading.label || reading.command}>
-        <div style:width="{fill}%"></div>
-      </div>
-      <div class="scale muted"><span>{formatNumber(scale.bottom, null)}</span><span>{formatNumber(scale.top, null)}</span></div>
-    {:else if reading.style === "trend"}
-      <Sparkline values={request.history} min={reading.min} max={reading.max} low={reading.low} high={reading.high} />
-    {/if}
-  {/if}
-</div>
+  </div>
 
-<footer class="muted">
-  {#if request.error}
-    <span class="error" title={request.error}>{request.error}</span>
-  {:else if request.pending}
-    <span>Reading…</span>
-  {:else if request.at !== null}
-    <span>Read {formatAge(request.at, panel.now)}</span>
-  {/if}
-  {#if reading.interval > 0}<span class="every">every {reading.interval / 1000} s</span>{/if}
-</footer>
+  <div class="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+    {#if request.error}
+      <span class="truncate text-destructive" title={request.error}>{request.error}</span>
+    {:else if request.pending}
+      <span class="truncate">Reading…</span>
+    {:else if request.at !== null}
+      <span class="truncate tabular-nums">Read {formatAge(request.at, panel.now)}</span>
+    {/if}
+    {#if reading.interval > 0}
+      <Badge variant="secondary" class="ml-auto font-mono text-[10px]">every {reading.interval / 1000} s</Badge>
+    {/if}
+  </div>
+</Card.Content>
 
 <style>
-  header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  h3 {
-    flex: 1;
-    margin: 0;
-    font-size: 13px;
-    font-family: var(--mono);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .read {
-    padding: 0 8px;
-  }
-
-  .fixed {
-    margin: 0;
-    font-size: 12px;
-  }
-
-  .value {
-    min-height: 56px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 6px;
-  }
-
-  .empty {
-    margin: 0;
-  }
-
-  .number {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-  }
-
-  .digital {
-    font-family: var(--mono);
-    font-size: 28px;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .digital.small {
-    font-size: 20px;
-  }
-
-  .centered {
-    justify-content: center;
-    margin-top: -12px;
-  }
-
-  .text {
-    font-family: var(--mono);
-    word-break: break-all;
-  }
-
-  .unit {
-    color: var(--muted);
-  }
-
-  .alarm {
-    color: var(--err);
-  }
-
   .light {
     width: 28px;
     height: 28px;
     border-radius: 50%;
     background: var(--border);
-    box-shadow: inset 0 0 0 2px var(--panel);
+    box-shadow: inset 0 0 0 2px var(--muted);
   }
 
   .light.on {
@@ -183,65 +166,5 @@
   .light.on.alarm {
     background: var(--err);
     box-shadow: 0 0 10px var(--err);
-  }
-
-  .bar {
-    height: 10px;
-    border-radius: 5px;
-    background: var(--border);
-    overflow: hidden;
-  }
-
-  .bar div {
-    height: 100%;
-    background: var(--accent);
-  }
-
-  .bar.alarm div {
-    background: var(--err);
-  }
-
-  .scale {
-    display: flex;
-    justify-content: space-between;
-    font-size: 11px;
-  }
-
-  .parts {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 2px 10px;
-    margin: 0;
-    font-family: var(--mono);
-  }
-
-  dt {
-    color: var(--muted);
-  }
-
-  dd {
-    margin: 0;
-    word-break: break-all;
-  }
-
-  footer {
-    display: flex;
-    gap: 8px;
-    font-size: 12px;
-    min-width: 0;
-  }
-
-  footer span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .every {
-    margin-left: auto;
-  }
-
-  .error {
-    color: var(--err);
   }
 </style>
