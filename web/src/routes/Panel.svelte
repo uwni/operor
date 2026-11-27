@@ -13,6 +13,7 @@
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import UnplugIcon from "@lucide/svelte/icons/unplug";
+  import { mergeProps } from "bits-ui";
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
   import * as Alert from "$lib/components/ui/alert";
@@ -115,7 +116,8 @@
           <Tooltip.Root>
             <Tooltip.Trigger>
               {#snippet child({ props })}
-                <Button variant="outline" size="xs" onclick={() => void panel.release()} {...props}>
+                {@const buttonProps = mergeProps(props, { onclick: () => void panel.release() })}
+                <Button variant="outline" size="xs" {...buttonProps}>
                   <UnplugIcon data-icon="inline-start" />
                   Release
                 </Button>
@@ -235,13 +237,13 @@
               <Tooltip.Root>
                 <Tooltip.Trigger>
                   {#snippet child({ props })}
+                    {@const buttonProps = mergeProps(props, { onclick: () => panel.move(entry.id, index - 1) })}
                     <Button
                       variant="outline"
                       size="icon-xs"
                       aria-label="Move earlier"
+                      {...buttonProps}
                       disabled={index === 0}
-                      onclick={() => panel.move(entry.id, index - 1)}
-                      {...props}
                     >
                       <ArrowLeftIcon />
                     </Button>
@@ -252,13 +254,13 @@
               <Tooltip.Root>
                 <Tooltip.Trigger>
                   {#snippet child({ props })}
+                    {@const buttonProps = mergeProps(props, { onclick: () => panel.move(entry.id, index + 1) })}
                     <Button
                       variant="outline"
                       size="icon-xs"
                       aria-label="Move later"
+                      {...buttonProps}
                       disabled={index === panel.placed.length - 1}
-                      onclick={() => panel.move(entry.id, index + 1)}
-                      {...props}
                     >
                       <ArrowRightIcon />
                     </Button>

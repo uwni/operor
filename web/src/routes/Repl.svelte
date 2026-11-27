@@ -4,6 +4,7 @@
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import EraserIcon from "@lucide/svelte/icons/eraser";
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
+  import { mergeProps } from "bits-ui";
   import * as Alert from "$lib/components/ui/alert";
   import { Button } from "$lib/components/ui/button";
   import * as Card from "$lib/components/ui/card";
@@ -40,7 +41,8 @@
       <Tooltip.Root>
         <Tooltip.Trigger>
           {#snippet child({ props })}
-            <Button variant="outline" size="sm" onclick={() => view.terminal.clear()} {...props}>
+            {@const buttonProps = mergeProps(props, { onclick: () => view.terminal.clear() })}
+            <Button variant="outline" size="sm" {...buttonProps}>
               <EraserIcon data-icon="inline-start" />
               Clear
             </Button>

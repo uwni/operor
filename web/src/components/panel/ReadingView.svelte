@@ -4,6 +4,7 @@
 <script lang="ts">
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
+  import { mergeProps } from "bits-ui";
   import * as Alert from "$lib/components/ui/alert";
   import { Badge } from "$lib/components/ui/badge";
   import { Button } from "$lib/components/ui/button";
@@ -53,13 +54,13 @@
     <Tooltip.Root>
       <Tooltip.Trigger>
         {#snippet child({ props })}
+          {@const buttonProps = mergeProps(props, { onclick: () => panel.read(id) })}
           <Button
             variant="ghost"
             size="icon-xs"
             aria-label="Read {reading.label || reading.command} now"
+            {...buttonProps}
             disabled={panel.sessionState !== "open" || request.pending}
-            onclick={() => panel.read(id)}
-            {...props}
           >
             {#if request.pending}
               <Spinner />
