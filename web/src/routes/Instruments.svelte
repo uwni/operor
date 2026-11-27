@@ -1,6 +1,28 @@
 <!-- Choosing an instrument for a panel: an adapter from a directory that
      operord describes, and an address, from those VISA finds or typed. -->
 <script lang="ts">
+  import CheckIcon from "@lucide/svelte/icons/check";
+  import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
+  import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
+  import CpuIcon from "@lucide/svelte/icons/cpu";
+  import FolderIcon from "@lucide/svelte/icons/folder";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
+  import SlidersHorizontalIcon from "@lucide/svelte/icons/sliders-horizontal";
+  import * as Alert from "$lib/components/ui/alert";
+  import { Badge } from "$lib/components/ui/badge";
+  import { Button } from "$lib/components/ui/button";
+  import * as Card from "$lib/components/ui/card";
+  import * as Command from "$lib/components/ui/command";
+  import * as Empty from "$lib/components/ui/empty";
+  import * as Field from "$lib/components/ui/field";
+  import { Input } from "$lib/components/ui/input";
+  import * as InputGroup from "$lib/components/ui/input-group";
+  import * as Popover from "$lib/components/ui/popover";
+  import { Skeleton } from "$lib/components/ui/skeleton";
+  import { Spinner } from "$lib/components/ui/spinner";
+  import * as Table from "$lib/components/ui/table";
+  import * as Tooltip from "$lib/components/ui/tooltip";
+  import { cn } from "$lib/utils";
   import { app, info, rpc } from "../lib/app.svelte";
   import { joinPath } from "../lib/format";
   import type { AdapterInfo, Resource } from "../lib/protocol.gen";
@@ -16,10 +38,13 @@
   let described = $state.raw<AdapterInfo[] | null>(null);
   let describeProblem = $state<string | null>(null);
   let chosen = $state("");
+  let adapterMenuOpen = $state(false);
   let resources = $state.raw<Resource[] | null>(null);
   let resourcesProblem = $state<string | null>(null);
   let finding = $state(false);
   let resource = $state("");
+
+  const selectedAdapter = $derived(described?.find((found) => found.name === chosen) ?? null);
 
   function remembered(): string | null {
     try {
@@ -74,188 +99,255 @@
     if (target !== "") location.hash = href({ name: "instruments", adapters: target });
   }
 
-  function open(event: SubmitEvent): void {
-    event.preventDefault();
-    if (chosen === "" || resource.trim() === "") return;
+  function openPanel(targetResource: string): void {
+    const trimmed = targetResource.trim();
+    if (chosen === "" || trimmed === "") return;
     try {
       localStorage.setItem(storageKey, dir);
     } catch {
       // Storage may be off; the address keeps the directory.
     }
-    location.hash = href({ name: "panel", adapters: dir, adapter: chosen, resource: resource.trim() });
+    location.hash = href({ name: "panel", adapters: dir, adapter: chosen, resource: trimmed });
+  }
+
+  function open(event: SubmitEvent): void {
+    event.preventDefault();
+    openPanel(resource);
   }
 </script>
 
-<section class="instruments">
-  <h2>Instruments</h2>
-  <p class="muted">A panel controls one instrument through its adapter. While the panel is open, runs cannot use the instrument.</p>
+<div class="flex flex-col gap-5">
+  <div class="flex flex-col gap-1">
+    <h1 class="text-lg font-semibold tracking-tight">Instruments</h1>
+    <p class="text-sm text-muted-foreground">
+      A panel controls one instrument through its adapter. While the panel is open, runs cannot use that instrument.
+    </p>
+  </div>
 
-  <form class="dir" onsubmit={useDir}>
-    <label for="adapter-dir">Adapter directory</label>
-    <input id="adapter-dir" type="text" bind:value={dirInput} />
-    <button type="submit">Use</button>
-  </form>
+  <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-5">
+    <Card.Root class="lg:col-span-3">
+      <Card.Header>
+        <Card.Title>Connect panel</Card.Title>
+        <Card.Description>Choose an adapter directory, pick an instrument adapter, and set the VISA address.</Card.Description>
+      </Card.Header>
+      <Card.Content class="flex flex-col gap-5">
+        <form onsubmit={useDir}>
+          <Field.FieldGroup>
+            <Field.Field>
+              <Field.FieldLabel for="adapter-dir">Adapter directory</Field.FieldLabel>
+              <InputGroup.Root>
+                <InputGroup.Addon>
+                  <FolderIcon />
+                </InputGroup.Addon>
+                <InputGroup.Input id="adapter-dir" class="font-mono text-xs" bind:value={dirInput} placeholder="/path/to/adapters" />
+                <InputGroup.Addon align="inline-end">
+                  <InputGroup.Button type="submit" variant="secondary">Use</InputGroup.Button>
+                </InputGroup.Addon>
+              </InputGroup.Root>
+            </Field.Field>
+          </Field.FieldGroup>
+        </form>
 
-  <form onsubmit={open}>
-    <fieldset>
-      <legend>Adapter</legend>
-      {#if describeProblem}
-        <p class="error">{describeProblem}</p>
-      {:else if described === null}
-        <p class="muted">Loading…</p>
-      {:else}
-        <div class="choices">
-          {#each described as found (found.name)}
-            <label class="choice" class:chosen={chosen === found.name}>
-              <input type="radio" name="adapter" value={found.name} bind:group={chosen} />
-              <span>
-                <strong>{found.name}</strong>
-                {#if found.description}<span>{found.description}</span>{/if}
-                <span class="muted">{[found.manufacturer, ...found.models].filter(Boolean).join(" · ")}{found.manufacturer || found.models.length > 0 ? " · " : ""}{found.commands.length} commands</span>
-              </span>
-            </label>
-          {/each}
-        </div>
-      {/if}
-    </fieldset>
+        <form id="open-panel-form" class="flex flex-col gap-5" onsubmit={open}>
+          <Field.FieldGroup>
+            <Field.Field>
+              <Field.FieldLabel>Adapter</Field.FieldLabel>
+              {#if describeProblem}
+                <Alert.Root variant="destructive">
+                  <CircleAlertIcon />
+                  <Alert.Title>Adapters unavailable</Alert.Title>
+                  <Alert.Description>{describeProblem}</Alert.Description>
+                </Alert.Root>
+              {:else if described === null}
+                <div class="flex flex-col gap-2">
+                  <Skeleton class="h-8 w-full" />
+                  <Skeleton class="h-4 w-48" />
+                </div>
+              {:else}
+                <Popover.Root bind:open={adapterMenuOpen}>
+                  <Popover.Trigger>
+                    {#snippet child({ props })}
+                      <Button
+                        {...props}
+                        variant="outline"
+                        role="combobox"
+                        aria-expanded={adapterMenuOpen}
+                        class="w-full justify-between font-mono text-xs"
+                      >
+                        {#if selectedAdapter}
+                          <span class="truncate">
+                            {selectedAdapter.name}{selectedAdapter.description ? ` — ${selectedAdapter.description}` : ""}
+                          </span>
+                        {:else}
+                          <span class="text-muted-foreground">Select an adapter…</span>
+                        {/if}
+                        <ChevronsUpDownIcon data-icon="inline-end" class="opacity-50" />
+                      </Button>
+                    {/snippet}
+                  </Popover.Trigger>
+                  <Popover.Content align="start" class="w-(--bits-popover-anchor-width) p-0">
+                    <Command.Root>
+                      <Command.Input placeholder="Search by adapter, model, or manufacturer…" />
+                      <Command.List>
+                        <Command.Empty>No matching adapter found.</Command.Empty>
+                        <Command.Group heading="{described.length} adapters">
+                          {#each described as found (found.name)}
+                            <Command.Item
+                              value={`${found.name} ${found.description ?? ""} ${found.manufacturer ?? ""} ${found.models.join(" ")}`}
+                              onSelect={() => {
+                                chosen = found.name;
+                                adapterMenuOpen = false;
+                              }}
+                            >
+                              <CheckIcon class={cn(chosen === found.name ? "opacity-100" : "opacity-0")} />
+                              <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                                <div class="flex items-center justify-between gap-2">
+                                  <span class="truncate font-mono text-xs font-medium">{found.name}</span>
+                                  <Badge variant="secondary" class="shrink-0 font-mono text-[10px]">
+                                    {found.commands.length} cmd{found.commands.length === 1 ? "" : "s"}
+                                  </Badge>
+                                </div>
+                                {#if found.description}
+                                  <span class="truncate text-xs text-muted-foreground">{found.description}</span>
+                                {/if}
+                              </div>
+                            </Command.Item>
+                          {/each}
+                        </Command.Group>
+                      </Command.List>
+                    </Command.Root>
+                  </Popover.Content>
+                </Popover.Root>
 
-    <fieldset>
-      <legend>Address</legend>
-      <div class="address">
-        <input type="text" aria-label="VISA address" placeholder="TCPIP0::192.168.0.10::INSTR" bind:value={resource} />
-        <button type="button" disabled={finding} onclick={() => void find()}>{finding ? "Finding…" : "Find instruments"}</button>
-      </div>
-      {#if resourcesProblem}
-        <p class="error">{resourcesProblem}</p>
-      {:else if resources !== null}
-        {#if resources.length === 0}
-          <p class="muted">VISA found no instruments; type the address.</p>
-        {:else}
-          <ul class="found">
-            {#each resources as found (found.address)}
-              <li>
-                <button type="button" class:chosen={resource === found.address} onclick={() => (resource = found.address)}>
-                  <code>{found.address}</code>
-                  {#if found.owner}<span class="owner muted">in use by {found.owner}</span>{/if}
-                </button>
-              </li>
+                {#if selectedAdapter}
+                  {@const meta = [selectedAdapter.manufacturer, ...selectedAdapter.models].filter(Boolean).join(" · ")}
+                  <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    {#if meta}
+                      <span>{meta}</span>
+                    {/if}
+                    <Badge variant="secondary" class="font-mono">{selectedAdapter.commands.length} commands</Badge>
+                  </div>
+                {/if}
+              {/if}
+            </Field.Field>
+
+            <Field.Field>
+              <Field.FieldLabel for="visa-address">VISA address</Field.FieldLabel>
+              <Input
+                id="visa-address"
+                class="font-mono text-xs"
+                placeholder="TCPIP0::192.168.0.10::INSTR"
+                bind:value={resource}
+              />
+              <Field.FieldDescription>Type any VISA resource string or pick a discovered instrument on the right.</Field.FieldDescription>
+            </Field.Field>
+          </Field.FieldGroup>
+        </form>
+      </Card.Content>
+      <Card.Footer class="justify-end">
+        <Button type="submit" form="open-panel-form" disabled={chosen === "" || resource.trim() === ""}>
+          <SlidersHorizontalIcon data-icon="inline-start" />
+          Open panel
+        </Button>
+      </Card.Footer>
+    </Card.Root>
+
+    <Card.Root size="sm" class="lg:col-span-2">
+      <Card.Header>
+        <Card.Title>Discovered VISA resources</Card.Title>
+        <Card.Description>Click an instrument to select it or launch its panel directly.</Card.Description>
+        <Card.Action>
+          <Button type="button" variant="outline" size="xs" disabled={finding} onclick={() => void find()}>
+            {#if finding}
+              <Spinner data-icon="inline-start" />
+              Scanning…
+            {:else}
+              <RefreshCwIcon data-icon="inline-start" />
+              Refresh
+            {/if}
+          </Button>
+        </Card.Action>
+      </Card.Header>
+      <Card.Content class="px-0">
+        {#if resourcesProblem}
+          <div class="px-3">
+            <Alert.Root variant="destructive">
+              <CircleAlertIcon />
+              <Alert.Title>VISA scan failed</Alert.Title>
+              <Alert.Description>{resourcesProblem}</Alert.Description>
+            </Alert.Root>
+          </div>
+        {:else if resources === null}
+          <div class="flex flex-col gap-2.5 px-4 py-3">
+            {#each [1, 2, 3] as row (row)}
+              <div class="flex items-center justify-between gap-3">
+                <Skeleton class="h-4 flex-1" />
+                <Skeleton class="h-6 w-16" />
+              </div>
             {/each}
-          </ul>
+          </div>
+        {:else if resources.length === 0}
+          <Empty.Root class="py-8">
+            <Empty.Header>
+              <Empty.Media variant="icon">
+                <CpuIcon />
+              </Empty.Media>
+              <Empty.Title>No VISA instruments found</Empty.Title>
+              <Empty.Description>Type the VISA resource address manually on the left.</Empty.Description>
+            </Empty.Header>
+          </Empty.Root>
+        {:else}
+          <Table.Root>
+            <Table.Header>
+              <Table.Row>
+                <Table.Head class="pl-4">Resource</Table.Head>
+                <Table.Head class="pr-4 text-right">Panel</Table.Head>
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {#each resources as found (found.address)}
+                {@const selected = resource === found.address}
+                <Table.Row
+                  data-state={selected ? "selected" : undefined}
+                  class="cursor-pointer"
+                  onclick={() => (resource = found.address)}
+                >
+                  <Table.Cell class="max-w-0 pl-4">
+                    <Tooltip.Root>
+                      <Tooltip.Trigger>
+                        {#snippet child({ props })}
+                          <div class="flex items-center gap-2" {...props}>
+                            <CheckIcon class={cn("size-3.5 shrink-0 text-primary", selected ? "opacity-100" : "opacity-0")} />
+                            <span class="truncate font-mono text-xs">{found.address}</span>
+                            {#if found.owner}
+                              <Badge variant="outline" class="shrink-0 font-mono text-[10px]">in use by {found.owner}</Badge>
+                            {/if}
+                          </div>
+                        {/snippet}
+                      </Tooltip.Trigger>
+                      <Tooltip.Content class="font-mono text-xs">{found.address}</Tooltip.Content>
+                    </Tooltip.Root>
+                  </Table.Cell>
+                  <Table.Cell class="pr-4 text-right">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      disabled={chosen === ""}
+                      onclick={(event: MouseEvent) => {
+                        event.stopPropagation();
+                        openPanel(found.address);
+                      }}
+                    >
+                      Open
+                    </Button>
+                  </Table.Cell>
+                </Table.Row>
+              {/each}
+            </Table.Body>
+          </Table.Root>
         {/if}
-      {/if}
-    </fieldset>
-
-    <button type="submit" class="primary" disabled={chosen === "" || resource.trim() === ""}>Open the panel</button>
-  </form>
-</section>
-
-<style>
-  .instruments {
-    max-width: 860px;
-  }
-
-  h2 {
-    margin-top: 0;
-  }
-
-  form {
-    display: grid;
-    gap: 16px;
-    margin-bottom: 16px;
-  }
-
-  form.dir {
-    grid-template-columns: auto 1fr auto;
-    align-items: center;
-    gap: 8px;
-  }
-
-  input[type="text"] {
-    font: inherit;
-    min-width: 0;
-    padding: 4px 8px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
-    color: var(--fg);
-  }
-
-  fieldset {
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 8px 12px 12px;
-    min-width: 0;
-  }
-
-  legend {
-    color: var(--muted);
-    padding: 0 4px;
-  }
-
-  .choices {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-    gap: 8px;
-  }
-
-  .choice {
-    display: flex;
-    gap: 8px;
-    align-items: flex-start;
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    cursor: pointer;
-  }
-
-  .choice > span {
-    display: grid;
-    gap: 2px;
-    min-width: 0;
-  }
-
-  .choice.chosen,
-  .found button.chosen {
-    border-color: var(--accent);
-  }
-
-  .address {
-    display: flex;
-    gap: 8px;
-  }
-
-  .address input {
-    flex: 1;
-    font-family: var(--mono);
-  }
-
-  .found {
-    list-style: none;
-    padding: 0;
-    margin: 8px 0 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .primary {
-    justify-self: start;
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-
-  .error {
-    color: var(--err);
-  }
-
-  .owner {
-    margin-left: 6px;
-    font-size: 12px;
-  }
-
-  @media (max-width: 560px) {
-    form.dir {
-      grid-template-columns: 1fr;
-    }
-  }
-</style>
+      </Card.Content>
+    </Card.Root>
+  </div>
+</div>

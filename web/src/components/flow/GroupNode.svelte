@@ -2,6 +2,8 @@
      its loop, its cross join or guard conditions and whether it counts as an
      iteration. Folded, it shows only that. -->
 <script lang="ts">
+  import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
+  import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import { Handle, Position, type Node, type NodeProps } from "@xyflow/svelte";
   import { argText } from "../../lib/args";
   import { getEditor, variablesList } from "../../lib/recipe/context";
@@ -40,7 +42,11 @@
 
 {#snippet fold()}
   <button type="button" class="nodrag flow-fold" aria-label={data.folded ? "Show the steps" : "Fold the steps"} aria-expanded={data.folded === null} onclick={() => editor.toggleFold(data.path)}>
-    {data.folded ? "▸" : "▾"}
+    {#if data.folded}
+      <ChevronRightIcon class="size-3.5" />
+    {:else}
+      <ChevronDownIcon class="size-3.5" />
+    {/if}
   </button>
 {/snippet}
 
@@ -117,7 +123,7 @@
               onclick={() => editor.addCrossJoinAxis(task.path)}
             >+ axis</button>
             {#if task.crossJoin.length === 0}
-              <span class="muted">add a variable to sweep</span>
+              <span class="text-muted-foreground">add a variable to sweep</span>
             {/if}
           </div>
         {/if}

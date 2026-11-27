@@ -7,7 +7,7 @@
      ones, so that many of them do not cover the flowchart, or all of them
      when asked. -->
 <script lang="ts">
-  import { Background, Controls, MiniMap, Panel, SvelteFlow, useSvelteFlow, type Connection, type Edge, type Node } from "@xyflow/svelte";
+  import { Background, Controls, MiniMap, SvelteFlow, useSvelteFlow, type Connection, type Edge, type Node } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
   import { onMount } from "svelte";
   import { getEditor, stepDragType } from "../../lib/recipe/context";
@@ -20,6 +20,8 @@
   import ParallelNode from "./ParallelNode.svelte";
   import SleepNode from "./SleepNode.svelte";
   import "./flow.css";
+
+  let { allLinks }: { allLinks: boolean } = $props();
 
   const editor = getEditor();
   const flow = useSvelteFlow();
@@ -41,9 +43,6 @@
   let element: HTMLDivElement;
   /** The node under the pointer. */
   let hovered = $state<string | null>(null);
-  /** Kept for this viewer only, as a convenience. */
-  const allLinksKey = "operor-flow-all-links";
-  let allLinks = $state(readAllLinks());
   /** The selected nodes; a string, which stays the same while Svelte Flow writes `nodes` during a drag. */
   const selected = $derived(
     nodes
@@ -79,22 +78,6 @@
     observer.observe(element);
     return () => observer.disconnect();
   });
-
-  function readAllLinks(): boolean {
-    try {
-      return localStorage.getItem(allLinksKey) === "true";
-    } catch {
-      return false;
-    }
-  }
-
-  function keepAllLinks(): void {
-    try {
-      localStorage.setItem(allLinksKey, String(allLinks));
-    } catch {
-      // Storage may be off; the choice lasts while the page is open.
-    }
-  }
 
   function putBack(): void {
     nodes = editor.layout?.nodes.slice() ?? [];
@@ -139,7 +122,7 @@
   }
 </script>
 
-<div class="canvas" role="application" aria-label="Flowchart of the recipe" bind:this={element} {ondragover} {ondrop}>
+<div class="h-full min-w-0" role="application" aria-label="Flowchart of the recipe" bind:this={element} {ondragover} {ondrop}>
   <SvelteFlow
     bind:nodes
     bind:edges
@@ -162,18 +145,5 @@
     <Background />
     <Controls showLock={false} />
     <MiniMap pannable zoomable />
-    <Panel position="top-right">
-      <label class="flow-links" title="Otherwise only the links of the node under the pointer and the selected nodes are drawn">
-        <input type="checkbox" bind:checked={allLinks} onchange={keepAllLinks} />
-        All variable links
-      </label>
-    </Panel>
   </SvelteFlow>
 </div>
-
-<style>
-  .canvas {
-    height: 100%;
-    min-width: 0;
-  }
-</style>

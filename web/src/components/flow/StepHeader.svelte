@@ -15,6 +15,6 @@
     <span class="flow-problem-mark" title={problems.join("\n")}>!</span>
   {/if}
   {#if guard === null}
-    <button class="nodrag flow-mini" title="Run this step only when a condition holds" onclick={() => editor.set([...path, "if"], true)}>if</button>
+    <button type="button" class="nodrag flow-mini" title="Run this step only when a condition holds" onclick={() => editor.set([...path, "if"], true)}>if</button>
   {/if}
 </header>

@@ -106,10 +106,3 @@ export function hasEnded(run: RunInfo): boolean {
 export async function stopRun(id: string): Promise<void> {
   await rpc().call("run.cancel", { run: id });
 }
-
-/** Removes the run after asking, since its log cannot be restored. Returns whether it was removed. */
-export async function removeRun(id: string): Promise<boolean> {
-  if (!confirm(`Remove run ${id} and its log? Measurement data are kept.`)) return false;
-  await rpc().call("run.remove", { run: id });
-  return true;
-}

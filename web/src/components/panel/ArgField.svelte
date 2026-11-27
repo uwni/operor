@@ -2,6 +2,11 @@
      segmented buttons or a list for options, a slider, or a text field.
      Choosing a value calls `oncommit`; text fields do on Enter. -->
 <script lang="ts">
+  import { Input } from "$lib/components/ui/input";
+  import * as Select from "$lib/components/ui/select";
+  import { Slider } from "$lib/components/ui/slider";
+  import { Switch } from "$lib/components/ui/switch";
+  import * as ToggleGroup from "$lib/components/ui/toggle-group";
   import { argText } from "../../lib/args";
   import type { InputStyle } from "../../lib/panel/layout";
   import type { ArgInput } from "../../lib/panel/values";
@@ -23,7 +28,14 @@
     oncommit?: () => void;
   } = $props();
 
+  const defaultSentinel = "__default__";
   const placeholder = $derived(arg.default !== null ? `${argText(arg.default)} by default` : arg.type === "list" ? "1, 2, 3" : arg.optional ? "optional" : arg.type);
+  const selectValue = $derived(value === undefined || value === "" ? defaultSentinel : String(value));
+  const sliderValue = $derived.by(() => {
+    if (!range) return 0;
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.min(range.max, Math.max(range.min, n)) : range.min;
+  });
 
   function choose(chosen: ArgInput): void {
     value = chosen;
@@ -31,34 +43,81 @@
   }
 </script>
 
-<div class="arg">
-  <span class="name">{arg.name}</span>
+<div class="grid grid-cols-[minmax(64px,auto)_1fr] items-center gap-2">
+  <span class="truncate font-mono text-xs text-muted-foreground" title={arg.name}>{arg.name}</span>
   {#if style === "switch"}
-    <label class="switch">
-      <input type="checkbox" role="switch" aria-label={arg.name} checked={value === true} {disabled} onchange={(event) => choose(event.currentTarget.checked)} />
-      <span>{value === true ? "on" : "off"}</span>
-    </label>
-  {:else if style === "segments"}
-    <div class="choices" role="group" aria-label={arg.name}>
-      {#each arg.options as option (option)}
-        <button type="button" class:chosen={value === option} aria-pressed={value === option} {disabled} onclick={() => choose(option)}>{option}</button>
-      {/each}
+    <div class="flex items-center gap-2">
+      <Switch
+        size="sm"
+        aria-label={arg.name}
+        checked={value === true}
+        {disabled}
+        onCheckedChange={(checked) => choose(checked)}
+      />
+      <span class="font-mono text-xs text-muted-foreground">{value === true ? "on" : "off"}</span>
     </div>
-  {:else if style === "select"}
-    <select aria-label={arg.name} value={String(value ?? "")} {disabled} onchange={(event) => choose(event.currentTarget.value)}>
-      {#if arg.optional}<option value="">default</option>{/if}
+  {:else if style === "segments"}
+    <ToggleGroup.Root
+      type="single"
+      variant="outline"
+      size="sm"
+      spacing={1}
+      class="flex-wrap"
+      aria-label={arg.name}
+      {disabled}
+      value={String(value ?? "")}
+      onValueChange={(next) => {
+        if (next) choose(next);
+      }}
+    >
       {#each arg.options as option (option)}
-        <option value={option}>{option}</option>
+        <ToggleGroup.Item value={option} class="font-mono text-xs">{option}</ToggleGroup.Item>
       {/each}
-    </select>
+    </ToggleGroup.Root>
+  {:else if style === "select"}
+    <Select.Root
+      type="single"
+      {disabled}
+      value={selectValue}
+      onValueChange={(next) => choose(next === defaultSentinel ? "" : next)}
+    >
+      <Select.Trigger size="sm" aria-label={arg.name} class="w-full font-mono text-xs">
+        {value === undefined || value === "" ? (arg.optional ? "default" : "Select…") : String(value)}
+      </Select.Trigger>
+      <Select.Content>
+        <Select.Group>
+          {#if arg.optional}
+            <Select.Item value={defaultSentinel} label="default" />
+          {/if}
+          {#each arg.options as option (option)}
+            <Select.Item value={option} label={option} />
+          {/each}
+        </Select.Group>
+      </Select.Content>
+    </Select.Root>
   {:else if style === "slider" && range}
-    <span class="slider">
-      <input type="range" aria-label={arg.name} min={range.min} max={range.max} step={range.step} value={Number(value) || range.min} {disabled} oninput={(event) => (value = event.currentTarget.value)} onchange={() => oncommit()} />
-      <output>{value}</output>
-    </span>
+    <div class="flex items-center gap-3">
+      <Slider
+        type="single"
+        class="min-w-0 flex-1"
+        aria-label={arg.name}
+        min={range.min}
+        max={range.max}
+        step={range.step}
+        value={sliderValue}
+        {disabled}
+        onValueChange={(next) => (value = String(next))}
+        onValueCommit={(next) => {
+          value = String(next);
+          oncommit();
+        }}
+      />
+      <output class="min-w-[4.5ch] text-right font-mono text-xs tabular-nums">{value ?? range.min}</output>
+    </div>
   {:else}
-    <input
+    <Input
       type="text"
+      class="h-7 font-mono text-xs"
       aria-label={arg.name}
       inputmode={arg.type === "int" || arg.type === "float" ? "decimal" : "text"}
       {placeholder}
@@ -71,78 +130,3 @@
     />
   {/if}
 </div>
-
-<style>
-  .arg {
-    display: grid;
-    grid-template-columns: minmax(64px, auto) 1fr;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .name {
-    color: var(--muted);
-    font-family: var(--mono);
-    font-size: 12px;
-  }
-
-  input[type="text"],
-  select {
-    font: inherit;
-    width: 100%;
-    min-width: 0;
-    padding: 4px 8px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
-    color: var(--fg);
-  }
-
-  .switch {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .choices {
-    display: flex;
-    flex-wrap: wrap;
-  }
-
-  .choices button {
-    border-radius: 0;
-    margin-left: -1px;
-  }
-
-  .choices button:first-child {
-    border-radius: 6px 0 0 6px;
-    margin-left: 0;
-  }
-
-  .choices button:last-child {
-    border-radius: 0 6px 6px 0;
-  }
-
-  .choices button.chosen {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--bg);
-  }
-
-  .slider {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .slider input {
-    flex: 1;
-    min-width: 0;
-  }
-
-  output {
-    font-family: var(--mono);
-    min-width: 4ch;
-    text-align: right;
-  }
-</style>

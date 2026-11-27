@@ -2,7 +2,29 @@
      controls, readings and raw commands, laid out as the panel file next to
      the adapter says. While the panel is open it holds the instrument. -->
 <script lang="ts">
+  import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
+  import ArrowRightIcon from "@lucide/svelte/icons/arrow-right";
+  import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
+  import InfoIcon from "@lucide/svelte/icons/info";
+  import LayoutGridIcon from "@lucide/svelte/icons/layout-grid";
+  import PlugIcon from "@lucide/svelte/icons/plug";
+  import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
+  import SaveIcon from "@lucide/svelte/icons/save";
+  import Trash2Icon from "@lucide/svelte/icons/trash-2";
+  import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
+  import UnplugIcon from "@lucide/svelte/icons/unplug";
   import { onMount } from "svelte";
+  import { toast } from "svelte-sonner";
+  import * as Alert from "$lib/components/ui/alert";
+  import { Badge } from "$lib/components/ui/badge";
+  import * as Breadcrumb from "$lib/components/ui/breadcrumb";
+  import { Button } from "$lib/components/ui/button";
+  import * as ButtonGroup from "$lib/components/ui/button-group";
+  import * as Card from "$lib/components/ui/card";
+  import { Separator } from "$lib/components/ui/separator";
+  import * as Tooltip from "$lib/components/ui/tooltip";
+  import { cn } from "$lib/utils";
+  import AddWidgetSheet from "../components/panel/AddWidgetSheet.svelte";
   import ControlView from "../components/panel/ControlView.svelte";
   import RawConsole from "../components/panel/RawConsole.svelte";
   import ReadingView from "../components/panel/ReadingView.svelte";
@@ -32,16 +54,16 @@
   });
 
   const status = $derived.by(() => {
-    if (panel.connection.status !== "open") return { text: "Not connected", tone: "muted" };
+    if (panel.connection.status !== "open") return { text: "Not connected", dot: "bg-muted-foreground" };
     switch (panel.sessionState) {
       case "open":
-        return { text: "In use by this panel", tone: "ok" };
+        return { text: "In use by this panel", dot: "bg-status-ok" };
       case "opening":
-        return { text: "Opening…", tone: "muted" };
+        return { text: "Opening…", dot: "bg-muted-foreground animate-pulse" };
       case "released":
-        return { text: "Released", tone: "muted" };
+        return { text: "Released", dot: "bg-muted-foreground" };
       case "closed":
-        return { text: "Not in use", tone: "warn" };
+        return { text: "Not in use", dot: "bg-status-warn" };
     }
   });
 
@@ -49,6 +71,7 @@
     saveProblem = null;
     try {
       await panel.save();
+      toast.success("Panel layout saved");
     } catch (error) {
       saveProblem = errorText(error);
     }
@@ -61,46 +84,132 @@
   }
 </script>
 
-<section class="page">
-  <header class="bar">
-    <div class="title">
-      <h2>{panel.adapter?.description ?? adapter}</h2>
-      <span class="muted"><code>{resource}</code> · {adapter} · <a href={href({ name: "instruments", adapters })}>other instrument</a></span>
-    </div>
-    <span class="status {status.tone}">{status.text}</span>
-    {#if panel.sessionState === "open"}
-      <button type="button" title="Close the session, so that runs can use the instrument" onclick={() => void panel.release()}>Release</button>
-    {:else if panel.sessionState !== "opening" && panel.connection.status === "open" && panel.adapter}
-      <button type="button" onclick={() => void panel.use()}>Use</button>
-    {/if}
-    <span class="spacer"></span>
-    {#if panel.waiting > 1}<span class="muted">{panel.waiting} requests waiting</span>{/if}
-    <button type="button" disabled={panel.sessionState !== "open"} onclick={() => panel.readAll()}>Read all</button>
-    <button type="button" aria-pressed={panel.editing} class:on={panel.editing} onclick={() => (panel.editing = !panel.editing)}>{panel.editing ? "Done" : "Edit layout"}</button>
-    {#if panel.dirty || (panel.editing && !panel.hasFile)}
-      <button type="button" class="primary" onclick={() => void save()}>Save layout</button>
-    {/if}
-  </header>
+<section class="flex flex-col gap-4">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <Breadcrumb.Root>
+      <Breadcrumb.List>
+        <Breadcrumb.Item>
+          <Breadcrumb.Link href={href({ name: "instruments", adapters })}>Instruments</Breadcrumb.Link>
+        </Breadcrumb.Item>
+        <Breadcrumb.Separator />
+        <Breadcrumb.Item>
+          <Breadcrumb.Page class="font-mono font-semibold">{adapter}</Breadcrumb.Page>
+        </Breadcrumb.Item>
+      </Breadcrumb.List>
+    </Breadcrumb.Root>
+    <Badge variant="secondary" class="font-mono text-xs">{resource}</Badge>
+  </div>
 
-  {#if panel.problem}<p class="error">{panel.problem}</p>{/if}
-  {#if panel.sessionProblem}<p class="error">{panel.sessionProblem}</p>{/if}
-  {#if panel.layoutProblem}<p class="warning">{panel.layoutProblem}</p>{/if}
-  {#if saveProblem}<p class="error">The layout could not be saved: {saveProblem}</p>{/if}
+  <Card.Root size="sm">
+    <Card.Content class="flex flex-wrap items-center gap-3">
+      <div class="flex min-w-0 flex-col gap-0.5">
+        <h1 class="truncate text-base font-semibold tracking-tight">{panel.adapter?.description ?? adapter}</h1>
+      </div>
+
+      <Separator orientation="vertical" class="hidden h-5 data-vertical:self-center sm:block" />
+
+      <div class="flex items-center gap-2">
+        <Badge variant="outline">
+          <span class={cn("size-1.5 shrink-0 rounded-full", status.dot)} aria-hidden="true"></span>
+          {status.text}
+        </Badge>
+        {#if panel.sessionState === "open"}
+          <Tooltip.Root>
+            <Tooltip.Trigger>
+              {#snippet child({ props })}
+                <Button variant="outline" size="xs" onclick={() => void panel.release()} {...props}>
+                  <UnplugIcon data-icon="inline-start" />
+                  Release
+                </Button>
+              {/snippet}
+            </Tooltip.Trigger>
+            <Tooltip.Content>Close this session so recipe runs can use the instrument</Tooltip.Content>
+          </Tooltip.Root>
+        {:else if panel.sessionState !== "opening" && panel.connection.status === "open" && panel.adapter}
+          <Button variant="outline" size="xs" onclick={() => void panel.use()}>
+            <PlugIcon data-icon="inline-start" />
+            Use
+          </Button>
+        {/if}
+      </div>
+
+      <div class="ml-auto flex flex-wrap items-center gap-2">
+        {#if panel.waiting > 1}
+          <Badge variant="secondary" class="font-mono tabular-nums">{panel.waiting} waiting</Badge>
+        {/if}
+        <Button variant="outline" size="sm" disabled={panel.sessionState !== "open"} onclick={() => panel.readAll()}>
+          <RefreshCwIcon data-icon="inline-start" />
+          Read all
+        </Button>
+        <Button
+          variant={panel.editing ? "secondary" : "outline"}
+          size="sm"
+          aria-pressed={panel.editing}
+          onclick={() => (panel.editing = !panel.editing)}
+        >
+          <LayoutGridIcon data-icon="inline-start" />
+          {panel.editing ? "Done" : "Edit layout"}
+        </Button>
+        {#if panel.editing && panel.adapter}
+          <AddWidgetSheet {panel} />
+        {/if}
+        {#if panel.dirty || (panel.editing && !panel.hasFile)}
+          <Button size="sm" onclick={() => void save()}>
+            <SaveIcon data-icon="inline-start" />
+            Save layout
+          </Button>
+        {/if}
+      </div>
+    </Card.Content>
+  </Card.Root>
+
+  {#if panel.problem}
+    <Alert.Root variant="destructive">
+      <CircleAlertIcon />
+      <Alert.Title>Adapter error</Alert.Title>
+      <Alert.Description>{panel.problem}</Alert.Description>
+    </Alert.Root>
+  {/if}
+  {#if panel.sessionProblem}
+    <Alert.Root variant="destructive">
+      <CircleAlertIcon />
+      <Alert.Title>Instrument unavailable</Alert.Title>
+      <Alert.Description>{panel.sessionProblem}</Alert.Description>
+    </Alert.Root>
+  {/if}
+  {#if panel.layoutProblem}
+    <Alert.Root>
+      <TriangleAlertIcon class="text-status-warn" />
+      <Alert.Title>Layout fallback</Alert.Title>
+      <Alert.Description>{panel.layoutProblem}</Alert.Description>
+    </Alert.Root>
+  {/if}
+  {#if saveProblem}
+    <Alert.Root variant="destructive">
+      <CircleAlertIcon />
+      <Alert.Title>Layout not saved</Alert.Title>
+      <Alert.Description>The layout could not be saved: {saveProblem}</Alert.Description>
+    </Alert.Root>
+  {/if}
   {#if panel.editing}
-    <p class="muted note">
-      {panel.hasFile ? "The layout is kept in" : "There is no panel file yet, so this is the adapter's layout; saving keeps it in"}
-      <code>{panel.layoutPath}</code>, for all instruments with this adapter. Drag widgets to move them.
-    </p>
+    <Alert.Root>
+      <InfoIcon />
+      <Alert.Title>Editing panel layout</Alert.Title>
+      <Alert.Description>
+        {panel.hasFile ? "Layout is saved in" : "No panel file yet; saving writes"}
+        <code class="font-mono text-xs">{panel.layoutPath}</code> for all instruments with this adapter. Drag cards to reorder or click Settings to customize.
+      </Alert.Description>
+    </Alert.Root>
   {/if}
 
-  <div class="grid">
+  <div class="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] items-start gap-3">
     {#each panel.placed as entry, index (entry.id)}
       {@const widget = entry.widget}
       {@const command = widget.kind === "raw" ? null : panel.command(widget.command)}
-      <article
-        class="widget panel"
-        class:wide={widget.kind === "raw" || (widget.kind === "reading" && (widget.style === "gauge" || widget.style === "trend"))}
-        class:dragging={dragging === entry.id}
+      {@const wide = widget.kind === "raw" || (widget.kind === "reading" && (widget.style === "gauge" || widget.style === "trend"))}
+      <Card.Root
+        size="sm"
+        class={cn("min-w-0", wide && "sm:col-span-2", dragging === entry.id && "opacity-40", panel.editing && "cursor-grab")}
         draggable={panel.editing}
         ondragstart={(event) => {
           dragging = entry.id;
@@ -122,161 +231,55 @@
         {:else}
           <RawConsole {panel} />
         {/if}
+
         {#if panel.editing}
-          {#if widget.kind !== "raw" && command}
-            <WidgetSettings {widget} {command} />
-          {/if}
-          <div class="edit">
-            <button type="button" aria-label="Move earlier" disabled={index === 0} onclick={() => panel.move(entry.id, index - 1)}>←</button>
-            <button type="button" aria-label="Move later" disabled={index === panel.placed.length - 1} onclick={() => panel.move(entry.id, index + 1)}>→</button>
-            <span class="spacer"></span>
-            <button type="button" class="danger" onclick={() => panel.remove(entry.id)}>Remove</button>
-          </div>
+          <Card.Footer class="gap-2 py-2">
+            <ButtonGroup.Root>
+              <Tooltip.Root>
+                <Tooltip.Trigger>
+                  {#snippet child({ props })}
+                    <Button
+                      variant="outline"
+                      size="icon-xs"
+                      aria-label="Move earlier"
+                      disabled={index === 0}
+                      onclick={() => panel.move(entry.id, index - 1)}
+                      {...props}
+                    >
+                      <ArrowLeftIcon />
+                    </Button>
+                  {/snippet}
+                </Tooltip.Trigger>
+                <Tooltip.Content>Move earlier</Tooltip.Content>
+              </Tooltip.Root>
+              <Tooltip.Root>
+                <Tooltip.Trigger>
+                  {#snippet child({ props })}
+                    <Button
+                      variant="outline"
+                      size="icon-xs"
+                      aria-label="Move later"
+                      disabled={index === panel.placed.length - 1}
+                      onclick={() => panel.move(entry.id, index + 1)}
+                      {...props}
+                    >
+                      <ArrowRightIcon />
+                    </Button>
+                  {/snippet}
+                </Tooltip.Trigger>
+                <Tooltip.Content>Move later</Tooltip.Content>
+              </Tooltip.Root>
+            </ButtonGroup.Root>
+            {#if widget.kind !== "raw" && command}
+              <WidgetSettings {widget} {command} />
+            {/if}
+            <Button variant="destructive" size="xs" class="ml-auto" onclick={() => panel.remove(entry.id)}>
+              <Trash2Icon data-icon="inline-start" />
+              Remove
+            </Button>
+          </Card.Footer>
         {/if}
-      </article>
+      </Card.Root>
     {/each}
   </div>
-
-  {#if panel.editing && panel.adapter}
-    <section class="unplaced">
-      <h3>Not on the panel</h3>
-      {#if panel.unplaced.length === 0 && panel.placed.some((entry) => entry.widget.kind === "raw")}
-        <p class="muted">Every command of the adapter is on the panel.</p>
-      {:else}
-        <ul>
-          {#each panel.unplaced as command (command.name)}
-            <li>
-              <button type="button" onclick={() => panel.add(command)}>Add</button>
-              <code>{command.name}</code>
-              <span class="muted">{command.read === null ? "control" : "reading"}{command.description ? ` · ${command.description}` : ""}</span>
-            </li>
-          {/each}
-          {#if !panel.placed.some((entry) => entry.widget.kind === "raw")}
-            <li><button type="button" onclick={() => panel.addRaw()}>Add</button> raw commands</li>
-          {/if}
-        </ul>
-      {/if}
-    </section>
-  {/if}
 </section>
-
-<style>
-  .bar {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-bottom: 12px;
-  }
-
-  .title {
-    display: grid;
-  }
-
-  h2 {
-    margin: 0;
-    font-size: 18px;
-  }
-
-  .status {
-    padding: 2px 10px;
-    border-radius: 999px;
-    border: 1px solid currentColor;
-    font-size: 12px;
-  }
-
-  .ok {
-    color: var(--ok);
-  }
-
-  .warn {
-    color: var(--warn);
-  }
-
-  .spacer {
-    flex: 1;
-  }
-
-  button.on,
-  button.primary {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-
-  .error {
-    color: var(--err);
-  }
-
-  .warning {
-    color: var(--warn);
-  }
-
-  .note {
-    font-size: 12px;
-  }
-
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-    gap: 12px;
-    align-items: start;
-  }
-
-  .widget {
-    display: grid;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .widget.wide {
-    grid-column: span 2;
-  }
-
-  .widget.dragging {
-    opacity: 0.4;
-  }
-
-  .widget[draggable="true"] {
-    cursor: grab;
-  }
-
-  .edit {
-    display: flex;
-    gap: 6px;
-  }
-
-  .edit button {
-    padding: 2px 8px;
-  }
-
-  .unplaced {
-    margin-top: 20px;
-  }
-
-  .unplaced h3 {
-    font-size: 14px;
-  }
-
-  .unplaced ul {
-    list-style: none;
-    padding: 0;
-    display: grid;
-    gap: 4px;
-  }
-
-  .unplaced li {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-  }
-
-  .unplaced button {
-    padding: 0 8px;
-  }
-
-  @media (max-width: 560px) {
-    .widget.wide {
-      grid-column: auto;
-    }
-  }
-</style>
