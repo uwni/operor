@@ -2,6 +2,7 @@ const std = @import("std");
 const protocol = @import("protocol");
 const doc_parse = @import("../../doc_parse.zig");
 const Adapter = @import("../../adapter/Adapter.zig");
+const instrument_mod = @import("../../instrument.zig");
 const config = @import("../config.zig");
 const diagnostic = @import("../../diagnostic.zig");
 const recipe_ir = @import("../compiled.zig");
@@ -160,7 +161,7 @@ fn precompileInternal(
     var slot_map = try buildSlotMap(scratch_alloc, arena, recipe, reporter);
     defer slot_map.deinit();
 
-    var precompiled_instruments = try precompileInstruments(arena, recipe, loaded_adapters);
+    var precompiled_instruments = try precompileInstruments(arena, recipe, loaded_adapters, reporter);
 
     // The teardown's steps are checked even when the tasks' fail, so that both are diagnosed.
     const tasks = steps_mod.precompileTasks(scratch_alloc, arena, recipe, &slot_map, loaded_adapters, &precompiled_instruments, reporter) catch |err| switch (err) {
@@ -240,24 +241,43 @@ fn precompileInstruments(
     arena: std.mem.Allocator,
     recipe: *const config.RecipeConfig,
     loaded_adapters: *const std.StringHashMap(Adapter),
+    reporter: diagnostic.Reporter,
 ) !std.StringArrayHashMapUnmanaged(recipe_ir.PrecompiledInstrument) {
     var precompiled_instruments: std.StringArrayHashMapUnmanaged(recipe_ir.PrecompiledInstrument) = .empty;
     try precompiled_instruments.ensureTotalCapacity(arena, recipe.instruments.count());
 
+    var failed = false;
     var instrument_it = recipe.instruments.iterator();
     while (instrument_it.next()) |entry| {
         const instrument_name = entry.key_ptr.*;
         const instrument_cfg = entry.value_ptr;
         const adapter = loaded_adapters.getPtr(instrument_cfg.adapter).?;
 
+        const override_serial = if (instrument_cfg.serial) |spec|
+            spec.resolve(reporter.withSourceKind(.recipe_document).withContext(.{ .instrument_name = instrument_name })) catch |err| switch (err) {
+                error.AnalysisFail => blk: {
+                    failed = true;
+                    break :blk instrument_mod.SerialOptions{};
+                },
+                else => |e| return e,
+            }
+        else
+            instrument_mod.SerialOptions{};
+
         const name_copy = try arena.dupe(u8, instrument_name);
-        const precompiled_instrument = try precompileOwnedInstrument(arena, instrument_cfg, adapter);
+        const precompiled_instrument = try precompileOwnedInstrument(arena, instrument_cfg, adapter, override_serial);
         try precompiled_instruments.put(arena, name_copy, precompiled_instrument);
     }
+    if (failed) return error.AnalysisFail;
     return precompiled_instruments;
 }
 
-fn precompileOwnedInstrument(arena: std.mem.Allocator, instrument_cfg: *const config.InstrumentConfig, adapter: *const Adapter) !recipe_ir.PrecompiledInstrument {
+fn precompileOwnedInstrument(
+    arena: std.mem.Allocator,
+    instrument_cfg: *const config.InstrumentConfig,
+    adapter: *const Adapter,
+    override_serial: instrument_mod.SerialOptions,
+) !recipe_ir.PrecompiledInstrument {
     const adapter_copy = try arena.dupe(u8, instrument_cfg.adapter);
     const resource_copy = try arena.dupe(u8, instrument_cfg.resource);
     const bool_map = try adapter_mod.cloneBoolTextMap(arena, adapter.instrument.bool_format);
@@ -272,6 +292,8 @@ fn precompileOwnedInstrument(arena: std.mem.Allocator, instrument_cfg: *const co
             .read_termination = adapter.options.read_termination,
             .query_delay_ms = adapter.options.query_delay_ms,
             .chunk_size = adapter.options.chunk_size,
+            .serial = adapter.options.serial.merge(override_serial),
+            .serial_required = !override_serial.isEmpty(),
         },
     };
 }

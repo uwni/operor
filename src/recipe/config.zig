@@ -1,6 +1,7 @@
 const std = @import("std");
 const serde_lib = @import("serde");
 const doc_parse = @import("../doc_parse.zig");
+const instrument = @import("../instrument.zig");
 const recipe_ir = @import("compiled.zig");
 
 /// Scalar document value accepted in recipe argument objects.
@@ -37,6 +38,8 @@ pub const InstrumentConfig = struct {
     adapter: []const u8,
     /// VISA resource address used when opening the instrument.
     resource: []const u8,
+    /// Optional serial port (ASRL) overrides taking precedence over the adapter's defaults.
+    serial: ?instrument.SerialSpec = null,
 };
 
 /// Boolean expression source that accepts a YAML string or bool.

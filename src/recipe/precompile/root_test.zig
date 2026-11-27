@@ -239,3 +239,98 @@ test "precompile diagnoses the teardown's steps along with the tasks'" {
     try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "in teardown step 2"));
     try std.testing.expect(!std.mem.containsAtLeast(u8, out.written(), 1, "teardown step 1"));
 }
+
+test "precompile merges adapter and recipe serial settings and validates them" {
+    const gpa = std.testing.allocator;
+    const instrument_mod = @import("../../instrument.zig");
+
+    var workspace: testing.TestWorkspace = .init(gpa);
+    defer workspace.deinit();
+
+    try workspace.writeFile("adapters/serial_psu.yaml",
+        \\instrument:
+        \\  serial:
+        \\    baud_rate: 9600
+        \\    data_bits: 8
+        \\    parity: none
+        \\    stop_bits: 1
+        \\    flow_control: none
+        \\commands:
+        \\  idn:
+        \\    write: "*IDN?"
+        \\    read: string
+    );
+    try workspace.writeFile("recipes/serial_override.yaml",
+        \\instruments:
+        \\  default_dev:
+        \\    adapter: serial_psu.yaml
+        \\    resource: "TCPIP0::1.2.3.4::INSTR"
+        \\  fast_dev:
+        \\    adapter: serial_psu.yaml
+        \\    resource: "ASRL1::INSTR"
+        \\    serial:
+        \\      baud_rate: 115200
+        \\      parity: even
+        \\      stop_bits: 1.5
+        \\pipeline:
+        \\  record: all
+        \\vars:
+        \\  id: ""
+        \\tasks:
+        \\  - name: query
+        \\    steps:
+        \\      - call: fast_dev.idn
+        \\        assign: id
+    );
+    try workspace.writeFile("recipes/serial_bad.yaml",
+        \\instruments:
+        \\  bad_dev:
+        \\    adapter: serial_psu.yaml
+        \\    resource: "ASRL1::INSTR"
+        \\    serial:
+        \\      baud_rate: 0
+        \\      data_bits: 9
+        \\      parity: bogus
+        \\pipeline:
+        \\  record: all
+        \\vars:
+        \\  id: ""
+        \\tasks:
+        \\  - name: query
+        \\    steps:
+        \\      - call: bad_dev.idn
+        \\        assign: id
+    );
+
+    const adapter_dir = try workspace.realpathAlloc("adapters");
+    defer gpa.free(adapter_dir);
+    var dir = try std.Io.Dir.openDirAbsolute(std.testing.io, adapter_dir, .{});
+    defer dir.close(std.testing.io);
+
+    const ok_path = try workspace.realpathAlloc("recipes/serial_override.yaml");
+    defer gpa.free(ok_path);
+    var compiled = try precompilePath(gpa, std.testing.io, ok_path, dir, null);
+    defer compiled.deinit();
+
+    const default_dev = compiled.instruments.getPtr("default_dev").?;
+    try std.testing.expectEqual(@as(?u32, 9600), default_dev.options.serial.baud_rate);
+    try std.testing.expect(!default_dev.options.serial_required);
+
+    const fast_dev = compiled.instruments.getPtr("fast_dev").?;
+    try std.testing.expectEqual(@as(?u32, 115200), fast_dev.options.serial.baud_rate);
+    try std.testing.expectEqual(@as(?u8, 8), fast_dev.options.serial.data_bits);
+    try std.testing.expectEqual(@as(?instrument_mod.SerialParity, .even), fast_dev.options.serial.parity);
+    try std.testing.expectEqual(@as(?instrument_mod.SerialStopBits, .@"1.5"), fast_dev.options.serial.stop_bits);
+    try std.testing.expectEqual(@as(?instrument_mod.SerialFlowControl, .none), fast_dev.options.serial.flow_control);
+    try std.testing.expect(fast_dev.options.serial_required);
+
+    const bad_path = try workspace.realpathAlloc("recipes/serial_bad.yaml");
+    defer gpa.free(bad_path);
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    try std.testing.expectError(error.AnalysisFail, precompilePath(gpa, std.testing.io, bad_path, dir, &out.writer));
+    try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "instrument=bad_dev"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "baud_rate"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "data_bits"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "parity"));
+}

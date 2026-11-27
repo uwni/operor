@@ -133,6 +133,7 @@ pub fn applyOptions(self: *Instrument) bindings.Error!void {
         try self.setAttribute(c.VI_ATTR_TMO_VALUE, @as(ViAttrState, @intCast(timeout_ms)));
     }
     try self.applyReadTermination();
+    try self.applySerialOptions();
 }
 
 fn applyReadTermination(self: *Instrument) bindings.Error!void {
@@ -143,6 +144,68 @@ fn applyReadTermination(self: *Instrument) bindings.Error!void {
 
     try self.setAttribute(c.VI_ATTR_TERMCHAR, @as(ViAttrState, read_termination[read_termination.len - 1]));
     try self.setAttribute(c.VI_ATTR_TERMCHAR_EN, 1);
+}
+
+fn applySerialOptions(self: *Instrument) bindings.Error!void {
+    const serial = self.options.serial;
+    if (serial.isEmpty()) return;
+
+    if (self.interfaceType()) |intf_type| {
+        if (intf_type != c.VI_INTF_ASRL) {
+            if (self.options.serial_required) return bindings.Error.NotSerialInstrument;
+            return;
+        }
+    }
+
+    if (serial.baud_rate) |rate| {
+        try self.setSerialAttribute(c.VI_ATTR_ASRL_BAUD, @as(ViAttrState, @intCast(rate)));
+    }
+    if (serial.data_bits) |bits| {
+        try self.setSerialAttribute(c.VI_ATTR_ASRL_DATA_BITS, @as(ViAttrState, @intCast(bits)));
+    }
+    if (serial.parity) |parity| {
+        const value: ViAttrState = switch (parity) {
+            .none => c.VI_ASRL_PAR_NONE,
+            .odd => c.VI_ASRL_PAR_ODD,
+            .even => c.VI_ASRL_PAR_EVEN,
+            .mark => c.VI_ASRL_PAR_MARK,
+            .space => c.VI_ASRL_PAR_SPACE,
+        };
+        try self.setSerialAttribute(c.VI_ATTR_ASRL_PARITY, value);
+    }
+    if (serial.stop_bits) |stop_bits| {
+        const value: ViAttrState = switch (stop_bits) {
+            .@"1" => c.VI_ASRL_STOP_ONE,
+            .@"1.5" => c.VI_ASRL_STOP_ONE5,
+            .@"2" => c.VI_ASRL_STOP_TWO,
+        };
+        try self.setSerialAttribute(c.VI_ATTR_ASRL_STOP_BITS, value);
+    }
+    if (serial.flow_control) |flow| {
+        const value: ViAttrState = switch (flow) {
+            .none => c.VI_ASRL_FLOW_NONE,
+            .xon_xoff => c.VI_ASRL_FLOW_XON_XOFF,
+            .rts_cts => c.VI_ASRL_FLOW_RTS_CTS,
+            .dtr_dsr => c.VI_ASRL_FLOW_DTR_DSR,
+        };
+        try self.setSerialAttribute(c.VI_ATTR_ASRL_FLOW_CNTRL, value);
+    }
+}
+
+fn interfaceType(self: *const Instrument) ?c.ViUInt16 {
+    var intf_type: c.ViUInt16 = 0;
+    const status = self.vtable.viGetAttribute(self.instrument, c.VI_ATTR_INTF_TYPE, @ptrCast(&intf_type));
+    if (status < c.VI_SUCCESS) return null;
+    return intf_type;
+}
+
+fn setSerialAttribute(self: *const Instrument, attr: c.ViAttr, value: ViAttrState) bindings.Error!void {
+    const status = self.vtable.viSetAttribute(self.instrument, attr, value);
+    return switch (status) {
+        c.VI_ERROR_NSUP_ATTR => if (self.options.serial_required) bindings.Error.NotSerialInstrument else {},
+        c.VI_ERROR_NSUP_ATTR_STATE => bindings.Error.UnsupportedSerialSetting,
+        else => bindings.checkStatus(status),
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -238,4 +301,62 @@ test "trim read termination removes configured suffix only at the end" {
     try out.appendSlice(gpa, "5.000\npartial");
     trimReadTermination(&out, "\n");
     try std.testing.expectEqualStrings("5.000\npartial", out.items);
+}
+
+test "serial options apply to ASRL sessions and respect serial_required on non-serial resources" {
+    const ResourceManager = @import("ResourceManager.zig");
+    const fake = @import("fake.zig");
+    fake.reset();
+    defer fake.reset();
+    const gpa = std.testing.allocator;
+
+    var rm: ResourceManager = try .init(&fake.vtable);
+    defer rm.deinit();
+
+    var serial_inst: Instrument = .init(rm.session, &fake.vtable);
+    try serial_inst.open(gpa, "ASRL1::FAKE::INSTR", .{
+        .serial = .{
+            .baud_rate = 115200,
+            .data_bits = 7,
+            .parity = .even,
+            .stop_bits = .@"1.5",
+            .flow_control = .rts_cts,
+        },
+        .serial_required = true,
+    });
+    defer serial_inst.deinit();
+
+    var baud: c.ViUInt32 = 0;
+    var data_bits: c.ViUInt16 = 0;
+    var parity: c.ViUInt16 = 0;
+    var stop_bits: c.ViUInt16 = 0;
+    var flow: c.ViUInt16 = 0;
+    try std.testing.expectEqual(c.VI_SUCCESS, fake.viGetAttribute(serial_inst.instrument, c.VI_ATTR_ASRL_BAUD, @ptrCast(&baud)));
+    try std.testing.expectEqual(c.VI_SUCCESS, fake.viGetAttribute(serial_inst.instrument, c.VI_ATTR_ASRL_DATA_BITS, @ptrCast(&data_bits)));
+    try std.testing.expectEqual(c.VI_SUCCESS, fake.viGetAttribute(serial_inst.instrument, c.VI_ATTR_ASRL_PARITY, @ptrCast(&parity)));
+    try std.testing.expectEqual(c.VI_SUCCESS, fake.viGetAttribute(serial_inst.instrument, c.VI_ATTR_ASRL_STOP_BITS, @ptrCast(&stop_bits)));
+    try std.testing.expectEqual(c.VI_SUCCESS, fake.viGetAttribute(serial_inst.instrument, c.VI_ATTR_ASRL_FLOW_CNTRL, @ptrCast(&flow)));
+    try std.testing.expectEqual(@as(c.ViUInt32, 115200), baud);
+    try std.testing.expectEqual(@as(c.ViUInt16, 7), data_bits);
+    try std.testing.expectEqual(@as(c.ViUInt16, c.VI_ASRL_PAR_EVEN), parity);
+    try std.testing.expectEqual(@as(c.ViUInt16, c.VI_ASRL_STOP_ONE5), stop_bits);
+    try std.testing.expectEqual(@as(c.ViUInt16, c.VI_ASRL_FLOW_RTS_CTS), flow);
+
+    // Adapter serial defaults are skipped for a non-serial resource.
+    var tcp_inst: Instrument = .init(rm.session, &fake.vtable);
+    try tcp_inst.open(gpa, "TCPIP0::FAKE-PSU::INSTR", .{
+        .serial = .{ .baud_rate = 115200 },
+        .serial_required = false,
+    });
+    tcp_inst.deinit();
+
+    // Explicit serial settings on a non-serial resource fail and do not keep the lock.
+    var rejected: Instrument = .init(rm.session, &fake.vtable);
+    try std.testing.expectError(error.NotSerialInstrument, rejected.open(gpa, "TCPIP0::FAKE-PSU::INSTR", .{
+        .serial = .{ .baud_rate = 115200 },
+        .serial_required = true,
+    }));
+    // The failed open closed the session and released the lock.
+    try tcp_inst.open(gpa, "TCPIP0::FAKE-PSU::INSTR", .{});
+    tcp_inst.deinit();
 }

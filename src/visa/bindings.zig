@@ -35,9 +35,14 @@ pub const Error = error{
     /// Another session, of this process or of another VISA program, holds
     /// the instrument's exclusive lock.
     InstrumentLocked,
+    /// Serial port settings were requested for a non-serial (non-ASRL) resource.
+    NotSerialInstrument,
+    /// The VISA driver or serial port rejected a serial parameter value.
+    UnsupportedSerialSetting,
 };
 
 pub const InstrumentOptions = instrument.InstrumentOptions;
+pub const SerialOptions = instrument.SerialOptions;
 
 /// Converts a raw VISA status code into a Zig error when the call failed.
 pub fn checkStatus(status: ViStatus) Error!void {

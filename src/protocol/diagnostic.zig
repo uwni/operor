@@ -82,6 +82,12 @@ pub const Message = union(enum) {
         len: usize,
         max_len: usize,
     },
+    /// A serial setting in an adapter or recipe has a value that is not valid.
+    invalid_serial_setting: struct {
+        setting: []const u8,
+        value: []const u8,
+        expected: []const u8,
+    },
     instrument_not_found: struct { instrument: []const u8 },
     command_not_found: struct {
         instrument: []const u8,

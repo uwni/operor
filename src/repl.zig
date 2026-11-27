@@ -337,26 +337,36 @@ test "repl set applies options" {
     var backend: MockBackend = .{ .gpa = gpa };
     defer backend.deinit();
     const output = try testRun(&backend,
-        \\open USB0::INSTR as dmm
+        \\open ASRL1::INSTR as dmm
         \\set timeout_ms 5000
         \\set query_delay_ms 100
         \\set chunk_size 2048
         \\set write_termination \n
         \\set read_termination \r\n
+        \\set baud_rate 115200
+        \\set data_bits 7
+        \\set parity even
+        \\set stop_bits 1.5
+        \\set flow_control rts_cts
         \\quit
         \\
     );
     defer gpa.free(output);
 
-    // All five set commands should succeed.
-    try std.testing.expect(std.mem.containsAtLeast(u8, output, 5, "ok\n"));
+    // All ten set commands should succeed.
+    try std.testing.expect(std.mem.containsAtLeast(u8, output, 10, "ok\n"));
     const settings = backend.settings.items;
-    try std.testing.expectEqual(@as(usize, 5), settings.len);
+    try std.testing.expectEqual(@as(usize, 10), settings.len);
     try std.testing.expectEqual(@as(?u32, 5000), settings[0].timeout_ms);
     try std.testing.expectEqual(@as(?u32, 100), settings[1].query_delay_ms);
     try std.testing.expectEqual(@as(?u32, 2048), settings[2].chunk_size);
     try std.testing.expectEqualStrings("\n", settings[3].write_termination.?);
     try std.testing.expectEqualStrings("\r\n", settings[4].read_termination.?);
+    try std.testing.expectEqual(@as(?u32, 115200), settings[5].baud_rate);
+    try std.testing.expectEqual(@as(?u8, 7), settings[6].data_bits);
+    try std.testing.expectEqual(@as(?protocol.api.SerialParity, .even), settings[7].parity);
+    try std.testing.expectEqual(@as(?protocol.api.SerialStopBits, .@"1.5"), settings[8].stop_bits);
+    try std.testing.expectEqual(@as(?protocol.api.SerialFlowControl, .rts_cts), settings[9].flow_control);
     // Each command sets one setting only.
     try std.testing.expectEqual(@as(?u32, null), settings[1].timeout_ms);
 }
@@ -380,19 +390,23 @@ test "repl targeted set with name.set" {
     try std.testing.expectEqual(@as(?u32, 3000), backend.settings.items[0].timeout_ms);
 }
 
-test "repl set rejects unknown key" {
+test "repl set rejects unknown key and invalid enum" {
     const gpa = std.testing.allocator;
     var backend: MockBackend = .{ .gpa = gpa };
     defer backend.deinit();
     const output = try testRun(&backend,
-        \\open USB0::INSTR as dmm
-        \\set baud_rate 9600
+        \\open ASRL1::INSTR as dmm
+        \\set unknown_option 9600
+        \\set parity invalid
+        \\set stop_bits 3
         \\quit
         \\
     );
     defer gpa.free(output);
 
     try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "unknown setting"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "invalid parity 'invalid' (expected none, odd, even, mark, or space)"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, output, 1, "invalid stop_bits '3' (expected 1, 1.5, or 2)"));
     try std.testing.expectEqual(@as(usize, 0), backend.settings.items.len);
 }
 

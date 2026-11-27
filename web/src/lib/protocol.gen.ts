@@ -182,6 +182,7 @@ export type DiagnosticMessage =
   | { kind: "duplicate_parallel_instrument"; instrument: string }
   | { kind: "adapter_not_found" }
   | { kind: "termination_too_long"; setting: string; len: number; max_len: number }
+  | { kind: "invalid_serial_setting"; setting: string; value: string; expected: string }
   | { kind: "instrument_not_found"; instrument: string }
   | { kind: "command_not_found"; instrument: string; command: string }
   | { kind: "invalid_call_format"; call: string }
@@ -544,7 +545,27 @@ export interface SessionOpenParams {
   resource: string;
   adapter_dir?: string | null;
   adapter?: string | null;
+  settings?: SessionSettings | null;
 }
+
+export interface SessionSettings {
+  timeout_ms?: number | null;
+  read_termination?: string | null;
+  write_termination?: string | null;
+  query_delay_ms?: number | null;
+  chunk_size?: number | null;
+  baud_rate?: number | null;
+  data_bits?: number | null;
+  parity?: SerialParity | null;
+  stop_bits?: SerialStopBits | null;
+  flow_control?: SerialFlowControl | null;
+}
+
+export type SerialParity = "none" | "odd" | "even" | "mark" | "space";
+
+export type SerialStopBits = "1" | "1.5" | "2";
+
+export type SerialFlowControl = "none" | "xon_xoff" | "rts_cts" | "dtr_dsr";
 
 export interface SessionOpenResult {
   session: number;
@@ -559,14 +580,6 @@ export interface SessionRef {
 export interface SessionSetParams {
   session: number;
   settings: SessionSettings;
-}
-
-export interface SessionSettings {
-  timeout_ms?: number | null;
-  read_termination?: string | null;
-  write_termination?: string | null;
-  query_delay_ms?: number | null;
-  chunk_size?: number | null;
 }
 
 export interface SessionWriteParams {

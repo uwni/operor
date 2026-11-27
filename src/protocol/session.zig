@@ -22,6 +22,8 @@ pub const session_open = struct {
         /// and can `session.call` its commands. An adapter that cannot be
         /// loaded fails with `setup_failed`.
         adapter: ?[]const u8 = null,
+        /// Optional session settings applied on top of any adapter defaults.
+        settings: ?SessionSettings = null,
     };
     pub const Result = struct {
         session: u64,
@@ -75,6 +77,30 @@ pub const SessionRef = struct {
     session: u64,
 };
 
+/// Serial port parity check (`VI_ATTR_ASRL_PARITY`).
+pub const SerialParity = enum {
+    none,
+    odd,
+    even,
+    mark,
+    space,
+};
+
+/// Serial port stop bits (`VI_ATTR_ASRL_STOP_BITS`).
+pub const SerialStopBits = enum {
+    @"1",
+    @"1.5",
+    @"2",
+};
+
+/// Serial port flow control (`VI_ATTR_ASRL_FLOW_CNTRL`).
+pub const SerialFlowControl = enum {
+    none,
+    xon_xoff,
+    rts_cts,
+    dtr_dsr,
+};
+
 /// Settings of a session's instrument. Fields left out keep their values.
 pub const SessionSettings = struct {
     /// How long one read or write may take.
@@ -88,6 +114,16 @@ pub const SessionSettings = struct {
     query_delay_ms: ?u32 = null,
     /// How many bytes one VISA read asks for.
     chunk_size: ?u32 = null,
+    /// Serial port baud rate (`VI_ATTR_ASRL_BAUD`), e.g. 9600 or 115200.
+    baud_rate: ?u32 = null,
+    /// Serial port data bits (`VI_ATTR_ASRL_DATA_BITS`): 5, 6, 7, or 8.
+    data_bits: ?u8 = null,
+    /// Serial port parity (`VI_ATTR_ASRL_PARITY`).
+    parity: ?SerialParity = null,
+    /// Serial port stop bits (`VI_ATTR_ASRL_STOP_BITS`): "1", "1.5", or "2".
+    stop_bits: ?SerialStopBits = null,
+    /// Serial port flow control (`VI_ATTR_ASRL_FLOW_CNTRL`).
+    flow_control: ?SerialFlowControl = null,
 };
 
 pub const Response = struct {

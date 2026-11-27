@@ -175,7 +175,7 @@ describe("the document", () => {
 describe("the model", () => {
   test("reads tasks, steps and the sections the side panel edits", () => {
     const recipe = readRecipe(parseRecipe(commented));
-    expect(recipe.instruments).toEqual([{ name: "psu", adapter: "psu.yaml", resource: "USB0::1::INSTR" }]);
+    expect(recipe.instruments).toEqual([{ name: "psu", adapter: "psu.yaml", resource: "USB0::1::INSTR", serial: null }]);
     expect(recipe.tasks.map((task) => [task.name, task.iter, task.while])).toEqual([
       ["Setup", false, null],
       ["Loop", null, "true"],
@@ -200,6 +200,28 @@ describe("the model", () => {
       { name: "channel", values: [{ int: 1 }, { int: 2 }, { int: 3 }] },
     ]);
     expect(readRecipe(parseRecipe(commented)).tasks[0]!.crossJoin).toBeNull();
+  });
+
+  test("reads and updates instrument serial overrides cleanly", () => {
+    const doc = parseRecipe("instruments:\n  tc:\n    adapter: tc.yaml\n    resource: \"ASRL1::INSTR\"\n");
+    expect(readRecipe(doc).instruments[0]!.serial).toBeNull();
+
+    setValue(doc, ["instruments", "tc", "serial", "baud_rate"], 115200);
+    setValue(doc, ["instruments", "tc", "serial", "stop_bits"], 1.5);
+    setValue(doc, ["instruments", "tc", "serial", "parity"], "even");
+    expect(readRecipe(doc).instruments[0]!.serial).toEqual({
+      baudRate: "115200",
+      dataBits: "",
+      parity: "even",
+      stopBits: "1.5",
+      flowControl: "",
+    });
+
+    setValue(doc, ["instruments", "tc", "serial", "baud_rate"], null);
+    setValue(doc, ["instruments", "tc", "serial", "stop_bits"], null);
+    setValue(doc, ["instruments", "tc", "serial", "parity"], null);
+    expect(readRecipe(doc).instruments[0]!.serial).toBeNull();
+    expect(printRecipe(doc)).not.toContain("serial:");
   });
 
   test("switches task loop mode and edits cross-join axes while keeping order, types and comments", () => {

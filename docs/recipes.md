@@ -17,6 +17,12 @@ instruments:
   psu:
     adapter: psu.yaml
     resource: "USB0::1::INSTR"
+  thermostat:
+    adapter: tc.yaml
+    resource: "ASRL1::INSTR"
+    serial:
+      baud_rate: 115200
+      parity: none
 consts:
   target_voltage: 5
 vars:
@@ -44,6 +50,7 @@ stop_when: "$ELAPSED_MS >= 2000 || $ITER >= 20"
 
 Recipe notes:
 
+- Each instrument entry requires `adapter` and `resource`, and may include an optional `serial` block (`baud_rate`, `data_bits`, `parity`, `stop_bits`, `flow_control`) that overrides the adapter's `instrument.serial` defaults for that instrument. Unlike adapter defaults, a recipe-level `serial` block fails if the resource is not a serial (`ASRL`) instrument.
 - Each task requires a `name` field used for logging.
 - Tasks can be sequential (just `steps`), conditional (`if` guard), looping (`while` condition), or run once for every combination of variables' values (`cross_join`, see [Cartesian products](#cartesian-products)).
 - `if` is optional on both `call` and `compute` steps — the step is skipped when the expression is falsy.

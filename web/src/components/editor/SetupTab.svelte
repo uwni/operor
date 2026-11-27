@@ -21,6 +21,7 @@
   import * as Tooltip from "$lib/components/ui/tooltip";
   import { cn } from "$lib/utils";
   import DirectoryPicker from "../DirectoryPicker.svelte";
+  import SerialFields from "./SerialFields.svelte";
   import { rpc } from "../../lib/app.svelte";
   import { getEditor } from "../../lib/recipe/context";
   import { errorText } from "../../lib/rpc";
@@ -271,6 +272,10 @@
                   </InputGroup.Addon>
                 {/if}
               </InputGroup.Root>
+
+              {#if /^ASRL/i.test(instrument.resource) || instrument.serial !== null}
+                <SerialFields instrumentName={instrument.name} serial={instrument.serial} />
+              {/if}
             </div>
           {/each}
         </div>

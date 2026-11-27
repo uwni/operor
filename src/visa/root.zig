@@ -18,6 +18,7 @@ pub const ViSession = bindings.ViSession;
 pub const ViStatus = bindings.ViStatus;
 pub const ViUInt32 = bindings.ViUInt32;
 pub const Termination = instrument.Termination;
+pub const SerialOptions = instrument.SerialOptions;
 pub const ViJobId = bindings.ViJobId;
 
 test {

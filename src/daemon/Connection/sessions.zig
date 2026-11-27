@@ -41,7 +41,7 @@ pub fn openSession(conn: *Connection, arena: std.mem.Allocator, params: api.sess
         try arena.print(session_name, .{ id, conn.client.? });
     try conn.sessions.ensureUnusedCapacity(server.gpa, 1);
     var conflict: InstrumentRegistry.Conflict = undefined;
-    const session = InstrumentSession.open(server.gpa, resource_manager, &server.env.registry, params.resource, owner, adapter, arena, &conflict) catch |err| return .{ .failure = .{
+    const session = InstrumentSession.open(server.gpa, resource_manager, &server.env.registry, params.resource, owner, adapter, params.settings, arena, &conflict) catch |err| return .{ .failure = .{
         .code = switch (err) {
             error.OutOfMemory => |e| return e,
             error.InUse => .instrument_in_use,

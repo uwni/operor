@@ -39,7 +39,7 @@ pub fn list(backend: *LocalBackend, arena: std.mem.Allocator) Error![]const prot
 /// do (`InstrumentSession.open`).
 pub fn open(backend: *LocalBackend, arena: std.mem.Allocator, resource: []const u8) Error!Opened(Handle) {
     var conflict: InstrumentRegistry.Conflict = undefined;
-    const session = InstrumentSession.open(backend.gpa, backend.resource_manager, &backend.env.registry, resource, owner, null, arena, &conflict) catch |err| switch (err) {
+    const session = InstrumentSession.open(backend.gpa, backend.resource_manager, &backend.env.registry, resource, owner, null, null, arena, &conflict) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         else => {
             backend.failure = .{ .message = try InstrumentSession.describeOpenError(arena, resource, err, conflict) };

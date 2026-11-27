@@ -175,12 +175,16 @@ fn handleSet(arena: std.mem.Allocator, repl: anytype, target: ?[]const u8, paylo
     switch (setting) {
         inline else => |field| {
             const Value = @typeInfo(@FieldType(Settings, @tagName(field))).optional.child;
-            @field(settings, @tagName(field)) = switch (Value) {
-                u32 => std.fmt.parseInt(u32, raw_value, 10) catch {
+            @field(settings, @tagName(field)) = switch (@typeInfo(Value)) {
+                .int => std.fmt.parseInt(Value, raw_value, 10) catch {
                     try out.print(err_label ++ " invalid integer '{s}'\n", .{raw_value});
                     return;
                 },
-                []const u8 => termination: {
+                .@"enum" => std.meta.stringToEnum(Value, raw_value) orelse {
+                    try out.print(err_label ++ " invalid " ++ @tagName(field) ++ " '{s}' (expected " ++ comptime enumChoices(Value) ++ ")\n", .{raw_value});
+                    return;
+                },
+                else => if (Value == []const u8) termination: {
                     // How long a termination may be is the session's rule.
                     break :termination unescape(arena, raw_value) catch |err| switch (err) {
                         error.InvalidEscape => {
@@ -189,13 +193,22 @@ fn handleSet(arena: std.mem.Allocator, repl: anytype, target: ?[]const u8, paylo
                         },
                         error.OutOfMemory => |e| return e,
                     };
-                },
-                else => @compileError("no parser for setting " ++ @tagName(field)),
+                } else @compileError("no parser for setting " ++ @tagName(field)),
             };
         },
     }
     try repl.backend.set(arena, repl.handle(index), settings);
     try out.writeAll("ok\n");
+}
+
+fn enumChoices(comptime E: type) []const u8 {
+    const names = std.meta.fieldNames(E);
+    comptime var out: []const u8 = "";
+    inline for (names, 0..) |name, i| {
+        if (i > 0) out = out ++ (if (i + 1 == names.len) ", or " else ", ");
+        out = out ++ name;
+    }
+    return out;
 }
 
 fn unescape(arena: std.mem.Allocator, input: []const u8) error{ InvalidEscape, OutOfMemory }![]const u8 {

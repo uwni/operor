@@ -239,6 +239,22 @@
     "lines": ["error: 'psu.yaml' adapter=psu.yaml: read_termination has 5 bytes, but a termination has at most 4"],
     "levels": ["error"]
   },
+  {
+    "event": {
+      "type": "diagnostic",
+      "data": {
+        "file_path": "psu.yaml",
+        "item": {
+          "severity": "fatal",
+          "context": { "adapter_name": "psu.yaml" },
+          "source_kind": "adapter_document",
+          "message": { "kind": "invalid_serial_setting", "setting": "parity", "value": "bogus", "expected": "none, odd, even, mark, or space" }
+        }
+      }
+    },
+    "lines": ["error: 'psu.yaml' adapter=psu.yaml: serial.parity cannot be 'bogus' (expected none, odd, even, mark, or space)"],
+    "levels": ["error"]
+  },
   { "event": { "type": "run_error", "data": { "kind": "file_sink_write_failed", "err": "NoSpaceLeft" } }, "lines": ["[ERROR] file sink write failed: NoSpaceLeft"], "levels": ["error"] },
   { "event": { "type": "run_error", "data": { "kind": "database_write_failed", "err": "ConnectionResetByPeer", "frames": 42 } }, "lines": ["[ERROR] database write failed (42 frames not written): ConnectionResetByPeer"], "levels": ["error"] },
   { "event": { "type": "run_error", "data": { "kind": "teardown_step_failed", "step": 0, "err": "Timeout" } }, "lines": ["[ERROR] teardown step 1 failed: Timeout"], "levels": ["error"] },

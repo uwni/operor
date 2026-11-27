@@ -16,7 +16,7 @@ help                Show the commands that apply right now.
 quit                Leave the REPL.
 ```
 
-`<name>.write`, `<name>.read`, `<name>.query` and `<name>.set` do the same for the instrument with that name. The first instrument you open is selected. An instrument is open once: `list` and `open` know it whichever address opened it, by the name VISA resolves its addresses to, and `open` refuses that name, or the address it was opened with, in any case. `set` changes `timeout_ms`, `read_termination`, `write_termination`, `query_delay_ms` and `chunk_size`; terminations have at most 4 bytes, written with `\n`, `\r`, `\t` and `\\` for control characters:
+`<name>.write`, `<name>.read`, `<name>.query` and `<name>.set` do the same for the instrument with that name. The first instrument you open is selected. An instrument is open once: `list` and `open` know it whichever address opened it, by the name VISA resolves its addresses to, and `open` refuses that name, or the address it was opened with, in any case. `set` changes `timeout_ms`, `read_termination`, `write_termination`, `query_delay_ms`, `chunk_size`, and for serial (`ASRL`) instruments `baud_rate`, `data_bits` (`5`–`8`), `parity` (`none`, `odd`, `even`, `mark`, `space`), `stop_bits` (`1`, `1.5`, `2`) and `flow_control` (`none`, `xon_xoff`, `rts_cts`, `dtr_dsr`); terminations have at most 4 bytes, written with `\n`, `\r`, `\t` and `\\` for control characters:
 
 ```text
 repl> open TCPIP0::192.168.1.20::5025::SOCKET as psu

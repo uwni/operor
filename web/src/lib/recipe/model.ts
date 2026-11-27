@@ -38,10 +38,19 @@ export interface Task {
   steps: Step[];
 }
 
+export interface InstrumentSerial {
+  baudRate: string;
+  dataBits: string;
+  parity: string;
+  stopBits: string;
+  flowControl: string;
+}
+
 interface Instrument {
   name: string;
   adapter: string;
   resource: string;
+  serial: InstrumentSerial | null;
 }
 
 interface Named {
@@ -103,7 +112,7 @@ export function readRecipe(doc: Document): Recipe {
   return {
     instruments: Object.entries(asRecord(root.instruments)).map(([name, value]) => {
       const fields = asRecord(value);
-      return { name, adapter: text(fields.adapter), resource: text(fields.resource) };
+      return { name, adapter: text(fields.adapter), resource: text(fields.resource), serial: readInstrumentSerial(fields.serial) };
     }),
     consts: readNamed(doc.get("consts", true)),
     vars: readNamed(doc.get("vars", true)),
@@ -113,6 +122,18 @@ export function readRecipe(doc: Document): Recipe {
     stopWhen: condition(root.stop_when),
     expectedIterations: typeof root.expected_iterations === "number" ? root.expected_iterations : null,
     floatPrecision: typeof root.float_precision === "number" ? root.float_precision : null,
+  };
+}
+
+function readInstrumentSerial(value: unknown): InstrumentSerial | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const rec = value as Record<string, unknown>;
+  return {
+    baudRate: text(rec.baud_rate),
+    dataBits: text(rec.data_bits),
+    parity: text(rec.parity),
+    stopBits: text(rec.stop_bits),
+    flowControl: text(rec.flow_control),
   };
 }
 

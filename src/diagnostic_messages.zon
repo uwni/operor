@@ -16,6 +16,7 @@
     .duplicate_parallel_instrument = "parallel steps cannot use instrument '{[instrument]s}' more than once",
     .adapter_not_found = "adapter not found",
     .termination_too_long = "{[setting]s} has {[len]d} bytes, but a termination has at most {[max_len]d}",
+    .invalid_serial_setting = "serial.{[setting]s} cannot be '{[value]s}' (expected {[expected]s})",
     .instrument_not_found = "instrument '{[instrument]s}' is not declared in recipe",
     .command_not_found = "command not found in adapter: '{[instrument]s}.{[command]s}'",
     .invalid_call_format = "call '{[call]s}' must use instrument.command format",

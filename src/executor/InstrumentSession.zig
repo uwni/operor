@@ -17,7 +17,8 @@ const precompile_args = @import("../recipe/precompile/args.zig");
 const SlotMap = @import("../recipe/precompile/slot_map.zig").SlotMap;
 const InstrumentRegistry = @import("InstrumentRegistry.zig");
 const Value = @import("Context.zig").Value;
-const ResponseSpec = @import("../instrument.zig").ResponseSpec;
+const instrument_mod = @import("../instrument.zig");
+const ResponseSpec = instrument_mod.ResponseSpec;
 const response = @import("response.zig");
 const step = @import("step.zig");
 
@@ -36,7 +37,13 @@ adapter: ?Adapter = null,
 
 pub const Settings = protocol.api.SessionSettings;
 
-pub const OpenError = error{InUse} || visa.Error;
+pub const ValidationError = error{
+    TerminationTooLong,
+    InvalidBaudRate,
+    InvalidDataBits,
+};
+
+pub const OpenError = error{InUse} || ValidationError || visa.Error;
 
 /// Opens the instrument at `resource` for `owner`, which names the session to
 /// the runs and sessions that want the instrument as well. Fails with
@@ -45,7 +52,8 @@ pub const OpenError = error{InUse} || visa.Error;
 /// `error.InstrumentLocked` while another program has it; and with another
 /// `visa.Error` when VISA cannot open it. `describeOpenError` puts this into
 /// words. With `adapter`, the session has the adapter's instrument settings,
-/// and it owns the adapter once it is open.
+/// and it owns the adapter once it is open. Optional `settings` override the
+/// adapter's defaults.
 pub fn open(
     allocator: std.mem.Allocator,
     rm: *const visa.ResourceManager,
@@ -53,21 +61,29 @@ pub fn open(
     resource: []const u8,
     owner: []const u8,
     adapter: ?Adapter,
+    settings: ?Settings,
     arena: std.mem.Allocator,
     conflict: *InstrumentRegistry.Conflict,
 ) OpenError!InstrumentSession {
+    const base_options: instrument_mod.InstrumentOptions = if (adapter) |a| a.options else .{};
+    const base_write_term: visa.Termination = if (adapter) |a| a.write_termination else .{};
+    const resolved = if (settings) |s| try mergeSettings(base_options, base_write_term, s) else ResolvedSettings{
+        .options = base_options,
+        .write_termination = base_write_term,
+    };
+
     const claim = try rm.canonicalName(allocator, resource);
     errdefer allocator.free(claim);
     try registry.claim(&.{claim}, owner, arena, conflict);
     errdefer registry.release(&.{claim});
     var instrument: visa.Instrument = .init(rm.session, rm.vtable);
-    try instrument.open(allocator, resource, if (adapter) |a| a.options else .{});
+    try instrument.open(allocator, resource, resolved.options);
     return .{
         .allocator = allocator,
         .registry = registry,
         .claim = claim,
         .instrument = instrument,
-        .write_termination = if (adapter) |a| a.write_termination else .{},
+        .write_termination = resolved.write_termination,
         .adapter = adapter,
     };
 }
@@ -94,26 +110,53 @@ pub fn close(session: *InstrumentSession) void {
     session.* = undefined;
 }
 
-pub const SetError = error{TerminationTooLong} || visa.Error;
+pub const SetError = ValidationError || visa.Error;
 
-/// Changes the settings that `settings` sets, all of them or, when it fails,
-/// none.
-pub fn set(session: *InstrumentSession, settings: Settings) SetError!void {
-    const write_termination = if (settings.write_termination) |bytes| try visa.Termination.init(bytes) else null;
-    const old = session.instrument.options;
-    var options = old;
+const ResolvedSettings = struct {
+    options: instrument_mod.InstrumentOptions,
+    write_termination: visa.Termination,
+};
+
+fn mergeSettings(
+    base_options: instrument_mod.InstrumentOptions,
+    base_write_term: visa.Termination,
+    settings: Settings,
+) ValidationError!ResolvedSettings {
+    const write_termination = if (settings.write_termination) |bytes| try visa.Termination.init(bytes) else base_write_term;
+    var options = base_options;
     if (settings.timeout_ms) |timeout_ms| options.timeout_ms = timeout_ms;
     if (settings.read_termination) |bytes| options.read_termination = try .init(bytes);
     if (settings.query_delay_ms) |query_delay_ms| options.query_delay_ms = query_delay_ms;
     if (settings.chunk_size) |chunk_size| options.chunk_size = chunk_size;
 
-    session.instrument.options = options;
+    const serial_override: instrument_mod.SerialOptions = .{
+        .baud_rate = if (settings.baud_rate) |rate| try instrument_mod.SerialOptions.validateBaudRate(rate) else null,
+        .data_bits = if (settings.data_bits) |bits| try instrument_mod.SerialOptions.validateDataBits(bits) else null,
+        .parity = settings.parity,
+        .stop_bits = settings.stop_bits,
+        .flow_control = settings.flow_control,
+    };
+    if (!serial_override.isEmpty()) {
+        options.serial = options.serial.merge(serial_override);
+        options.serial_required = true;
+    }
+
+    return .{ .options = options, .write_termination = write_termination };
+}
+
+/// Changes the settings that `settings` sets, all of them or, when it fails,
+/// none.
+pub fn set(session: *InstrumentSession, settings: Settings) SetError!void {
+    const old = session.instrument.options;
+    const resolved = try mergeSettings(old, session.write_termination, settings);
+
+    session.instrument.options = resolved.options;
     session.instrument.applyOptions() catch |err| {
         session.instrument.options = old;
         session.instrument.applyOptions() catch {};
         return err;
     };
-    if (write_termination) |bytes| session.write_termination = bytes;
+    session.write_termination = resolved.write_termination;
 }
 
 /// Sends `data`, followed by the write termination.
@@ -269,6 +312,10 @@ pub const error_descriptions = .{
     .ConnectionError = "the connection to the instrument was lost",
     .InvalidSession = "the VISA session is no longer valid",
     .VisaError = "VISA reported an error",
+    .NotSerialInstrument = "serial settings apply only to serial (ASRL) instruments",
+    .UnsupportedSerialSetting = "the instrument or VISA driver does not support this serial setting",
+    .InvalidBaudRate = "baud_rate must be a positive integer",
+    .InvalidDataBits = "data_bits must be 5, 6, 7, or 8",
     .TerminationTooLong = std.fmt.comptimePrint("a termination has at most {d} bytes", .{visa.Termination.max_len}),
     .OutOfMemory = "out of memory",
 };
@@ -298,8 +345,17 @@ test "settings are checked before any of them changes" {
         .write_termination = "\r\n",
         .read_termination = "12345",
     }));
+    try std.testing.expectError(error.InvalidBaudRate, session.set(.{
+        .query_delay_ms = 5,
+        .baud_rate = 0,
+    }));
+    try std.testing.expectError(error.InvalidDataBits, session.set(.{
+        .query_delay_ms = 5,
+        .data_bits = 9,
+    }));
     try std.testing.expectEqual(@as(u32, 0), session.instrument.options.query_delay_ms);
     try std.testing.expectEqualStrings("", session.write_termination.constSlice());
+    try std.testing.expect(session.instrument.options.serial.isEmpty());
 }
 
 test "session.call takes typed text as the recipe that the web UI's editor writes for it" {

@@ -85,9 +85,13 @@ fn buildAdapter(
     }
 
     const inst = parsed.instrument;
-    // Both are checked before either fails, so that both are reported.
+    // All instrument settings are checked before any fails, so every problem is reported.
     const write_termination = termination(reporter, inst, .write_termination);
     const read_termination = termination(reporter, inst, .read_termination);
+    const serial = if (inst.serial) |spec|
+        spec.resolve(reporter.withSourceKind(.adapter_document))
+    else
+        instrument.SerialOptions{};
 
     return Adapter{
         .arena = adapter_arena.*,
@@ -102,6 +106,7 @@ fn buildAdapter(
             .read_termination = try read_termination,
             .query_delay_ms = inst.query_delay_ms orelse 0,
             .chunk_size = inst.chunk_size orelse instrument.default_chunk_size,
+            .serial = try serial,
         },
     };
 }
@@ -263,6 +268,12 @@ test "parse adapter instrument options" {
         \\  write_termination: "\r\n"
         \\  query_delay_ms: 25
         \\  chunk_size: 4096
+        \\  serial:
+        \\    baud_rate: 115200
+        \\    data_bits: 7
+        \\    parity: even
+        \\    stop_bits: 1.5
+        \\    flow_control: rts_cts
         \\commands:
         \\  idn:
         \\    write: "*IDN?"
@@ -275,6 +286,12 @@ test "parse adapter instrument options" {
     try std.testing.expectEqualStrings("\r\n", adapter.write_termination.constSlice());
     try std.testing.expectEqual(@as(u32, 25), adapter.options.query_delay_ms);
     try std.testing.expectEqual(@as(usize, 4096), adapter.options.chunk_size);
+    try std.testing.expectEqual(@as(?u32, 115200), adapter.options.serial.baud_rate);
+    try std.testing.expectEqual(@as(?u8, 7), adapter.options.serial.data_bits);
+    try std.testing.expectEqual(@as(?instrument.SerialParity, .even), adapter.options.serial.parity);
+    try std.testing.expectEqual(@as(?instrument.SerialStopBits, .@"1.5"), adapter.options.serial.stop_bits);
+    try std.testing.expectEqual(@as(?instrument.SerialFlowControl, .rts_cts), adapter.options.serial.flow_control);
+    try std.testing.expect(!adapter.options.serial_required);
 }
 
 test "terminations longer than a termination can be are reported, both of them" {

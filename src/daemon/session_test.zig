@@ -221,3 +221,68 @@ test "a session opened with an adapter calls the adapter's commands" {
     try std.testing.expectEqual(Code.setup_failed, unknown.code);
     try std.testing.expect(unknown.data.?.events[0].diagnostic.item.message == .adapter_not_found);
 }
+
+test "sessions apply serial settings on ASRL resources and reject them on non-serial ones" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    fake.reset();
+    defer fake.reset();
+    var t: TestServer = undefined;
+    try t.init();
+    defer t.deinit();
+    t.visa = .{ .functions = &fake.vtable };
+    try t.workspace.writeFile("adapters/serial.yaml",
+        \\instrument:
+        \\  read_termination: "\n"
+        \\  write_termination: "\n"
+        \\  serial:
+        \\    baud_rate: 115200
+        \\    data_bits: 8
+        \\    parity: none
+        \\commands:
+        \\  idn:
+        \\    write: "*IDN?"
+        \\    read: string
+    );
+    try t.start(null);
+    defer t.stop() catch |err| std.debug.panic("server failed: {s}", .{@errorName(err)});
+
+    var client = try t.connect();
+    defer client.deinit();
+    const adapters = try t.path(arena, "adapters");
+
+    // Opening a serial resource applies adapter defaults and explicit overrides, and `session.set` updates them.
+    const serial_session = (try client.call(arena, .@"session.open", .{
+        .resource = "ASRL1::FAKE::INSTR",
+        .adapter_dir = adapters,
+        .adapter = "serial.yaml",
+        .settings = .{ .baud_rate = 57600, .parity = .even },
+    })).result.session;
+    _ = (try client.call(arena, .@"session.set", .{
+        .session = serial_session,
+        .settings = .{ .baud_rate = 115200, .data_bits = 7, .stop_bits = .@"2", .flow_control = .rts_cts },
+    })).result;
+    const idn = (try client.call(arena, .@"session.call", .{ .session = serial_session, .command = "idn" })).result.value.?;
+    try std.testing.expectEqualStrings(fake.identity, idn.scalar.string.text);
+
+    // An adapter with serial defaults still opens a non-serial resource, and non-serial `session.set` works.
+    const tcp_session = (try client.call(arena, .@"session.open", .{
+        .resource = fake.resources[0],
+        .adapter_dir = adapters,
+        .adapter = "serial.yaml",
+    })).result.session;
+    _ = (try client.call(arena, .@"session.set", .{
+        .session = tcp_session,
+        .settings = .{ .timeout_ms = 2000 },
+    })).result;
+
+    // Explicitly setting a serial option on a non-serial session fails cleanly.
+    const rejected = (try client.call(arena, .@"session.set", .{
+        .session = tcp_session,
+        .settings = .{ .baud_rate = 115200 },
+    })).failure;
+    try std.testing.expectEqual(Code.instrument_error, rejected.code);
+    try std.testing.expect(std.mem.indexOf(u8, rejected.message, "ASRL") != null);
+}

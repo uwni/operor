@@ -12,6 +12,12 @@ instrument:
   read_termination: "\n"
   query_delay_ms: 25
   chunk_size: 4096
+  serial:
+    baud_rate: 115200
+    data_bits: 8
+    parity: none
+    stop_bits: 1
+    flow_control: none
   manufacturer: Keysight Technologies
   models:
     - E36312A
@@ -66,4 +72,5 @@ Notes:
 - `float_precision` sets the default number of decimal places for all `float` arguments in this adapter.
 - `write_termination` is appended automatically to every command sent through that adapter.
 - `read_termination`, `timeout_ms`, `query_delay_ms`, and `chunk_size` tune the VISA session used for instruments that reference the adapter.
+- `serial` sets optional VISA serial port (`ASRL`) defaults: `baud_rate` (positive integer), `data_bits` (`5`, `6`, `7`, or `8`), `parity` (`none`, `odd`, `even`, `mark`, or `space`), `stop_bits` (`1`, `1.5`, or `2`), and `flow_control` (`none`, `xon_xoff`, `rts_cts`, or `dtr_dsr`). Adapter-level `serial` defaults are ignored when the adapter is opened on a non-serial VISA resource (such as TCPIP, USB, or GPIB), and individual fields can be overridden per instrument in a recipe.
 - `write_termination` and `read_termination` have at most 4 bytes. A longer one is an error in the adapter (`termination_too_long`), so runs and the web UI's instrument panels refuse the adapter alike.

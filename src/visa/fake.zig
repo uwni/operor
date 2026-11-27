@@ -52,12 +52,18 @@ const Handle = union(enum) {
 const Session = struct {
     /// The key of its instrument in `instruments`.
     resource: []const u8,
+    interface_type: c.ViUInt16,
     holds_lock: bool,
     /// The answer to the last write's queries, waiting to be read.
     reply: std.ArrayList(u8) = .empty,
     /// How much of `reply` was read.
     read: usize = 0,
     term_char_enabled: bool = false,
+    baud_rate: c.ViUInt32 = 9600,
+    data_bits: c.ViUInt16 = 8,
+    parity: c.ViUInt16 = c.VI_ASRL_PAR_NONE,
+    stop_bits: c.ViUInt16 = c.VI_ASRL_STOP_ONE,
+    flow_control: c.ViUInt16 = c.VI_ASRL_FLOW_NONE,
 };
 
 const Instrument = struct {
@@ -115,6 +121,14 @@ fn isFake(resource: []const u8) bool {
     return std.ascii.findIgnoreCase(resource, "FAKE") != null;
 }
 
+fn interfaceTypeOf(resource: []const u8) c.ViUInt16 {
+    if (std.ascii.startsWithIgnoreCase(resource, "ASRL")) return c.VI_INTF_ASRL;
+    if (std.ascii.startsWithIgnoreCase(resource, "TCPIP")) return c.VI_INTF_TCPIP;
+    if (std.ascii.startsWithIgnoreCase(resource, "USB")) return c.VI_INTF_USB;
+    if (std.ascii.startsWithIgnoreCase(resource, "GPIB")) return c.VI_INTF_GPIB;
+    return 0;
+}
+
 /// Writes `text` and a NUL into a buffer of VISA's, which has room for 256
 /// bytes.
 fn copyString(dest: [*]u8, text: []const u8) void {
@@ -167,7 +181,11 @@ pub fn viOpen(_: c.ViSession, name: c.ViConstRsrc, mode: c.ViAccessMode, _: c.Vi
 
     const exclusive = mode & c.VI_EXCLUSIVE_LOCK != 0;
     if (exclusive and entry.value_ptr.locked) return c.VI_ERROR_RSRC_LOCKED;
-    vi.* = addHandle(.{ .session = .{ .resource = entry.key_ptr.*, .holds_lock = exclusive } }) catch return c.VI_ERROR_ALLOC;
+    vi.* = addHandle(.{ .session = .{
+        .resource = entry.key_ptr.*,
+        .interface_type = interfaceTypeOf(resource),
+        .holds_lock = exclusive,
+    } }) catch return c.VI_ERROR_ALLOC;
     if (exclusive) entry.value_ptr.locked = true;
     return c.VI_SUCCESS;
 }
@@ -263,8 +281,41 @@ pub fn viRead(vi: c.ViSession, buf: c.ViPBuf, count: c.ViUInt32, read: c.ViPUInt
 pub fn viSetAttribute(object: c.ViObject, attribute: c.ViAttr, value: c.ViAttrState) callconv(.c) c.ViStatus {
     lock();
     defer mutex.unlock();
-    if (sessionOf(object)) |session| {
-        if (attribute == c.VI_ATTR_TERMCHAR_EN) session.term_char_enabled = value != 0;
+    const session = sessionOf(object) orelse return c.VI_SUCCESS;
+    switch (attribute) {
+        c.VI_ATTR_TERMCHAR_EN => session.term_char_enabled = value != 0,
+        c.VI_ATTR_ASRL_BAUD => {
+            if (session.interface_type != c.VI_INTF_ASRL) return c.VI_ERROR_NSUP_ATTR;
+            if (value == 0 or value > std.math.maxInt(c.ViUInt32)) return c.VI_ERROR_NSUP_ATTR_STATE;
+            session.baud_rate = @intCast(value);
+        },
+        c.VI_ATTR_ASRL_DATA_BITS => {
+            if (session.interface_type != c.VI_INTF_ASRL) return c.VI_ERROR_NSUP_ATTR;
+            if (value < 5 or value > 8) return c.VI_ERROR_NSUP_ATTR_STATE;
+            session.data_bits = @intCast(value);
+        },
+        c.VI_ATTR_ASRL_PARITY => {
+            if (session.interface_type != c.VI_INTF_ASRL) return c.VI_ERROR_NSUP_ATTR;
+            switch (value) {
+                c.VI_ASRL_PAR_NONE, c.VI_ASRL_PAR_ODD, c.VI_ASRL_PAR_EVEN, c.VI_ASRL_PAR_MARK, c.VI_ASRL_PAR_SPACE => session.parity = @intCast(value),
+                else => return c.VI_ERROR_NSUP_ATTR_STATE,
+            }
+        },
+        c.VI_ATTR_ASRL_STOP_BITS => {
+            if (session.interface_type != c.VI_INTF_ASRL) return c.VI_ERROR_NSUP_ATTR;
+            switch (value) {
+                c.VI_ASRL_STOP_ONE, c.VI_ASRL_STOP_ONE5, c.VI_ASRL_STOP_TWO => session.stop_bits = @intCast(value),
+                else => return c.VI_ERROR_NSUP_ATTR_STATE,
+            }
+        },
+        c.VI_ATTR_ASRL_FLOW_CNTRL => {
+            if (session.interface_type != c.VI_INTF_ASRL) return c.VI_ERROR_NSUP_ATTR;
+            switch (value) {
+                c.VI_ASRL_FLOW_NONE, c.VI_ASRL_FLOW_XON_XOFF, c.VI_ASRL_FLOW_RTS_CTS, c.VI_ASRL_FLOW_DTR_DSR => session.flow_control = @intCast(value),
+                else => return c.VI_ERROR_NSUP_ATTR_STATE,
+            }
+        },
+        else => {},
     }
     return c.VI_SUCCESS;
 }
@@ -277,7 +328,7 @@ pub fn viParseRsrcEx(_: c.ViSession, name: c.ViConstRsrc, interface_type: c.ViPU
     copyString(expanded, std.ascii.upperString(&buffer, resource[0..len]));
     copyString(class, "INSTR");
     copyString(alias, "");
-    interface_type.* = 0;
+    interface_type.* = interfaceTypeOf(resource);
     interface_number.* = 0;
     return c.VI_SUCCESS;
 }
@@ -302,8 +353,36 @@ pub fn viTerminate(_: c.ViObject, _: c.ViUInt16, _: c.ViJobId) callconv(.c) c.Vi
     return c.VI_ERROR_NSUP_OPER;
 }
 
-pub fn viGetAttribute(_: c.ViObject, _: c.ViAttr, _: ?*anyopaque) callconv(.c) c.ViStatus {
-    return c.VI_ERROR_NSUP_OPER;
+pub fn viGetAttribute(object: c.ViObject, attribute: c.ViAttr, value: ?*anyopaque) callconv(.c) c.ViStatus {
+    lock();
+    defer mutex.unlock();
+    const session = sessionOf(object) orelse return c.VI_ERROR_INV_OBJECT;
+    const out = value orelse return c.VI_ERROR_INV_OBJECT;
+    switch (attribute) {
+        c.VI_ATTR_INTF_TYPE => @as(*c.ViUInt16, @ptrCast(@alignCast(out))).* = session.interface_type,
+        c.VI_ATTR_ASRL_BAUD => {
+            if (session.interface_type != c.VI_INTF_ASRL) return c.VI_ERROR_NSUP_ATTR;
+            @as(*c.ViUInt32, @ptrCast(@alignCast(out))).* = session.baud_rate;
+        },
+        c.VI_ATTR_ASRL_DATA_BITS => {
+            if (session.interface_type != c.VI_INTF_ASRL) return c.VI_ERROR_NSUP_ATTR;
+            @as(*c.ViUInt16, @ptrCast(@alignCast(out))).* = session.data_bits;
+        },
+        c.VI_ATTR_ASRL_PARITY => {
+            if (session.interface_type != c.VI_INTF_ASRL) return c.VI_ERROR_NSUP_ATTR;
+            @as(*c.ViUInt16, @ptrCast(@alignCast(out))).* = session.parity;
+        },
+        c.VI_ATTR_ASRL_STOP_BITS => {
+            if (session.interface_type != c.VI_INTF_ASRL) return c.VI_ERROR_NSUP_ATTR;
+            @as(*c.ViUInt16, @ptrCast(@alignCast(out))).* = session.stop_bits;
+        },
+        c.VI_ATTR_ASRL_FLOW_CNTRL => {
+            if (session.interface_type != c.VI_INTF_ASRL) return c.VI_ERROR_NSUP_ATTR;
+            @as(*c.ViUInt16, @ptrCast(@alignCast(out))).* = session.flow_control;
+        },
+        else => return c.VI_ERROR_NSUP_OPER,
+    }
+    return c.VI_SUCCESS;
 }
 
 pub fn viInstallHandler(_: c.ViSession, _: c.ViEventType, _: c.ViHndlr, _: c.ViAddr) callconv(.c) c.ViStatus {

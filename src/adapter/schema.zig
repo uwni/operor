@@ -58,6 +58,8 @@ pub const InstrumentSpec = struct {
     bool_format: ?BoolFormat = null,
     /// Default float precision (decimal places) for all float args in this adapter.
     float_precision: ?u8 = null,
+    /// Optional serial port (ASRL) defaults. Ignored when opened on a non-serial VISA resource.
+    serial: ?instrument.SerialSpec = null,
 };
 
 /// Literal default value for an adapter command argument.
