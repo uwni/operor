@@ -12,7 +12,8 @@
 | Linux | `$XDG_RUNTIME_DIR/operor/`，未设置时用 `/tmp/operor-<uid>/` | `${XDG_STATE_HOME:-~/.local/state}/operor/` | 同日志目录下的 `runs/` |
 | Windows | `%LOCALAPPDATA%\operor\` | 同左 | 同左，`runs\` |
 
-- 目录由 `protocol.paths.runtimeDir` 决定，平台目录用 known-folders 查（macOS、Linux 用它的 `runtime`，Windows 用 `local_configuration`，因为它在 Windows 上的 `runtime` 是 `%LOCALAPPDATA%\Temp`，可能被磁盘清理清空）。operord 和客户端用同一个函数，所以总能找到对方。
+- 目录由 `protocol.paths.runtimeDir` 决定，优先级为环境变量（`OPEROR_RUNTIME_DIR` / `OPEROR_STATE_DIR`）> `config.toml`（`runtime_dir` / `state_dir`，见 [Settings](../config.md)）> 平台目录（known-folders：macOS、Linux 用它的 `runtime`，Windows 用 `local_configuration`，因为它在 Windows 上的 `runtime` 是 `%LOCALAPPDATA%\Temp`，可能被磁盘清理清空）。operord 和客户端用同一个函数，所以总能找到对方。
+- Unix socket 连接建立时，operord 通过 `getpeereid`（macOS/BSD）或 `SO_PEERCRED`（Linux）读取对端 OS 用户名作为默认身份（`src/daemon/peer_user.zig`）。
 - 目录以 0700 创建；已经存在的目录也会改成 0700。只有属主能改权限，改不了就说明目录属于别人，operord 拒绝启动，这一步同时就是属主检查。Windows 的 `%LOCALAPPDATA%` 默认只有当前用户能访问。因此本机通信不需要 token。
 - 环境变量 `OPEROR_RUNTIME_DIR` 可以覆盖 socket 和锁的目录，`OPEROR_STATE_DIR` 可以覆盖日志和运行记录的目录（日志在它里面，运行记录在它的 `runs/` 里），测试时都指向临时目录。日志和运行记录的平台目录同样用 known-folders 查：它的 `logs` 在 macOS 上是 `~/Library/Logs`，在 Linux 上是 `$XDG_STATE_HOME`；运行记录在 macOS 上放在 `data`（`~/Library/Application Support`），Windows 上两者都用 `local_configuration`（known-folders 在 Windows 上的 `logs` 也是 `Temp`）。这些函数都在 `protocol.paths` 里。
 - 这两个环境变量都必须是绝对路径，相对路径直接报错（和 XDG 对 `XDG_*` 变量的要求一样）：operord 和客户端的工作目录不同，由服务管理器启动时更是如此，相对路径对两边的含义不一样。
@@ -47,7 +48,7 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 ```
 
 - 事件是 `{"type": <种类>, "data": <内容>}`。内容本身是 union 的（`warning`、`setup_error`、`run_error`，以及诊断的 `message`），用 `kind` 字段区分：`{"type":"warning","data":{"kind":"buffer_usage_high","percent":92}}`。
-- 运行 ID 是运行开始时的 UTC 时间加一个递增的序号，如 `20261118-153012-1`。
+- 运行 ID 是 24 字符的 UTC 毫秒时间戳加 4 位随机十六进制，如 `20261127_032055_123_a4f9`：按字典序即按时间排序，文件系统安全，且可直接拼成不带引号的 PostgreSQL 表名（`r_<id>` 或 `<prefix>_<id>`）。
 - 帧的 JSON 结构沿用 `docs/api.md`：这里和 `api_port` 服务用同一个函数把帧转成 `api.Frame`（`src/executor/pipeline/frame.zig` 的 `toApi`）。等有基准数据证明 JSON 是瓶颈，再考虑二进制编码。
 
 ## 5.3 方法
@@ -56,22 +57,22 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 
 | 方法 | 参数 | 返回 | 说明 |
 |---|---|---|---|
-| `hello` | `protocol`、`client` | `protocol`、`version`、`pid` | 协议版本不同时返回 `protocol_mismatch` |
-| `daemon.status` | — | `version`、`protocol`、`pid`、`started_at`、`active_runs`、`clients`、`log_file` | 不要求 `hello` |
+| `hello` | `protocol`、`client`、`user`（可选）、`role`（可选，默认 `user`） | `protocol`、`version`、`pid`、`user`、`role` | 协议版本不同时返回 `protocol_mismatch`。本机客户端省略 `user`/`role` 时默认采用对端 OS 用户名和 `admin`；经 `operor web` 转发的连接由网关强制覆写为已鉴权用户的身份与角色 |
+| `daemon.status` | — | `version`、`protocol`、`pid`、`started_at`、`active_runs`、`clients`、`log_file`、`settings_file`、`database` | 不要求 `hello` |
 | `daemon.shutdown` | `cancel_runs`（默认 false） | `{}` | 不要求 `hello`。有进行中的运行且 `cancel_runs` 为 false 时返回 `run_active`；响应发出后 operord 开始关闭 |
-| `resources.list` | — | `resources` | VISA 找到的仪器，每台是 `address`（VISA 列出的地址）和 `canonical`（规范名，同 `session.open` 返回的）；加载不了 VISA 时返回 `setup_failed` |
+| `resources.list` | — | `resources` | VISA 找到的仪器，每台是 `address`（VISA 列出的地址）、`canonical`（规范名，同 `session.open` 返回的）和可选的 `owner`（当前占用该仪器的运行或会话的属主）；加载不了 VISA 时返回 `setup_failed` |
 | `adapters.describe` | `adapter_dir` | `adapters`、`events` | 目录里每个 adapter（`.yaml`、`.toml`，按文件名）的说明、版本、厂商、型号和命令。命令按 adapter 里的顺序，参数按在模板里出现的顺序，带类型、能否省略、默认值（和 `session.call` 的参数同形，如 `{"list": [{"string": "a,b"}, {"float": 1.0}]}`，值的类型照 adapter 里写的）和 `option` 的选项，还有 `read` 的形状。解析不了的 adapter、预编译会拒绝的命令不列出，诊断放在 `events`；目录打不开时返回 `setup_failed` |
 | `recipe.preview` | `adapter_dir`、`recipe`、`source`（可选） | `text`、`events`、`outline` | 对应 `operor run --preview`；给出 `source` 时编译这段内容而不读文件，`recipe` 仍用来解析相对路径和标注诊断，编辑器用它检查还没保存的内容；`events` 是预编译时的警告，`outline`（`src/protocol/outline.zig`）是预编译看到的结构：每个任务的 `iter`（含默认值）与 `cross_join` 组合数、每步按 `diagnostic.Context` 同形路径标注的仪器/命令拆分、分配与读取的变量（含对象结果 `<assign>.<字段>`、连线建议与 `${...}` 表达式解析）、并行组嵌套规则、变量提示与仪器命令的 `call` 写法。预编译失败返回 `setup_failed` 时，只要文档能解析，`error.data.outline` 仍带回已识别的结构 |
-| `run.start` | `adapter_dir`、`recipe`、`dry_run`（默认 false） | `run` | 准备失败时返回 `setup_failed`，原因在 `error.data.events`。数据文件（`file_path` 填好占位符后）已经存在时是 `setup_error` 的 `data_file_exists`（`path`），建不了时是 `data_file`（`path`、`err`）；运行绝不覆盖数据文件 |
-| `run.list` | — | `runs` | 每项是 `id`、`status`、`adapter_dir`、`recipe`、`dry_run`、`created_at`、`finished_at`、`err` |
-| `run.get` | `run` | `run`、`columns`、`frame_count`、`latest_frame`、`summary`、`data_file`、`files` | `summary` 在运行结束后才有。`data_file` 是运行写帧的文件，dry run 和没有 `file_path` 的 recipe 为 null。`files` 是运行目录里留存的文件名：`recipe/<文件名>` 和每个用到的 adapter 的 `adapters/<文件名>`（见 5.4）；在有这两个字段之前记录的运行没有它们 |
-| `run.cancel` | `run` | `{}` | 幂等 |
+| `run.start` | `adapter_dir`、`recipe`、`dry_run`（默认 false）、`note`（可选） | `run` | 准备失败时返回 `setup_failed`，原因在 `error.data.events`。数据文件（`file_path` 填好占位符后）已经存在时是 `setup_error` 的 `data_file_exists`（`path`），建不了时是 `data_file`（`path`、`err`）；`pipeline.database` 启用但未配置 `[database]` 时是 `database_not_configured`，数据库准备失败时是 `database` |
+| `run.list` | — | `runs` | 每项是 `id`、`status`、`adapter_dir`、`recipe`、`dry_run`、`created_at`、`finished_at`、`err`、`owner`、`note` |
+| `run.get` | `run` | `run`、`columns`、`frame_count`、`latest_frame`、`summary`、`data_file`、`database_table`、`files` | `summary` 在运行结束后才有。`data_file` 是运行写帧的文件，`database_table` 是写入的 PostgreSQL 表名（`<schema>.<table>`，未启用数据库或 dry run 时为 null）。`files` 是运行目录里留存的文件名：`recipe/<文件名>` 和每个用到的 adapter 的 `adapters/<文件名>`（见 5.4） |
+| `run.cancel` | `run` | `{}` | 幂等；运行带有 `owner` 时，仅属主本人或 `admin` 角色可取消，否则返回 `permission_denied` |
 | `run.subscribe` | `run`、`from_seq`（默认 1）、`frames`（默认 false） | `seq` | 之后推送 `run.event`；`frames` 为 true 时还推送 `run.frames`。同一连接重复订阅返回 `already_subscribed` |
 | `run.unsubscribe` | `run` | `{}` | 没订阅也不报错；连接断开时自动取消 |
 | `run.file` | `run`、`name` | `data` | 读 `run.get` 的 `files` 里列出的一个文件，`data` 同会话的 `data`（见下）；别的名字返回 `invalid_params` |
-| `run.remove` | `run` | `{}` | 只能删除已结束的运行，否则返回 `run_active`；同时删除它在磁盘上的记录。运行刚停下、还在记录结果时，等记录完再删，所以客户端看到最终状态后马上删除也不会失败 |
+| `run.remove` | `run` | `{}` | 只能删除已结束的运行，否则返回 `run_active`；同时删除它在磁盘上的记录。运行带有 `owner` 时，仅属主本人或 `admin` 可删除，否则返回 `permission_denied`。运行刚停下、还在记录结果时，等记录完再删 |
 | `runs.subscribe` | — | `runs` | 和 `run.list` 的返回相同。之后有运行新增或状态改变时推送 `run.updated`，删除时推送 `run.removed`；连接断开时取消。响应总是先于第一条通知，列表之后的变化都会推送；同一个运行连续变化几次时，可能只推送最后的状态。同一连接重复订阅返回 `already_subscribed`。结果太长、发不出去时（见 5.2），订阅随之取消 |
-| `session.open` | `resource`、`adapter_dir` 和 `adapter`（可选） | `session`、`canonical` | 打开交互会话（第 7 节）：先占用仪器，再加 VISA 独占锁。`canonical` 是占用时用的规范名（第 7 节），同一台仪器的各种写法都得到它，客户端用它认出自己已经打开的仪器。仪器被运行或别的会话占用时返回 `instrument_in_use`，打不开（包括被别的程序锁住）时返回 `instrument_error`，加载不了 VISA 时返回 `setup_failed`。带 adapter（`adapter_dir` 里的文件名，同 recipe 的 `adapter`）时按它的 `instrument` 设置终止符、超时等，之后可以 `session.call`；adapter 加载不了时返回 `setup_failed`，`error.data.events` 说明原因，比如终止符超过 4 字节（`termination_too_long` 诊断，运行也一样拒绝这个 adapter）。会话属于这个连接，连接断开时自动关闭 |
+| `session.open` | `resource`、`adapter_dir` 和 `adapter`（可选） | `session`、`canonical`、`owner` | 打开交互会话（第 7 节）：先占用仪器，再加 VISA 独占锁。`canonical` 是占用时用的规范名（第 7 节），同一台仪器的各种写法都得到它，客户端用它认出自己已经打开的仪器。仪器被运行或别的会话占用时返回 `instrument_in_use`，打不开（包括被别的程序锁住）时返回 `instrument_error`，加载不了 VISA 时返回 `setup_failed`。带 adapter（`adapter_dir` 里的文件名，同 recipe 的 `adapter`）时按它的 `instrument` 设置终止符、超时等，之后可以 `session.call`；adapter 加载不了时返回 `setup_failed`，`error.data.events` 说明原因，比如终止符超过 4 字节（`termination_too_long` 诊断，运行也一样拒绝这个 adapter）。会话属于这个连接，连接断开时自动关闭 |
 | `session.close` | `session` | `{}` | 关闭会话，归还仪器 |
 | `session.set` | `session`、`settings` | `{}` | 只改 `settings` 里给出的：`timeout_ms`、`read_termination`、`write_termination`、`query_delay_ms`、`chunk_size`；终止符最多 4 字节 |
 | `session.write` | `session`、`data` | `{}` | 发送 `data`，后面跟上写终止符 |
@@ -95,6 +96,7 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 | -32007 | `instrument_in_use` | 仪器被运行或别的会话占用，消息里写明是谁 |
 | -32008 | `instrument_error` | VISA 打不开仪器（包括被别的程序锁住），或者读写失败、超时；消息里写明原因 |
 | -32009 | `response_mismatch` | `session.call` 读回的响应和命令的 `read` 对不上；消息里引用响应 |
+| -32010 | `permission_denied` | 当前用户无权取消或删除他人属主的运行 |
 
 ## 5.4 事件日志与重连
 
@@ -107,8 +109,8 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 - 运行准备好之后、写 `run.json` 之前，operord 把编译这次运行用的 recipe 和 adapter 原文存进运行目录：`runs/<id>/recipe/<文件名>`、`runs/<id>/adapters/<文件名>`（`src/daemon/Runs/snapshot.zig`）。原文来自预编译读到的那一份（`PrecompiledRecipe.source` 和 `adapter_sources`，只含用到的 adapter），所以就是这次运行编译的内容，之后改了 recipe 或 adapter 也看得到运行当时用的是什么。文件名列在 `run.json` 的 `files` 里，operord 重启后也在；`run.file` 只读这些文件。adapter 的文件名相同时只留第一个。
 - 事件和 `run.get` 的结果后来加了字段（`summary` 的 `max_usage_percent`、`current_usage_percent`，`teardown_timed_out` 的 `limit_s`），协议里它们都是必有的。之前的 operord 写下的记录没有，由 operord 读回时补上，只在 `src/daemon/stored.zig` 这一处：`run.json` 读的时候补；事件日志的行原样发给订阅者，所以启动时读回日志（本来就逐行数），`summary` 和 `run_error` 的行缺字段时，把整个文件补好后替换一次（`createFileAtomic`），以后不用再补；别的行按事件的类型略过，不解析。百分比和运行时一样用 `usagePercent` 算，时限是当时的 20 秒。客户端因此不用自己补，`operor attach` 和页面对同一条旧记录打印的一样。
 - 运行记录一直保留，直到客户端用 `run.remove`（`operor rm`）删除；operord 退出后也还在。operord 启动时读回 `runs/` 里的全部记录，`ps`、`attach`、`run.get` 都能看到。测量数据（`file_path`）不属于运行记录，operord 从不删除。
-- `run.json` 里的状态还没结束，说明上一个 operord 在运行途中停掉了（崩溃、被 kill、断电，或关闭时 30 秒内没停下）。这样的运行读回时记为 `failed`，错误名 `OperordExited`，结束时间取事件日志最后一次写入的时间；事件日志里写了一半的最后一行被截掉，末尾补上这个终态，所以 attach 照样能正常结束。
-- 运行 ID 的序号每个 operord 从 1 开始，和已有记录重名时跳过（创建目录失败即重名）。
+- `run.json` 里的状态还没结束，说明上一个 operord 在运行途中停掉了（崩溃、被 kill、断电，或关闭时 30 秒内没停下）。这样的运行读回时记为 `failed`，错误名 `OperordExited`，结束时间取事件日志最后一次写入的时间；事件日志里写了一半的最后一行被截掉，末尾补上这个终态，所以 attach 照样能正常结束。配置了数据库且该运行写过数据库表时，启动清理也会尝试把数据库里对应的运行状态标成 `failed`。
+- 运行 ID 的 4 位随机十六进制与已有记录重名时重新生成（创建目录失败即重名）。
 
 ## 5.5 路径
 

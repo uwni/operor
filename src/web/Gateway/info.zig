@@ -15,6 +15,7 @@ pub fn json(
     daemon_exe_name: []const u8,
     version: []const u8,
     cwd: []const u8,
+    adapter_dir: ?[]const u8,
 ) ![]u8 {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
@@ -35,6 +36,7 @@ pub fn json(
         .messages = messages.run_texts,
         .message_levels = messages.run_levels,
         .instrument_errors = comptime messages.StringMap.fromStruct(InstrumentSession.error_descriptions),
+        .adapter_dir = adapter_dir,
     };
     return serde.json.toSlice(gpa, payload);
 }

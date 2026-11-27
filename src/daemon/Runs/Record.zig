@@ -15,11 +15,15 @@ io: std.Io,
 refs: std.atomic.Value(u32) = .init(1),
 /// Holds the strings below and `final_result`.
 arena: std.heap.ArenaAllocator,
-/// UTC start time and a number that counts up, e.g. "20261118-153012-1".
+/// UTC millisecond timestamp + 4 hex chars, e.g. "20261127_032055_123_a4f9".
 id: []const u8,
 adapter_dir: []const u8,
 recipe: []const u8,
 dry_run: bool,
+/// Authenticated user who started the run, if known.
+owner: ?[]const u8 = null,
+/// Optional human note attached to the run.
+note: ?[]const u8 = null,
 /// The files kept in the run's directory (see `snapshot.zig`).
 files: []const []const u8,
 /// Milliseconds since the Unix epoch.
@@ -98,6 +102,8 @@ pub fn liveInfo(record: *Record) api.RunInfo {
         .created_at = record.created_at,
         .finished_at = log.finished_at,
         .err = if (log.final) |state| state.err else null,
+        .owner = record.owner,
+        .note = record.note,
     };
 }
 
@@ -114,6 +120,7 @@ pub fn liveResult(record: *Record, allocator: std.mem.Allocator) !api.run_get.Re
         .latest_frame = if (latest) |*frame| try frame.toApi(allocator, columns) else null,
         .summary = record.log.lastSummary(),
         .data_file = try protocol.value.clone(?[]const u8, allocator, run.file_path),
+        .database_table = try protocol.value.clone(?[]const u8, allocator, run.databaseTable()),
         .files = try protocol.value.clone([]const []const u8, allocator, record.files),
     };
 }

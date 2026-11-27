@@ -27,7 +27,7 @@ test "recipe problems are reported as diagnostic events" {
     const recipe_path = try workspace.realpathAlloc("recipes/bad.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
+    var env: Env = try .init(std.testing.allocator, std.testing.io, .{ .visa = .{ .library = null } });
     defer env.deinit();
     var recording: RecordingSink = .{ .allocator = gpa };
     defer recording.deinit();
@@ -62,7 +62,7 @@ test "a problem in a parallel step names the step inside it" {
     const recipe_path = try workspace.realpathAlloc("parallel_problem.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
+    var env: Env = try .init(std.testing.allocator, std.testing.io, .{ .visa = .{ .library = null } });
     defer env.deinit();
     var recording: RecordingSink = .{ .allocator = gpa };
     defer recording.deinit();
@@ -85,7 +85,7 @@ test "a problem in a parallel step names the step inside it" {
 
 test "missing adapter directory is reported as a setup error" {
     const gpa = std.testing.allocator;
-    var env: Env = .init(std.testing.allocator, std.testing.io, .{ .library = null });
+    var env: Env = try .init(std.testing.allocator, std.testing.io, .{ .visa = .{ .library = null } });
     defer env.deinit();
     var recording: RecordingSink = .{ .allocator = gpa };
     defer recording.deinit();

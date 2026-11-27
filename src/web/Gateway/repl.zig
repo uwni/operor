@@ -18,14 +18,14 @@ const max_message_len = protocol.rpc.max_message_len;
 
 /// Runs the REPL until the page sends `quit` or closes the WebSocket. Owns
 /// `stream`, the connection to operord.
-pub fn run(gateway: *Gateway, socket: *websocket.Socket, stream: std.Io.net.Stream) void {
+pub fn run(gateway: *Gateway, socket: *websocket.Socket, stream: std.Io.net.Stream, identity: Gateway.Identity) void {
     const gpa = gateway.gpa;
     var client = protocol.Client.init(gateway.io, gpa, stream) catch {
         socket.close(.internal_error, "out of memory") catch {};
         return;
     };
     defer client.deinit();
-    if (!hello(gateway, &client, socket)) return;
+    if (!hello(gateway, &client, socket, identity)) return;
 
     var input_buffer: [repl.stdin_buffer_bytes]u8 = undefined;
     var output_buffer: [4096]u8 = undefined;
@@ -54,14 +54,19 @@ fn lostConnectionReason(buffer: *[123]u8, daemon_exe_name: []const u8) []const u
 
 /// Says hello to operord, as the page does on its own connection. When
 /// operord refuses, says why to the page and returns false.
-fn hello(gateway: *Gateway, client: *protocol.Client, socket: *websocket.Socket) bool {
+fn hello(gateway: *Gateway, client: *protocol.Client, socket: *websocket.Socket, identity: Gateway.Identity) bool {
     var arena_state: std.heap.ArenaAllocator = .init(gateway.gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     var reason_buffer: [123]u8 = undefined;
     const refusal: []const u8 = refusal: {
         const name = api.replClientName(arena, gateway.options.exe_name, gateway.options.version) catch break :refusal "out of memory";
-        const reply = client.call(arena, .hello, .{ .protocol = protocol.api.version, .client = name }) catch |err| switch (err) {
+        const reply = client.call(arena, .hello, .{
+            .protocol = protocol.api.version,
+            .client = name,
+            .user = identity.user,
+            .role = identity.role,
+        }) catch |err| switch (err) {
             error.OutOfMemory => break :refusal "out of memory",
             else => break :refusal lostConnectionReason(&reason_buffer, gateway.options.daemon_exe_name),
         };

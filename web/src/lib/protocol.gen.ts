@@ -60,6 +60,7 @@ export const Code = {
   instrument_in_use: -32007,
   instrument_error: -32008,
   response_mismatch: -32009,
+  permission_denied: -32010,
 } as const;
 export type Code = (typeof Code)[keyof typeof Code];
 
@@ -84,6 +85,7 @@ export type Event =
 export interface Plan {
   expected_iterations: number | null;
   data_file?: string | null;
+  database_table?: string | null;
 }
 
 export interface Task {
@@ -111,7 +113,10 @@ export type Warning =
   | { kind: "buffer_usage_high"; percent: number }
   | { kind: "frame_buffer_overflows"; count: number }
   | { kind: "frame_buffer_full" }
-  | { kind: "dropped_events"; count: number };
+  | { kind: "dropped_events"; count: number }
+  | { kind: "database_unreachable"; err: string }
+  | { kind: "database_reachable" }
+  | { kind: "database_buffer_full" };
 
 export type SetupError =
   | { kind: "adapter_dir"; path: string; err: string }
@@ -119,7 +124,9 @@ export type SetupError =
   | { kind: "instrument_open"; instrument: string; resource: string; err: string }
   | { kind: "instrument_in_use"; instrument: string; resource: string; owner: string }
   | { kind: "data_file_exists"; path: string }
-  | { kind: "data_file"; path: string; err: string };
+  | { kind: "data_file"; path: string; err: string }
+  | { kind: "database_not_configured" }
+  | { kind: "database"; server: string; err: string };
 
 export interface DiagnosticEvent {
   file_path: string;
@@ -166,6 +173,10 @@ export type DiagnosticMessage =
   | { kind: "missing_record_config" }
   | { kind: "invalid_pipeline_config" }
   | { kind: "unknown_file_path_placeholder"; placeholder: string }
+  | { kind: "invalid_database_schema"; schema: string }
+  | { kind: "invalid_database_prefix"; prefix: string }
+  | { kind: "database_column_too_long"; column: string }
+  | { kind: "database_column_reserved"; column: string }
   | { kind: "nested_parallel_step" }
   | { kind: "duplicate_parallel_instrument"; instrument: string }
   | { kind: "adapter_not_found" }
@@ -217,6 +228,7 @@ export type DiagnosticMessage =
 
 export type RunError =
   | { kind: "file_sink_write_failed"; err: string }
+  | { kind: "database_write_failed"; err: string; frames: number }
   | { kind: "teardown_step_failed"; step: number; err: string }
   | { kind: "teardown_timed_out"; step: number; limit_s: number };
 
@@ -314,12 +326,18 @@ export interface VariableRead {
 export interface HelloParams {
   protocol: number;
   client: string;
+  user?: string | null;
+  role?: Role | null;
 }
+
+export type Role = "user" | "admin";
 
 export interface HelloResult {
   protocol: number;
   version: string;
   pid: number;
+  user?: string | null;
+  role?: Role;
 }
 
 export type Empty = Record<string, never>;
@@ -333,6 +351,8 @@ export interface DaemonStatusResult {
   clients: number;
   log_file?: string;
   managed?: boolean;
+  settings_file?: string;
+  database?: string | null;
 }
 
 export interface DaemonShutdownParams {
@@ -346,6 +366,7 @@ export interface ResourcesListResult {
 export interface Resource {
   address: string;
   canonical: string;
+  owner?: string | null;
 }
 
 export interface AdaptersDescribeParams {
@@ -422,6 +443,7 @@ export interface RunStartParams {
   adapter_dir: string;
   recipe: string;
   dry_run?: boolean;
+  note?: string | null;
 }
 
 export interface RunStartResult {
@@ -441,6 +463,8 @@ export interface RunInfo {
   created_at: number;
   finished_at: number | null;
   err: string | null;
+  owner?: string | null;
+  note?: string | null;
 }
 
 export interface RunRef {
@@ -454,6 +478,7 @@ export interface RunGetResult {
   latest_frame: Frame | null;
   summary: Summary | null;
   data_file?: string | null;
+  database_table?: string | null;
   files?: string[];
 }
 
@@ -498,6 +523,7 @@ export interface SessionOpenParams {
 export interface SessionOpenResult {
   session: number;
   canonical: string;
+  owner?: string | null;
 }
 
 export interface SessionRef {

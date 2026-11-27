@@ -27,11 +27,13 @@
   let log: HTMLDivElement | undefined = $state();
   /** The file the run writes its frames to. */
   let dataFile = $state<string | null>(null);
+  /** The database table (`<schema>.<table>`) the run writes its frames to. */
+  let databaseTable = $state<string | null>(null);
   /** The recipe and adapters as they were compiled for the run; none for runs recorded before operord kept them. */
   let files = $state<string[]>([]);
   /** The kept file shown, with its text. */
   let shown = $state<{ name: string; text: string } | null>(null);
-  let copied = $state(false);
+  let copied = $state<string | null>(null);
   /** The kept files fetched so far. */
   const fetched = new Map<string, Data>();
   /** The next event to ask for when subscribing (again). */
@@ -70,6 +72,7 @@
     try {
       const got = await rpc().call("run.get", { run: id });
       dataFile = got.data_file ?? null;
+      databaseTable = got.database_table ?? null;
       files = got.files ?? [];
       if (series === null) {
         series = new FrameSeries(got.columns, got.frame_count - (got.latest_frame ? 1 : 0));
@@ -124,11 +127,13 @@
     }
   }
 
-  async function copyPath(path: string): Promise<void> {
+  async function copyText(text: string): Promise<void> {
     try {
-      await navigator.clipboard.writeText(path);
-      copied = true;
-      setTimeout(() => (copied = false), 1500);
+      await navigator.clipboard.writeText(text);
+      copied = text;
+      setTimeout(() => {
+        if (copied === text) copied = null;
+      }, 1500);
     } catch (error) {
       problem = errorText(error);
     }
@@ -176,6 +181,14 @@
       <dd><code>{run.recipe}</code> <a href={href({ name: "recipe", path: run.recipe, adapters: run.adapter_dir })}>Open in the flowchart</a></dd>
       <dt>Adapters</dt>
       <dd><code>{run.adapter_dir}</code></dd>
+      {#if run.owner}
+        <dt>Owner</dt>
+        <dd>{run.owner}</dd>
+      {/if}
+      {#if run.note}
+        <dt>Note</dt>
+        <dd>{run.note}</dd>
+      {/if}
       <dt>Started</dt>
       <dd>{dateTime(run.created_at)}</dd>
       {#if run.finished_at !== null}
@@ -189,7 +202,7 @@
     </dl>
   {/if}
 
-  {#if files.length > 0}
+  {#if files.length > 0 || databaseTable !== null}
     <section>
       <h2>Files</h2>
       <dl>
@@ -198,23 +211,33 @@
           {#if dataFile !== null}
             {@const path = dataFile}
             <code>{path}</code>
-            <button onclick={() => copyPath(path)}>{copied ? "Copied" : "Copy path"}</button>
+            <button onclick={() => copyText(path)}>{copied === path ? "Copied" : "Copy path"}</button>
           {:else}
             <span class="muted">none: {run?.dry_run ? "dry runs write no data" : "the recipe has no pipeline.file_path"}</span>
           {/if}
         </dd>
-        <dt>As compiled</dt>
-        <dd>
-          <ul class="kept">
-            {#each files as name (name)}
-              <li>
-                <code>{name}</code>
-                <button onclick={() => view(name)}>{shown?.name === name ? "Hide" : "View"}</button>
-                <button onclick={() => download(name)}>Download</button>
-              </li>
-            {/each}
-          </ul>
-        </dd>
+        {#if databaseTable !== null}
+          {@const table = databaseTable}
+          <dt>Database table</dt>
+          <dd>
+            <code>{table}</code>
+            <button onclick={() => copyText(table)}>{copied === table ? "Copied" : "Copy name"}</button>
+          </dd>
+        {/if}
+        {#if files.length > 0}
+          <dt>As compiled</dt>
+          <dd>
+            <ul class="kept">
+              {#each files as name (name)}
+                <li>
+                  <code>{name}</code>
+                  <button onclick={() => view(name)}>{shown?.name === name ? "Hide" : "View"}</button>
+                  <button onclick={() => download(name)}>Download</button>
+                </li>
+              {/each}
+            </ul>
+          </dd>
+        {/if}
       </dl>
       {#if shown}
         <pre class="file">{shown.text}</pre>
@@ -245,8 +268,12 @@
         <h2>Data</h2>
         <p class="muted">
           The page plots the frames it receives while a run is in progress, and this run had ended before the page opened it.
-          {#if dataFile !== null}
+          {#if dataFile !== null && databaseTable !== null}
+            Its data are in <code>{dataFile}</code> and table <code>{databaseTable}</code>.
+          {:else if dataFile !== null}
             Its data are in <code>{dataFile}</code>.
+          {:else if databaseTable !== null}
+            Its data are in table <code>{databaseTable}</code>.
           {:else if run.dry_run}
             Dry runs write no data file.
           {:else}

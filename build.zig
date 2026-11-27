@@ -75,10 +75,54 @@ pub fn build(b: *std.Build) !void {
     const semver = std.SemanticVersion.parse(pkg.version) catch unreachable;
 
     // Build-time constants shared by both executables.
+    const enable_pg = b.option(bool, "pg", "Build optional PostgreSQL storage backend (default: true)") orelse true;
     const build_options = b.addOptions();
     build_options.addOption([]const u8, "exe_name", "operor");
     build_options.addOption([]const u8, "daemon_exe_name", "operord");
     build_options.addOption([]const u8, "version", pkg.version);
+    build_options.addOption(bool, "enable_pg", enable_pg);
+
+    // Optional PostgreSQL RunStore backend, isolated from the core `operor`
+    // module. When `-Dpg=false`, a tiny stub is compiled instead and `pg` is
+    // never imported.
+    const store_pg_mod = if (enable_pg) blk: {
+        const pg = b.dependency("pg", .{
+            .target = target,
+            .optimize = optimize,
+        }).module("pg");
+        break :blk b.createModule(.{
+            .root_source_file = b.path("src/store/postgres/root.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "operor", .module = operor_mod },
+                .{ .name = "protocol", .module = protocol_mod },
+                .{ .name = "pg", .module = pg },
+            },
+        });
+    } else b.createModule(.{
+        .root_source_file = b.path("src/store/disabled.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "operor", .module = operor_mod },
+            .{ .name = "protocol", .module = protocol_mod },
+        },
+    });
+
+    // Settings loader and Env factory shared by `operor` and `operord`.
+    const settings_mod = b.createModule(.{
+        .root_source_file = b.path("src/settings.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "operor", .module = operor_mod },
+            .{ .name = "protocol", .module = protocol_mod },
+            .{ .name = "store_pg", .module = store_pg_mod },
+        },
+    });
+    settings_mod.addOptions("build_options", build_options);
 
     // The web UI (docs/daemon/web-ui.md): a Svelte app in web/, built
     // with npm and embedded in operor, which serves it with `operor web`.
@@ -128,6 +172,7 @@ pub fn build(b: *std.Build) !void {
         .strip = strip,
         .operor = operor_mod,
         .protocol = protocol_mod,
+        .settings = settings_mod,
         .clap = clap,
         .known_folders = known_folders,
         .build_options = build_options,
@@ -150,6 +195,7 @@ pub fn build(b: *std.Build) !void {
             .imports = &.{
                 .{ .name = "operor", .module = operor_mod },
                 .{ .name = "protocol", .module = protocol_mod },
+                .{ .name = "settings", .module = settings_mod },
                 .{ .name = "clap", .module = clap },
             },
             .link_libc = true,
@@ -180,11 +226,11 @@ pub fn build(b: *std.Build) !void {
 
     // The CLI's tests do not need the page, so they run without Node.js.
     const exe_test_module = exeModule(b, exe_options, webAssets(b, operor_mod, null));
-    const test_modules = [_]*std.Build.Module{ protocol_mod, messages_mod, operor_mod, exe_test_module, daemon_exe.root_module };
+    const test_modules = [_]*std.Build.Module{ protocol_mod, messages_mod, operor_mod, store_pg_mod, settings_mod, exe_test_module, daemon_exe.root_module };
     // src/reach_test.zig checks that these modules' root files reach every
     // file with tests under src/. It is one of the CLI's tests, whose module
     // only the tests build.
-    exe_test_module.addOptions("test_roots", testRoots(b, &test_modules));
+    exe_test_module.addOptions("test_roots", testRoots(b, &test_modules, enable_pg));
     const test_step = b.step("test", "Run tests");
     for (test_modules) |module| {
         const tests = b.addTest(.{
@@ -201,9 +247,10 @@ pub fn build(b: *std.Build) !void {
 
 /// The `test_roots` module of src/reach_test.zig: `src_dir`, the path of
 /// src/, and `paths`, the root files of `modules` relative to it.
-fn testRoots(b: *std.Build, modules: []const *std.Build.Module) *std.Build.Step.Options {
+fn testRoots(b: *std.Build, modules: []const *std.Build.Module, enable_pg: bool) *std.Build.Step.Options {
     const options = b.addOptions();
     options.addOptionPathUntracked("src_dir", b.path("src"));
+    options.addOption(bool, "enable_pg", enable_pg);
     const paths = b.allocator.alloc([]const u8, modules.len) catch @panic("OOM");
     for (modules, paths) |module, *path| {
         const root = module.root_source_file.?.src_path.sub_path;
@@ -219,6 +266,7 @@ const ExeModuleOptions = struct {
     strip: ?bool,
     operor: *std.Build.Module,
     protocol: *std.Build.Module,
+    settings: *std.Build.Module,
     clap: *std.Build.Module,
     known_folders: *std.Build.Module,
     build_options: *std.Build.Step.Options,
@@ -234,6 +282,7 @@ fn exeModule(b: *std.Build, options: ExeModuleOptions, web_assets: *std.Build.Mo
         .imports = &.{
             .{ .name = "operor", .module = options.operor },
             .{ .name = "protocol", .module = options.protocol },
+            .{ .name = "settings", .module = options.settings },
             .{ .name = "clap", .module = options.clap },
             // Where `operor daemon install` puts the service definitions.
             .{ .name = "known_folders", .module = options.known_folders },

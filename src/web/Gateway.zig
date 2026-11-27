@@ -16,12 +16,19 @@
 const Gateway = @This();
 
 const std = @import("std");
+const protocol = @import("protocol");
 const api = @import("api.zig");
 const websocket = @import("websocket.zig");
 const api_info = @import("Gateway/info.zig");
+const auth = @import("Gateway/auth.zig");
 const bridge = @import("Gateway/bridge.zig");
 const files = @import("Gateway/files.zig");
 const repl = @import("Gateway/repl.zig");
+
+const Config = protocol.Config;
+
+pub const Identity = auth.Identity;
+pub const matchToken = auth.matchToken;
 
 /// A file of the web UI.
 pub const Asset = struct {
@@ -55,6 +62,12 @@ pub const Options = struct {
     version: []const u8,
     /// Absolute; where the page starts choosing files, which `/api/info` reports.
     cwd: []const u8,
+    /// Optional default adapter directory from `config.toml`, reported in `/api/info`.
+    adapter_dir: ?[]const u8 = null,
+    /// Optional multi-user tokens (`[[web.users]]`).
+    users: []const Config.WebUser = &.{},
+    /// Optional trusted reverse-proxy header (e.g. `"X-Auth-User"`).
+    trusted_user_header: ?[]const u8 = null,
 };
 
 /// The token as lowercase hex digits.
@@ -89,7 +102,7 @@ pub fn init(gateway: *Gateway, gpa: std.mem.Allocator, io: std.Io, options: Opti
         .token = std.fmt.bytesToHex(token_bytes, .lower),
         .hosts = undefined,
         .hosts_buffer = undefined,
-        .info = try api_info.json(gpa, options.exe_name, options.daemon_exe_name, options.version, options.cwd),
+        .info = try api_info.json(gpa, options.exe_name, options.daemon_exe_name, options.version, options.cwd, options.adapter_dir),
     };
     const port_number = gateway.port();
     gateway.hosts = .{
@@ -108,9 +121,19 @@ pub fn port(gateway: *const Gateway) u16 {
     return gateway.listener.socket.address.getPort();
 }
 
-/// The address to open: the page, with the token in the fragment.
+/// True when multi-user tokens or a trusted proxy header are configured.
+pub fn isMultiUser(gateway: *const Gateway) bool {
+    return gateway.options.users.len > 0 or gateway.options.trusted_user_header != null;
+}
+
+/// The address to open: the page, with the single-user random token in the fragment.
 pub fn url(gateway: *const Gateway, allocator: std.mem.Allocator) ![]u8 {
     return allocator.print("http://{s}/" ++ api.token_fragment ++ "{s}", .{ gateway.hosts[0], &gateway.token });
+}
+
+/// The base address without any token fragment (used in multi-user/proxy modes).
+pub fn baseUrl(gateway: *const Gateway, allocator: std.mem.Allocator) ![]u8 {
+    return allocator.print("http://{s}/", .{gateway.hosts[0]});
 }
 
 /// Serves until `requestShutdown`, then closes every connection, which ends
@@ -160,8 +183,10 @@ fn serveConnection(gateway: *Gateway, stream: std.Io.net.Stream) void {
 
 /// Answers one request. Returns whether the connection can take another.
 fn handle(gateway: *Gateway, request: *std.http.Server.Request) !bool {
-    const host = header(request, "host") orelse return respondText(request, .bad_request, "the request has no Host header");
-    if (!gateway.isOwnHost(host)) return respondText(request, .forbidden, "this server only answers to 127.0.0.1 and localhost");
+    const host = auth.header(request, "host") orelse return respondText(request, .bad_request, "the request has no Host header");
+    if (gateway.options.trusted_user_header == null and !gateway.isOwnHost(host)) {
+        return respondText(request, .forbidden, "this server only answers to 127.0.0.1 and localhost");
+    }
 
     const target = request.head.target;
     const path = target[0 .. std.mem.indexOfScalar(u8, target, '?') orelse target.len];
@@ -179,7 +204,7 @@ fn handle(gateway: *Gateway, request: *std.http.Server.Request) !bool {
             .keep_alive = request.head.keep_alive,
             .extra_headers = &.{
                 .{ .name = "content-type", .value = asset.content_type },
-                .{ .name = "content-security-policy", .value = contentSecurityPolicy(&policy_buffer, host) },
+                .{ .name = "content-security-policy", .value = contentSecurityPolicy(&policy_buffer, host, gateway.options.trusted_user_header != null) },
                 .{ .name = "referrer-policy", .value = "no-referrer" },
                 no_cache,
                 no_sniff,
@@ -194,9 +219,9 @@ fn handle(gateway: *Gateway, request: *std.http.Server.Request) !bool {
     return request.head.keep_alive;
 }
 
-/// Answers a request to the API, which needs the token.
+/// Answers a request to the API, which needs the token or trusted user header.
 fn handleApi(gateway: *Gateway, request: *std.http.Server.Request, path: []const u8, query: []const u8) !bool {
-    if (!gateway.hasBearerToken(request)) return respondText(request, .unauthorized, "the token is missing or wrong");
+    if (auth.authenticateHttp(gateway, request) == null) return respondText(request, .unauthorized, "the token is missing or wrong");
     var arena_state: std.heap.ArenaAllocator = .init(gateway.gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -260,7 +285,7 @@ fn respondFileError(request: *std.http.Server.Request, err: anyerror) !bool {
 /// The percent-decoded value of query parameter `name` when it is an
 /// absolute path, allocated in `arena`.
 fn absolutePathParam(arena: std.mem.Allocator, query: []const u8, name: []const u8) !?[]const u8 {
-    const value = queryParam(query, name) orelse return null;
+    const value = auth.queryParam(query, name) orelse return null;
     const decoded = std.Uri.percentDecodeInPlace(try arena.dupe(u8, value));
     return if (std.fs.path.isAbsolute(decoded)) decoded else null;
 }
@@ -289,10 +314,20 @@ fn openWebSocket(gateway: *Gateway, request: *std.http.Server.Request, host: []c
     };
     // Browsers send the page's origin with every WebSocket handshake. Only
     // the page this server serves may connect.
-    const origin = header(request, "origin") orelse return respondText(request, .forbidden, "the WebSocket handshake has no Origin header");
-    if (!std.mem.startsWith(u8, origin, "http://") or !std.mem.eql(u8, origin["http://".len..], host))
+    const origin = auth.header(request, "origin") orelse return respondText(request, .forbidden, "the WebSocket handshake has no Origin header");
+    const origin_ok = auth.isOwnOrigin(origin, host, gateway.options.trusted_user_header != null);
+    if (!origin_ok)
         return respondText(request, .forbidden, "WebSocket connections are only accepted from this server's own page");
-    if (!gateway.isToken(queryParam(query, api.params.token) orelse "")) return respondText(request, .unauthorized, "the token is missing or wrong");
+    const raw_identity = auth.authenticateWebSocket(gateway, request, query) orelse
+        return respondText(request, .unauthorized, "the token is missing or wrong");
+
+    // Copy the username out of the HTTP head buffer before upgrading, because
+    // the connection's read buffer is reused by WebSocket frames.
+    var user_buf: [128]u8 = undefined;
+    const identity: Identity = .{
+        .user = if (raw_identity.user) |u| auth.copyUser(&user_buf, u) else null,
+        .role = raw_identity.role,
+    };
 
     var ws = try request.respondWebSocket(.{ .key = key });
     try ws.flush();
@@ -304,8 +339,8 @@ fn openWebSocket(gateway: *Gateway, request: *std.http.Server.Request, host: []c
         return false;
     };
     switch (endpoint) {
-        .rpc => bridge.run(gateway, &socket, stream),
-        .repl => repl.run(gateway, &socket, stream),
+        .rpc => bridge.run(gateway, &socket, stream, identity),
+        .repl => repl.run(gateway, &socket, stream, identity),
     }
     return false;
 }
@@ -317,41 +352,9 @@ fn isOwnHost(gateway: *const Gateway, host: []const u8) bool {
     return false;
 }
 
-fn isToken(gateway: *const Gateway, candidate: []const u8) bool {
-    if (candidate.len != api.token_len) return false;
-    return std.crypto.timing_safe.eql(Token, gateway.token, candidate[0..api.token_len].*);
-}
-
-fn hasBearerToken(gateway: *const Gateway, request: *const std.http.Server.Request) bool {
-    const value = header(request, "authorization") orelse return false;
-    const prefix = api.auth_scheme;
-    if (!std.ascii.startsWithIgnoreCase(value, prefix)) return false;
-    return gateway.isToken(value[prefix.len..]);
-}
-
 fn findAsset(gateway: *const Gateway, path: []const u8) ?Asset {
     for (gateway.options.assets) |asset| {
         if (std.mem.eql(u8, asset.path, path)) return asset;
-    }
-    return null;
-}
-
-fn header(request: *const std.http.Server.Request, name: []const u8) ?[]const u8 {
-    var it = request.iterateHeaders();
-    while (it.next()) |h| {
-        if (std.ascii.eqlIgnoreCase(h.name, name)) return h.value;
-    }
-    return null;
-}
-
-/// The value of parameter `name` in `query`, which starts with '?' or is
-/// empty, as it is written: still percent-encoded.
-fn queryParam(query: []const u8, name: []const u8) ?[]const u8 {
-    if (query.len == 0) return null;
-    var it = std.mem.splitScalar(u8, query[1..], '&');
-    while (it.next()) |pair| {
-        const eq = std.mem.indexOfScalar(u8, pair, '=') orelse continue;
-        if (std.mem.eql(u8, pair[0..eq], name)) return pair[eq + 1 ..];
     }
     return null;
 }
@@ -386,7 +389,11 @@ fn respondText(request: *std.http.Server.Request, status: std.http.Status, text:
 
 /// The page runs only its own scripts and connects only to this server.
 /// Styles may be inline because components set them on elements.
-fn contentSecurityPolicy(buffer: []u8, host: []const u8) []const u8 {
+fn contentSecurityPolicy(buffer: []u8, host: []const u8, allow_wss: bool) []const u8 {
+    if (allow_wss) {
+        return std.fmt.bufPrint(buffer, "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " ++
+            "img-src 'self' data:; connect-src 'self' ws://{s} wss://{s}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", .{ host, host }) catch unreachable;
+    }
     return std.fmt.bufPrint(buffer, "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " ++
         "img-src 'self' data:; connect-src 'self' ws://{s}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", .{host}) catch unreachable;
 }
@@ -396,10 +403,3 @@ const json_type: std.http.Header = .{ .name = "content-type", .value = "applicat
 const no_store: std.http.Header = .{ .name = "cache-control", .value = "no-store" };
 const no_cache: std.http.Header = .{ .name = "cache-control", .value = "no-cache" };
 const no_sniff: std.http.Header = .{ .name = "x-content-type-options", .value = "nosniff" };
-
-test "query parameters are found by name" {
-    try std.testing.expectEqualStrings("abc", queryParam("?token=abc", "token").?);
-    try std.testing.expectEqualStrings("2", queryParam("?a=1&token=2", "token").?);
-    try std.testing.expectEqual(@as(?[]const u8, null), queryParam("", "token"));
-    try std.testing.expectEqual(@as(?[]const u8, null), queryParam("?tokens=1", "token"));
-}

@@ -10,6 +10,8 @@ test {
     std.testing.refAllDecls(@This());
     _ = @import("gateway_test.zig");
     _ = @import("gateway_api_test.zig");
+    _ = @import("Gateway/auth.zig");
+    _ = @import("Gateway/bridge.zig");
     _ = @import("Gateway/files.zig");
     _ = @import("ts_emit.zig");
     _ = @import("websocket.zig");

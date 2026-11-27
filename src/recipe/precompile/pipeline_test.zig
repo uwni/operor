@@ -312,3 +312,118 @@ test "precompile rejects file_path placeholders other than run and recipe" {
         "pipeline file_path has unknown placeholder '\x1b[4m{date}\x1b[0m'; it can use {run} and {recipe}",
     });
 }
+
+test "precompile accepts pipeline.database boolean and object forms and infers column types" {
+    const gpa = std.testing.allocator;
+    var workspace: testing.TestWorkspace = .init(gpa);
+    defer workspace.deinit();
+    try workspace.makePath("adapters");
+    try workspace.writeFile("recipes/bool.yaml",
+        \\instruments: {}
+        \\pipeline:
+        \\  record: [v, count, ok, note, trace, $ITER]
+        \\  database: true
+        \\vars:
+        \\  v: 0.0
+        \\  count: 0
+        \\  ok: false
+        \\  note: ""
+        \\  trace: [0.0, 1.0]
+        \\tasks: []
+    );
+    try workspace.writeFile("recipes/opts.yaml",
+        \\instruments: {}
+        \\pipeline:
+        \\  record: [v]
+        \\  database:
+        \\    schema: optical
+        \\    prefix: phase_power
+        \\vars:
+        \\  v: 0.0
+        \\tasks: []
+    );
+
+    const adapter_dir = try workspace.realpathAlloc("adapters");
+    defer gpa.free(adapter_dir);
+    var dir = try std.Io.Dir.openDirAbsolute(std.testing.io, adapter_dir, .{});
+    defer dir.close(std.testing.io);
+
+    const bool_path = try workspace.realpathAlloc("recipes/bool.yaml");
+    defer gpa.free(bool_path);
+    var compiled_bool = try precompilePath(gpa, std.testing.io, bool_path, dir, null);
+    defer compiled_bool.deinit();
+    try std.testing.expect(compiled_bool.pipeline.database.?.isEnabled());
+    try std.testing.expectEqual(@as(?[]const u8, null), compiled_bool.pipeline.database.?.schema());
+    try std.testing.expectEqual(@as(?[]const u8, null), compiled_bool.pipeline.database.?.prefix());
+    const ColumnType = @import("../compiled.zig").ColumnType;
+    try std.testing.expectEqualSlices(ColumnType, &.{ .float, .int, .bool, .string, .float_list, .int }, compiled_bool.record_types);
+
+    const opts_path = try workspace.realpathAlloc("recipes/opts.yaml");
+    defer gpa.free(opts_path);
+    var compiled_opts = try precompilePath(gpa, std.testing.io, opts_path, dir, null);
+    defer compiled_opts.deinit();
+    try std.testing.expect(compiled_opts.pipeline.database.?.isEnabled());
+    try std.testing.expectEqualStrings("optical", compiled_opts.pipeline.database.?.schema().?);
+    try std.testing.expectEqualStrings("phase_power", compiled_opts.pipeline.database.?.prefix().?);
+}
+
+test "precompile rejects reserved database columns and invalid database schema or prefix" {
+    const gpa = std.testing.allocator;
+    var workspace: testing.TestWorkspace = .init(gpa);
+    defer workspace.deinit();
+    try workspace.makePath("adapters");
+    const adapter_dir = try workspace.realpathAlloc("adapters");
+    defer gpa.free(adapter_dir);
+
+    try workspace.writeFile("recipes/reserved.yaml",
+        \\instruments: {}
+        \\pipeline:
+        \\  record: [seq, recorded_at]
+        \\  database: true
+        \\vars:
+        \\  seq: 0
+        \\  recorded_at: 0
+        \\tasks: []
+    );
+    const reserved_path = try workspace.realpathAlloc("recipes/reserved.yaml");
+    defer gpa.free(reserved_path);
+    try expectPrecompileAnalysisFail(gpa, adapter_dir, reserved_path, &.{
+        "recorded variable '\x1b[4mseq\x1b[0m' conflicts with a reserved database table column (seq, recorded_at)",
+        "recorded variable '\x1b[4mrecorded_at\x1b[0m' conflicts with a reserved database table column (seq, recorded_at)",
+    });
+
+    try workspace.writeFile("recipes/bad_opts.yaml",
+        \\instruments: {}
+        \\pipeline:
+        \\  record: [v]
+        \\  database:
+        \\    schema: ""
+        \\    prefix: "___"
+        \\vars:
+        \\  v: 0.0
+        \\tasks: []
+    );
+    const bad_opts_path = try workspace.realpathAlloc("recipes/bad_opts.yaml");
+    defer gpa.free(bad_opts_path);
+    try expectPrecompileAnalysisFail(gpa, adapter_dir, bad_opts_path, &.{
+        "pipeline database schema '\x1b[4m\x1b[0m' is not a valid PostgreSQL identifier",
+        "pipeline database prefix '\x1b[4m___\x1b[0m' cannot be used in a PostgreSQL table name",
+    });
+
+    // Without pipeline.database enabled, variables named `seq` are still allowed.
+    try workspace.writeFile("recipes/no_db.yaml",
+        \\instruments: {}
+        \\pipeline:
+        \\  record: [seq]
+        \\  database: false
+        \\vars:
+        \\  seq: 0
+        \\tasks: []
+    );
+    const no_db_path = try workspace.realpathAlloc("recipes/no_db.yaml");
+    defer gpa.free(no_db_path);
+    var dir = try std.Io.Dir.openDirAbsolute(std.testing.io, adapter_dir, .{});
+    defer dir.close(std.testing.io);
+    var ok = try precompilePath(gpa, std.testing.io, no_db_path, dir, null);
+    ok.deinit();
+}

@@ -1,0 +1,142 @@
+//! Run lifecycle RPC handlers and ownership checks for a daemon `Connection`.
+const std = @import("std");
+const protocol = @import("protocol");
+const Connection = @import("../Connection.zig");
+const EventLog = @import("../EventLog.zig");
+const Run = @import("../../executor/Run.zig");
+
+const api = protocol.api;
+const Config = protocol.Config;
+const Failure = Connection.Failure;
+
+pub fn startRun(conn: *Connection, arena: std.mem.Allocator, params: api.run_start.Params) !api.Reply(.@"run.start") {
+    if (try Connection.relativePath(arena, &.{ params.adapter_dir, params.recipe })) |failure| return .{ .failure = failure };
+    const server = conn.server;
+
+    const log = try server.gpa.create(EventLog);
+    log.* = .init(server.gpa, server.io);
+    var log_owned = true;
+    defer if (log_owned) {
+        log.deinit();
+        server.gpa.destroy(log);
+    };
+
+    // The run has its ID while it is prepared, so that a run that wants one
+    // of its instruments learns which run has it.
+    const reservation = try server.runs.reserve();
+    var reserved = true;
+    defer if (reserved) server.runs.unreserve(reservation);
+    const run = run: {
+        try server.env_mutex.lock(server.io);
+        defer server.env_mutex.unlock(server.io);
+        const claim_label = if (conn.owner) |u|
+            try arena.print("run {s} by {s}", .{ reservation.id, u })
+        else
+            try arena.print("run {s}", .{reservation.id});
+        break :run Run.init(server.gpa, server.env, .{
+            .adapter_dir = params.adapter_dir,
+            .recipe_path = params.recipe,
+            .id = reservation.id,
+            .created_at_ms = reservation.created_at,
+            .dry_run = params.dry_run,
+            .frame_subscriptions = true,
+            .owner = claim_label,
+            .user = conn.owner,
+            .note = params.note,
+        }, log.sink()) catch |err| switch (err) {
+            // The events outlive the log, which is freed before the response is written.
+            error.Diagnosed => return .{ .failure = Connection.setupFailure("the run could not be prepared", try cloneEvents(arena, log.pending.items)) },
+            else => |e| return e,
+        };
+    };
+    const record = server.runs.add(reservation, run, log, params, conn.owner) catch |err| {
+        run.deinit();
+        return err;
+    };
+    reserved = false;
+    log_owned = false;
+    defer record.release();
+
+    record.run.?.start() catch |err| {
+        server.runs.discard(record);
+        return err;
+    };
+    server.runs.watch(record);
+    std.log.info("run {s} started: {s}{s}", .{ record.id, record.recipe, if (record.dry_run) " (dry run)" else "" });
+    return .{ .result = .{ .run = try arena.dupe(u8, record.id) } };
+}
+
+pub fn getRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef) !api.Reply(.@"run.get") {
+    const record = conn.server.runs.get(params.run) orelse return .{ .failure = try Connection.runNotFound(arena, params.run) };
+    defer record.release();
+    return .{ .result = try record.result(arena) };
+}
+
+pub fn cancelRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef) !api.Reply(.@"run.cancel") {
+    const record = conn.server.runs.get(params.run) orelse return .{ .failure = try Connection.runNotFound(arena, params.run) };
+    defer record.release();
+    if (!canManageRun(conn.owner, conn.role, record.owner)) {
+        return .{ .failure = try permissionDenied(arena, params.run, record.owner.?) };
+    }
+    conn.server.runs.cancel(record);
+    return .{ .result = .{} };
+}
+
+pub fn removeRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef) !api.Reply(.@"run.remove") {
+    {
+        const record = conn.server.runs.get(params.run) orelse return .{ .failure = try Connection.runNotFound(arena, params.run) };
+        defer record.release();
+        if (!canManageRun(conn.owner, conn.role, record.owner)) {
+            return .{ .failure = try permissionDenied(arena, params.run, record.owner.?) };
+        }
+    }
+    conn.server.runs.remove(params.run) catch |err| switch (err) {
+        error.RunNotFound => return .{ .failure = try Connection.runNotFound(arena, params.run) },
+        error.RunActive => return .{ .failure = .{ .code = .run_active, .message = "the run has not finished; cancel it first" } },
+        else => |e| return e,
+    };
+    return .{ .result = .{} };
+}
+
+pub fn readRunFile(conn: *Connection, arena: std.mem.Allocator, params: api.run_file.Params) !api.Reply(.@"run.file") {
+    const record = conn.server.runs.get(params.run) orelse return .{ .failure = try Connection.runNotFound(arena, params.run) };
+    defer record.release();
+    const bytes = conn.server.runs.readFile(arena, record, params.name) catch |err| switch (err) {
+        error.FileNotFound => return .{ .failure = .{ .code = .invalid_params, .message = try arena.print("run '{s}' keeps no file '{s}'", .{ params.run, params.name }) } },
+        else => |e| return e,
+    };
+    return .{ .result = .{ .data = try .encode(arena, bytes) } };
+}
+
+/// True when a caller with `(caller_owner, caller_role)` may cancel or remove
+/// a run owned by `record_owner`. Unowned (legacy) runs are always manageable;
+/// `.admin` callers may manage any run; otherwise the usernames must match.
+pub fn canManageRun(caller_owner: ?[]const u8, caller_role: Config.Role, record_owner: ?[]const u8) bool {
+    const target_owner = record_owner orelse return true;
+    if (caller_role == .admin) return true;
+    const caller = caller_owner orelse return false;
+    return std.mem.eql(u8, caller, target_owner);
+}
+
+fn permissionDenied(arena: std.mem.Allocator, run_id: []const u8, owner: []const u8) !Failure {
+    return .{
+        .code = .permission_denied,
+        .message = try arena.print("run '{s}' belongs to '{s}'", .{ run_id, owner }),
+    };
+}
+
+fn cloneEvents(arena: std.mem.Allocator, events: []const protocol.event.Event) ![]protocol.event.Event {
+    const copies = try arena.alloc(protocol.event.Event, events.len);
+    for (events, copies) |ev, *copy| copy.* = try ev.clone(arena);
+    return copies;
+}
+
+test "canManageRun allows owners, admins, and legacy unowned runs only" {
+    try std.testing.expect(canManageRun("alice", .user, "alice"));
+    try std.testing.expect(!canManageRun("bob", .user, "alice"));
+    try std.testing.expect(!canManageRun(null, .user, "alice"));
+    try std.testing.expect(canManageRun("bob", .admin, "alice"));
+    try std.testing.expect(canManageRun(null, .admin, "alice"));
+    try std.testing.expect(canManageRun("bob", .user, null));
+    try std.testing.expect(canManageRun(null, .user, null));
+}

@@ -7,6 +7,7 @@ const std = @import("std");
 const protocol = @import("protocol");
 const recipe_mod = @import("../recipe/root.zig");
 const visa = @import("../visa/root.zig");
+const RunStore = @import("../store/RunStore.zig");
 const Env = @import("Env.zig");
 const InstrumentRegistry = @import("InstrumentRegistry.zig");
 const event = @import("event.zig");
@@ -19,12 +20,19 @@ pub const Status = event.Status;
 allocator: std.mem.Allocator,
 env: *Env,
 sink: event.EventSink,
+/// Unique ID of this run (from `spec.id` or generated UTC timestamped ID). Owned.
+id: []u8,
 compiled: recipe_mod.PrecompiledRecipe,
 instruments: []session.InstrumentRuntime,
 ctx: session.Context,
 /// The data file: `pipeline.file_path` with its placeholders filled in,
 /// resolved against the recipe's directory. Null in dry runs.
 file_path: ?[]u8,
+/// Qualified database table (`<schema>.<table>`) prepared in `env.store`.
+/// Null when database storage is disabled or in dry runs.
+database_table: ?[]u8 = null,
+/// True once `env.store.finishRun` has been called for this run.
+store_finished: bool = false,
 pipeline: pipeline_mod.Runtime,
 /// Canonical names of the instruments claimed in `env.registry`. Owned.
 claims: [][]u8 = &.{},
@@ -38,17 +46,29 @@ done: std.Io.Event = .unset,
 /// Why the run failed; only read after `done` is set.
 err: ?anyerror = null,
 
-/// Prepares a run: loads VISA unless `spec.dry_run`, precompiles the recipe,
-/// opens its instruments and sets up the pipeline, which creates the data
-/// file unless `spec.dry_run`. Setup errors and recipe diagnostics are
-/// reported to `sink`, followed by `error.Diagnosed`.
+/// Prepares a run: precompiles the recipe, checks database availability, loads
+/// VISA and opens instruments unless `spec.dry_run`, prepares optional
+/// database storage, and sets up the pipeline (including any data file). Setup
+/// errors and recipe diagnostics are reported to `sink`, followed by
+/// `error.Diagnosed`.
 pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink: event.EventSink) !*Run {
     const run = try allocator.create(Run);
     errdefer allocator.destroy(run);
+
+    const created_at_ms = spec.created_at_ms orelse std.Io.Clock.real.now(env.io).toMilliseconds();
+    const run_id = if (spec.id) |given|
+        try allocator.dupe(u8, given)
+    else blk: {
+        var id_buf: [protocol.Utc.run_id_len]u8 = undefined;
+        break :blk try allocator.dupe(u8, try protocol.Utc.generateRunId(env.io, created_at_ms, &id_buf));
+    };
+    errdefer allocator.free(run_id);
+
     run.* = .{
         .allocator = allocator,
         .env = env,
         .sink = sink,
+        .id = run_id,
         .compiled = undefined,
         .instruments = &.{},
         .ctx = undefined,
@@ -57,10 +77,17 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
         .sampler = undefined,
     };
 
-    const resource_manager: ?*visa.ResourceManager = if (spec.dry_run) null else try loadVisa(env, sink);
-
     run.compiled = try precompile(allocator, env.io, spec.adapter_dir, spec.recipe_path, null, sink);
     errdefer run.compiled.deinit();
+
+    const db_cfg = if (!spec.dry_run) run.compiled.pipeline.database else null;
+    const db_enabled = if (db_cfg) |d| d.isEnabled() else false;
+    if (db_enabled and env.store == null) {
+        sink.emit(&.{ .setup_error = .database_not_configured });
+        return error.Diagnosed;
+    }
+
+    const resource_manager: ?*visa.ResourceManager = if (spec.dry_run) null else try loadVisa(env, sink);
 
     run.instruments = try allocator.alloc(session.InstrumentRuntime, run.compiled.instruments.count());
     @memset(run.instruments, .{ .handle = null });
@@ -74,13 +101,31 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
     errdefer run.ctx.deinit();
 
     var config = pipeline_mod.resolveConfig(&run.compiled.pipeline, &spec);
+    config.api_host = env.api_host;
     if (!spec.dry_run) if (config.file_path) |configured| {
-        run.file_path = try dataFilePath(allocator, env.io, &spec, configured);
+        run.file_path = try dataFilePath(allocator, run.id, spec.recipe_path, configured);
     };
     errdefer if (run.file_path) |path| allocator.free(path);
     config.file_path = run.file_path;
 
+    var prepared_sink: ?pipeline_mod.FrameSink = null;
+    errdefer {
+        if (prepared_sink) |extra| extra.destroy();
+        if (run.database_table) |table| {
+            run.finishStore(.failed, "SetupFailed");
+            allocator.free(table);
+        }
+    }
+    if (db_enabled) {
+        const prepared = try run.prepareStore(env.store.?, &spec, db_cfg.?, created_at_ms, config.buffer_size);
+        run.database_table = prepared.table_name;
+        prepared_sink = prepared.sink;
+        config.extra_sink = prepared.sink;
+    }
+
     run.pipeline = try .init(allocator, env.io, config, run.frameColumns(), sink);
+    // Ownership of `prepared_sink` has transferred to `run.pipeline`.
+    prepared_sink = null;
     run.sampler = .{
         .allocator = allocator,
         .compiled_recipe = &run.compiled,
@@ -89,7 +134,11 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
         .pipeline_runtime = &run.pipeline,
         .dry_run = spec.dry_run,
     };
-    sink.emit(&.{ .plan = .{ .expected_iterations = run.compiled.expected_iterations, .data_file = run.file_path } });
+    sink.emit(&.{ .plan = .{
+        .expected_iterations = run.compiled.expected_iterations,
+        .data_file = run.file_path,
+        .database_table = run.database_table,
+    } });
     return run;
 }
 
@@ -101,10 +150,13 @@ pub fn deinit(run: *Run) void {
     }
     std.debug.assert(run.sampler_thread == null);
     run.pipeline.deinit();
+    run.finishStore(.cancelled, null);
     run.ctx.deinit();
     run.closeInstruments();
+    if (run.database_table) |table| run.allocator.free(table);
     if (run.file_path) |path| run.allocator.free(path);
     run.compiled.deinit();
+    run.allocator.free(run.id);
     run.allocator.destroy(run);
 }
 
@@ -155,6 +207,11 @@ pub fn frameColumns(run: *const Run) []const []const u8 {
     return run.compiled.pipeline.record.?.explicit;
 }
 
+/// Qualified database table (`<schema>.<table>`) prepared for this run, or null.
+pub fn databaseTable(run: *const Run) ?[]const u8 {
+    return run.database_table;
+}
+
 /// Number of frames the run has produced. Zero unless frames can be subscribed to.
 pub fn frameCount(run: *const Run) u64 {
     const hub = run.pipeline.hub orelse return 0;
@@ -189,6 +246,7 @@ fn monitorMain(run: *Run) void {
     } };
     while (true) {
         run.pipeline.emitWarnings(&monitor);
+        if (run.pipeline.shouldStop()) run.sampler.stop_requested.store(true, .release);
         run.sampler.finished.waitTimeout(run.env.io, interval) catch |err| switch (err) {
             error.Timeout => continue,
             error.Canceled => {},
@@ -221,13 +279,70 @@ fn finish(run: *Run, monitor: *pipeline_mod.MonitorState, start_err: ?anyerror) 
         .cancelled
     else
         .finished;
+    const err_name: ?[]const u8 = if (err) |e| @errorName(e) else null;
+    run.finishStore(final_status, err_name);
     run.err = err;
     run.state.store(final_status, .release);
     run.sink.emit(&.{ .state = .{
         .status = final_status,
-        .err = if (err) |e| @errorName(e) else null,
+        .err = err_name,
     } });
     run.done.set(run.env.io);
+}
+
+fn prepareStore(
+    run: *Run,
+    store: RunStore,
+    spec: *const session.RunSpec,
+    db_cfg: recipe_mod.database.DatabaseConfig,
+    created_at_ms: i64,
+    buffer_size: usize,
+) !RunStore.PreparedRun {
+    var arena_state: std.heap.ArenaAllocator = .init(run.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const adapters = try arena.alloc(RunStore.AdapterSnapshot, run.compiled.adapter_sources.count());
+    for (run.compiled.adapter_sources.keys(), run.compiled.adapter_sources.values(), adapters) |name, source, *out| {
+        out.* = .{ .name = name, .source = source };
+    }
+    const meta: RunStore.RunMeta = .{
+        .run_id = run.id,
+        .recipe_name = std.fs.path.basename(spec.recipe_path),
+        .recipe_path = spec.recipe_path,
+        .recipe_source = run.compiled.source,
+        .adapters = adapters,
+        .owner = spec.user,
+        .note = spec.note,
+        .dry_run = spec.dry_run,
+        .created_at_ms = created_at_ms,
+        .schema_override = db_cfg.schema(),
+        .table_prefix = db_cfg.prefix(),
+        .columns = run.frameColumns(),
+        .column_types = run.compiled.record_types,
+        .buffer_size = buffer_size,
+    };
+    var problem: RunStore.PrepareProblem = .{ .server = store.name() };
+    return store.prepareRun(run.allocator, &meta, arena, &problem) catch |err| {
+        if (err == error.OutOfMemory) return error.OutOfMemory;
+        run.sink.emit(&.{ .setup_error = .{ .database = .{
+            .server = if (problem.server.len > 0) problem.server else store.name(),
+            .err = if (problem.err.len > 0) problem.err else @errorName(err),
+        } } });
+        return error.Diagnosed;
+    };
+}
+
+fn finishStore(run: *Run, final_status: Status, err_name: ?[]const u8) void {
+    if (run.store_finished or run.database_table == null) return;
+    run.store_finished = true;
+    const store = run.env.store orelse return;
+    store.finishRun(&.{
+        .run_id = run.id,
+        .status = final_status,
+        .finished_at_ms = std.Io.Clock.real.now(run.env.io).toMilliseconds(),
+        .err = err_name,
+    });
 }
 
 /// Loads VISA through `env` if it is not loaded yet. A library that cannot
@@ -358,22 +473,16 @@ fn closeInstruments(run: *Run) void {
     run.claims = &.{};
 }
 
-/// `configured`, the recipe's `pipeline.file_path`, with the run's ID and
-/// the recipe's name in place of `{run}` and `{recipe}`, resolved against the
-/// recipe's directory. A run without an ID uses the time it is prepared,
-/// written the way run IDs begin.
-fn dataFilePath(allocator: std.mem.Allocator, io: std.Io, spec: *const session.RunSpec, configured: []const u8) ![]u8 {
-    var time_buffer: [32]u8 = undefined;
-    const run_id = spec.id orelse id: {
-        const now: protocol.Utc = .fromMilliseconds(std.Io.Clock.real.now(io).toMilliseconds());
-        break :id try std.mem.print(&time_buffer, "{f}", .{std.fmt.alt(now, .formatCompact)});
-    };
+/// `configured`, the recipe's `pipeline.file_path`, with `run_id` and
+/// `recipe_path`'s stem in place of `{run}` and `{recipe}`, resolved against
+/// the recipe's directory.
+fn dataFilePath(allocator: std.mem.Allocator, run_id: []const u8, recipe_path: []const u8, configured: []const u8) ![]u8 {
     const expanded = try recipe_mod.data_file.expand(allocator, configured, .{
         .run = run_id,
-        .recipe = std.fs.path.stem(spec.recipe_path),
+        .recipe = std.fs.path.stem(recipe_path),
     });
     defer allocator.free(expanded);
-    return resolveConfiguredPath(allocator, spec.recipe_path, expanded);
+    return resolveConfiguredPath(allocator, recipe_path, expanded);
 }
 
 fn resolveConfiguredPath(allocator: std.mem.Allocator, recipe_path: []const u8, configured_path: []const u8) ![]u8 {

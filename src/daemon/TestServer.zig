@@ -54,7 +54,7 @@ pub fn start(self: *TestServer, idle_timeout: ?std.Io.Duration) !void {
     self.threaded = .init(server_gpa, .{});
     errdefer self.threaded.deinit();
     const io = self.threaded.io();
-    self.env = .init(server_gpa, io, self.visa);
+    self.env = try .init(server_gpa, io, .{ .visa = self.visa });
     errdefer self.env.deinit();
     self.server = try .init(server_gpa, io, &self.env, try self.runtime_dir.listen(io), .{
         .runs_dir = runs_dir,
@@ -86,11 +86,20 @@ pub fn finish(self: *TestServer) !void {
 }
 
 pub fn connect(self: *TestServer) !protocol.Client {
+    return self.connectAs(null, null);
+}
+
+pub fn connectAs(self: *TestServer, user: ?[]const u8, role: ?protocol.Config.Role) !protocol.Client {
     var client: protocol.Client = try .connect(std.testing.io, std.testing.allocator, self.runtime_dir.socket_path);
     errdefer client.deinit();
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    const reply = try client.call(arena.allocator(), .hello, .{ .protocol = api.version, .client = "test" });
+    const reply = try client.call(arena.allocator(), .hello, .{
+        .protocol = api.version,
+        .client = "test",
+        .user = user,
+        .role = role,
+    });
     try std.testing.expectEqualStrings("test", reply.result.version);
     return client;
 }

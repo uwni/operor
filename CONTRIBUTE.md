@@ -1,6 +1,6 @@
 ## Build
 
-Building Operor from source requires Zig 0.17.1 or newer, and Node.js with npm for the web UI, which `zig build` builds in `web/` and embeds in `operor`. Without Node.js, build with `-Dweb=false`; `operor web` then serves a page that says the web UI is missing.
+Building Operor from source requires Zig 0.17.1 or newer, and Node.js with npm for the web UI, which `zig build` builds in `web/` and embeds in `operor`. Without Node.js, build with `-Dweb=false`; `operor web` then serves a page that says the web UI is missing. To build without the PostgreSQL storage driver, pass `-Dpg=false`.
 
 Build the executable:
 
@@ -32,7 +32,7 @@ zig build test
 
 Every file with tests must be reached from a test root by a `test { ... }` block without a name: `_ = @import("x.zig");` in it, or `std.testing.refAllDecls(@This());` for the file's `pub const X = @import("x.zig");`. Code that only uses a file does not count. `zig build test` checks this (`src/reach_test.zig`) and names the files that nothing reaches.
 
-`zig build test` does not need Node.js. The web UI is a Svelte app with its own checks:
+`zig build test` does not need Node.js or a running PostgreSQL server (live PostgreSQL integration tests in `src/store/postgres/store_test.zig` run only when `OPEROR_TEST_DATABASE_URL` is set). The web UI is a Svelte app with its own checks:
 
 ```sh
 cd web

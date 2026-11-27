@@ -7,6 +7,7 @@
   import { errorText } from "../lib/rpc";
 
   const runs = $derived([...app.runs].reverse());
+  const showOwner = $derived(runs.some((run) => run.owner != null));
   let problem = $state<string | null>(null);
 
   async function stop(run: RunInfo): Promise<void> {
@@ -44,6 +45,7 @@
       <tr>
         <th>Run</th>
         <th>Recipe</th>
+        {#if showOwner}<th>Owner</th>{/if}
         <th>Status</th>
         <th>Started</th>
         <th>Took</th>
@@ -58,6 +60,7 @@
             <a href={href({ name: "recipe", path: run.recipe, adapters: run.adapter_dir })} title="Open in the flowchart">{baseName(run.recipe)}</a>
             {#if run.dry_run}<span class="tag">dry run</span>{/if}
           </td>
+          {#if showOwner}<td class="muted">{run.owner ?? "—"}</td>{/if}
           <td>
             <StatusBadge status={run.status} />
             {#if run.err}<span class="err" title={run.err}>{run.err}</span>{/if}

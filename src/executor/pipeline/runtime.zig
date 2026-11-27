@@ -2,6 +2,7 @@ const std = @import("std");
 const config_mod = @import("config.zig");
 const sinks = @import("sinks.zig");
 const frame_mod = @import("frame.zig");
+const FrameSink = @import("FrameSink.zig");
 const hub_mod = @import("hub.zig");
 const event = @import("../event.zig");
 const api_server_mod = @import("../../api/server.zig");
@@ -37,13 +38,17 @@ pub const Runtime = struct {
     event_thread: ?std.Thread = null,
     worker_error: ?anyerror = null,
     file_sink: ?sinks.FileSink = null,
+    extra_sink: ?FrameSink = null,
+    extra_sink_failed: bool = false,
+    extra_sink_stop_reported: std.atomic.Value(bool) = .init(false),
     /// Present when frames can be subscribed to.
     hub: ?*hub_mod.Hub = null,
     api_server: ?*api_server_mod.ApiServer = null,
 
     /// Sets the pipeline up. A data file (`config.file_path`) that exists or
     /// cannot be created is reported to `sink` as a `setup_error` event,
-    /// followed by `error.Diagnosed`.
+    /// followed by `error.Diagnosed`. If `config.extra_sink` is set, `Runtime`
+    /// takes ownership of it only when `init` succeeds.
     pub fn init(
         allocator: std.mem.Allocator,
         io: std.Io,
@@ -72,7 +77,7 @@ pub const Runtime = struct {
         errdefer if (runtime.hub) |hub| hub.destroy();
 
         if (config.api_port) |port| {
-            runtime.api_server = try api_server_mod.ApiServer.init(allocator, io, port, runtime.hub.?, frame_columns);
+            runtime.api_server = try api_server_mod.ApiServer.init(allocator, io, config.api_host, port, runtime.hub.?, frame_columns);
         }
         errdefer if (runtime.api_server) |srv| srv.deinit();
 
@@ -88,6 +93,7 @@ pub const Runtime = struct {
                 return error.Diagnosed;
             };
         }
+        runtime.extra_sink = config.extra_sink;
         return runtime;
     }
 
@@ -96,6 +102,7 @@ pub const Runtime = struct {
         // The server's connections use the hub, so it goes first.
         if (self.api_server) |srv| srv.deinit();
         if (self.hub) |hub| hub.destroy();
+        if (self.extra_sink) |extra| extra.destroy();
         if (self.file_sink) |*file_sink| file_sink.deinit();
         self.frame_queue.deinit();
         self.events.deinit();
@@ -105,6 +112,10 @@ pub const Runtime = struct {
         if (self.hub) |hub| try hub.start();
         errdefer if (self.hub) |hub| hub.stopAndJoin();
         if (self.api_server) |srv| try srv.start();
+        if (self.extra_sink) |extra| try extra.start(&self.events);
+        errdefer if (self.extra_sink) |extra| {
+            _ = extra.finish();
+        };
         self.consumer_thread = try std.Thread.spawn(.{}, workerMain, .{self});
         errdefer {
             self.frame_producer_done.store(true, .release);
@@ -120,9 +131,24 @@ pub const Runtime = struct {
         self.events.push(ev);
     }
 
+    /// True when an external sink asked the run to stop scheduling new work.
+    /// Emits `.database_buffer_full` at most once when the reason is a full buffer.
+    pub fn shouldStop(self: *Runtime) bool {
+        const extra = self.extra_sink orelse return false;
+        const reason = extra.shouldStop() orelse return false;
+        if (reason == .buffer_full and !self.extra_sink_stop_reported.swap(true, .acq_rel)) {
+            self.emit(.{ .warning = .database_buffer_full });
+        }
+        return true;
+    }
+
     /// Hands a frame to the consumer thread. Returns false, after freeing the
-    /// frame, when the frame buffer is full.
+    /// frame, when the frame buffer is full or an external sink asked to stop.
     pub fn publish(self: *Runtime, frame: *frame_mod.Frame) bool {
+        if (self.shouldStop()) {
+            frame.deinit(self.allocator);
+            return false;
+        }
         self.frame_queue.push(frame) catch |err| switch (err) {
             error.BufferOverflow => {
                 frame.deinit(self.allocator);
@@ -161,7 +187,12 @@ pub const Runtime = struct {
             thread.join();
             self.consumer_thread = null;
         }
-        // The consumer is done; let the hub deliver the remaining frames and exit.
+        // The consumer is done; flush external sink before closing events so
+        // any final write-failure event reaches the event thread.
+        if (self.extra_sink) |extra| {
+            if (!extra.finish()) self.extra_sink_failed = true;
+        }
+        // Let the hub deliver the remaining frames and exit.
         if (self.hub) |hub| hub.stopAndJoin();
 
         const capacity = self.frame_queue.capacity;
@@ -202,7 +233,7 @@ pub const Runtime = struct {
     }
 
     pub fn workerResult(self: *const Runtime) ?anyerror {
-        return self.worker_error;
+        return self.worker_error orelse if (self.extra_sink_failed) error.DatabaseWriteFailed else null;
     }
 
     fn workerMain(self: *Runtime) void {
@@ -240,6 +271,7 @@ pub const Runtime = struct {
 
     fn processFrame(self: *Runtime, frame: *const frame_mod.Frame) !void {
         try self.writeFileSink(frame);
+        if (self.extra_sink) |extra| extra.push(frame);
         if (self.hub) |hub| hub.push(frame);
     }
 

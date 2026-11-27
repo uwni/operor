@@ -200,6 +200,7 @@ fn precompileInternal(
         .teardown = teardown.?,
         .pipeline = record_resolution.pipeline,
         .record_bindings = record_resolution.record_bindings,
+        .record_types = record_resolution.record_types,
         .echo_bindings = record_resolution.echo_bindings,
         .stop_when = stop_when,
         .expected_iterations = recipe.expected_iterations,

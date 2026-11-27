@@ -30,6 +30,8 @@ pub const Options = struct {
     runs_dir: []const u8,
     /// operord's log file, for clients to show.
     log_file: []const u8,
+    /// Settings file operord loaded, or empty when none was used.
+    settings_file: []const u8 = "",
     /// Version of operord, reported to clients.
     version: []const u8,
     /// Exit after being this long without clients and runs; null: never.
@@ -74,7 +76,7 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io, env: *Env, listener: std.Io.net.
         .pid = processId(),
         .started_at = std.Io.Clock.real.now(io).toMilliseconds(),
         .listener = owned_listener,
-        .runs = try .init(gpa, io, runs_dir, activity),
+        .runs = try .init(gpa, io, runs_dir, activity, env.store),
         .activity = activity,
     };
 }
@@ -126,6 +128,8 @@ pub fn status(server: *Server) protocol.api.daemon_status.Result {
         .clients = server.activity.clientCount(server.io),
         .log_file = server.options.log_file,
         .managed = server.options.managed,
+        .settings_file = server.options.settings_file,
+        .database = if (server.env.store) |store| store.name() else null,
     };
 }
 

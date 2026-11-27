@@ -193,26 +193,24 @@ fn captureRecordFrame(
 ) !?pipeline_mod.Frame {
     if (bindings.len == 0) return null;
 
-    const values = try allocator.alloc(?[]u8, bindings.len);
-    @memset(values, null);
+    const values = try allocator.alloc(?pipeline_mod.Value, bindings.len);
+    var cloned: usize = 0;
     errdefer {
-        for (values) |value| if (value) |owned| allocator.free(owned);
+        for (values[0..cloned]) |*value| {
+            if (value.*) |*owned| owned.free(allocator);
+        }
         allocator.free(values);
     }
 
-    for (bindings, 0..) |binding, idx| {
-        values[idx] = try formatValueOwned(allocator, ctx.resolveBinding(binding));
+    for (bindings, values) |binding, *dst| {
+        dst.* = try ctx.resolveBinding(binding).dupe(allocator);
+        cloned += 1;
     }
 
-    return .{ .values = values };
-}
-
-fn formatValueOwned(allocator: std.mem.Allocator, value: session.Value) ![]u8 {
-    var out: std.Io.Writer.Allocating = .init(allocator);
-    errdefer out.deinit();
-
-    value.format(&out.writer) catch return error.OutOfMemory;
-    return out.toOwnedSlice() catch error.OutOfMemory;
+    return .{
+        .time_us = @intCast(@divFloor(std.Io.Clock.real.now(ctx.io).nanoseconds, std.time.ns_per_us)),
+        .values = values,
+    };
 }
 
 test "record frame samples bindings in column order" {
@@ -235,11 +233,12 @@ test "record frame samples bindings in column order" {
     var frame = (try captureRecordFrame(gpa, &bindings, &ctx)).?;
     defer frame.deinit(gpa);
 
+    try std.testing.expect(frame.time_us > 0);
     try std.testing.expectEqual(@as(usize, 4), frame.fieldCount());
-    try std.testing.expectEqualStrings("7", frame.getColumn(0).?);
-    try std.testing.expectEqualStrings("3", frame.getColumn(1).?);
-    try std.testing.expectEqualStrings("true", frame.getColumn(2).?);
-    try std.testing.expectEqualStrings("2", frame.getColumn(3).?);
+    try std.testing.expectEqual(@as(i64, 7), frame.getColumn(0).?.int);
+    try std.testing.expectEqual(@as(i64, 3), frame.getColumn(1).?.int);
+    try std.testing.expectEqual(true, frame.getColumn(2).?.bool);
+    try std.testing.expectEqual(@as(i64, 2), frame.getColumn(3).?.int);
 }
 
 test "record frame is omitted when no columns are configured" {

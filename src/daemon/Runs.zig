@@ -11,6 +11,7 @@ const std = @import("std");
 const serde = @import("serde");
 const protocol = @import("protocol");
 const Run = @import("../executor/Run.zig");
+const RunStore = @import("../store/RunStore.zig");
 const Activity = @import("Activity.zig");
 const EventLog = @import("EventLog.zig");
 const stored = @import("stored.zig");
@@ -27,10 +28,10 @@ io: std.Io,
 /// The runs directory. Owned.
 dir: std.Io.Dir,
 activity: *Activity,
+/// Optional storage backend used to mark interrupted runs failed on startup.
+store: ?RunStore = null,
 mutex: std.Io.Mutex = .init,
 records: std.StringArrayHashMapUnmanaged(*Record) = .empty,
-/// Numbers the IDs of the runs this operord starts.
-started: std.atomic.Value(u64) = .init(0),
 /// Tasks that wait for runs to end and record how they ended.
 watchers: std.Io.Group = .init,
 /// Guards `followers` and what they have not taken yet.
@@ -67,8 +68,8 @@ pub const Changes = struct {
 
 /// Lists the runs recorded in `dir`, the runs directory, and takes ownership
 /// of it, also when this fails. A record that cannot be read is skipped.
-pub fn init(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, activity: *Activity) !Runs {
-    var runs: Runs = .{ .gpa = gpa, .io = io, .dir = dir, .activity = activity };
+pub fn init(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, activity: *Activity, store: ?RunStore) !Runs {
+    var runs: Runs = .{ .gpa = gpa, .io = io, .dir = dir, .activity = activity, .store = store };
     errdefer runs.deinit();
     try runs.load();
     return runs;
@@ -117,7 +118,7 @@ pub fn unreserve(runs: *Runs, reservation: Reservation) void {
 /// which must be the run's sink. On success, takes ownership of
 /// `reservation`, `run` and `log`, and returns the record with a reference
 /// for the caller.
-pub fn add(runs: *Runs, reservation: Reservation, run: *Run, log: *EventLog, spec: api.run_start.Params) !*Record {
+pub fn add(runs: *Runs, reservation: Reservation, run: *Run, log: *EventLog, spec: api.run_start.Params, owner: ?[]const u8) !*Record {
     const record = try runs.gpa.create(Record);
     errdefer runs.gpa.destroy(record);
     record.* = .{
@@ -128,6 +129,8 @@ pub fn add(runs: *Runs, reservation: Reservation, run: *Run, log: *EventLog, spe
         .adapter_dir = "",
         .recipe = "",
         .dry_run = spec.dry_run,
+        .owner = null,
+        .note = null,
         .files = &.{},
         .created_at = reservation.created_at,
         .run = run,
@@ -138,6 +141,8 @@ pub fn add(runs: *Runs, reservation: Reservation, run: *Run, log: *EventLog, spe
     record.adapter_dir = try arena.dupe(u8, spec.adapter_dir);
     record.recipe = try arena.dupe(u8, spec.recipe);
     record.id = try arena.dupe(u8, reservation.id);
+    if (owner) |o| record.owner = try arena.dupe(u8, o);
+    if (spec.note) |n| record.note = try arena.dupe(u8, n);
     {
         var run_dir = try runs.dir.openDir(runs.io, record.id, .{});
         defer run_dir.close(runs.io);
@@ -316,12 +321,13 @@ fn finish(runs: *Runs, record: *Record) void {
     }
 }
 
-/// Creates the directory of a new run and returns the run's ID. Numbers
-/// that runs recorded before operord restarted already use are skipped.
+/// Creates the directory of a new run and returns the 24-char UTC timestamped
+/// run ID (`YYYYMMDD_HHMMSS_mmm_xxxx`), retrying if the random suffix collides.
 fn createDir(runs: *Runs, allocator: std.mem.Allocator, created_at: i64) ![]u8 {
     while (true) {
-        const number = runs.started.fetchAdd(1, .monotonic) + 1;
-        const id = try formatId(allocator, created_at, number);
+        var id_buf: [protocol.Utc.run_id_len]u8 = undefined;
+        const formatted = try protocol.Utc.generateRunId(runs.io, created_at, &id_buf);
+        const id = try allocator.dupe(u8, formatted);
         runs.dir.createDir(runs.io, id, .default_dir) catch |err| {
             allocator.free(id);
             switch (err) {
@@ -388,6 +394,14 @@ fn loadRecord(runs: *Runs, name: []const u8) !void {
         result.run.err = interrupted_err;
         result.run.finished_at = at;
         try Record.writeFile(io, runs.dir, name, result);
+        if (result.database_table != null) if (runs.store) |store| {
+            store.finishRun(&.{
+                .run_id = name,
+                .status = .failed,
+                .finished_at_ms = at,
+                .err = interrupted_err,
+            });
+        };
         std.log.info("run {s} was in progress when operord stopped; recorded it as failed", .{name});
     } else {
         log.restoreEnd(.{ .status = result.run.status, .err = result.run.err }, result.run.finished_at orelse result.run.created_at, result.summary);
@@ -405,6 +419,8 @@ fn loadRecord(runs: *Runs, name: []const u8) !void {
         .adapter_dir = result.run.adapter_dir,
         .recipe = result.run.recipe,
         .dry_run = result.run.dry_run,
+        .owner = result.run.owner,
+        .note = result.run.note,
         .files = result.files,
         .created_at = result.run.created_at,
         .run = null,
@@ -415,15 +431,9 @@ fn loadRecord(runs: *Runs, name: []const u8) !void {
     runs.records.putAssumeCapacityNoClobber(record.id, record);
 }
 
-fn formatId(allocator: std.mem.Allocator, created_at: i64, number: u64) ![]u8 {
-    const t: protocol.Utc = .fromMilliseconds(created_at);
-    return allocator.print("{f}-{d}", .{ std.fmt.alt(t, .formatCompact), number });
-}
-
-test "run IDs are the UTC start time and a counter" {
-    const gpa = std.testing.allocator;
+test "run IDs are 24-char UTC millisecond timestamps with 4 lowercase hex digits" {
+    var id_buf: [protocol.Utc.run_id_len]u8 = undefined;
     // 2026-11-18 15:30:12.345 UTC
-    const id = try formatId(gpa, 1_795_015_812_345, 7);
-    defer gpa.free(id);
-    try std.testing.expectEqualStrings("20261118-153012-7", id);
+    const id = protocol.Utc.formatRunId(1_795_015_812_345, .{ 0xa4, 0xf9 }, &id_buf);
+    try std.testing.expectEqualStrings("20261118_153012_345_a4f9", id);
 }

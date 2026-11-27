@@ -75,6 +75,15 @@ pub fn release(registry: *InstrumentRegistry, resources: []const []const u8) voi
     registry.releaseLocked(resources);
 }
 
+/// Returns a copy (allocated in `arena`) of the owner holding `canonical`,
+/// or null when the resource is free.
+pub fn ownerOf(registry: *InstrumentRegistry, arena: std.mem.Allocator, canonical: []const u8) !?[]const u8 {
+    registry.mutex.lockUncancelable(registry.io);
+    defer registry.mutex.unlock(registry.io);
+    const owner = registry.owners.get(canonical) orelse return null;
+    return try arena.dupe(u8, owner);
+}
+
 fn releaseLocked(registry: *InstrumentRegistry, resources: []const []const u8) void {
     for (resources) |resource| {
         const entry = registry.owners.fetchRemove(resource) orelse continue;

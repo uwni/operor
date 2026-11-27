@@ -37,6 +37,7 @@ export function logLines(event: Event, texts: Texts): LogLine[] {
       const total = event.data.expected_iterations;
       const lines = [total === null ? line("plan_unbounded") : line("plan", { total })];
       if (event.data.data_file != null) lines.push(line("plan_data_file", { path: event.data.data_file }));
+      if (event.data.database_table != null) lines.push(line("plan_database_table", { table: event.data.database_table }));
       return lines;
     }
     case "task":
@@ -84,6 +85,9 @@ function warningLines(warning: Warning, line: Line): LogLine[] {
       return [line(warning.kind, warning), line("buffer_hint")];
     case "frame_buffer_full":
     case "dropped_events":
+    case "database_unreachable":
+    case "database_reachable":
+    case "database_buffer_full":
       return [line(warning.kind, warning)];
     default:
       return unknownEvent(warning);
@@ -96,6 +100,8 @@ function setupErrorLine(setupError: SetupError, line: Line, texts: Texts): LogLi
     case "instrument_in_use":
     case "data_file_exists":
     case "data_file":
+    case "database_not_configured":
+    case "database":
       return line(setupError.kind, setupError);
     case "visa_library":
       if (setupError.symbol !== null) return line("visa_symbol_missing", setupError);
@@ -111,6 +117,7 @@ function setupErrorLine(setupError: SetupError, line: Line, texts: Texts): LogLi
 function runErrorLine(runError: RunError, line: Line): LogLine {
   switch (runError.kind) {
     case "file_sink_write_failed":
+    case "database_write_failed":
       return line(runError.kind, runError);
     case "teardown_step_failed":
     case "teardown_timed_out":

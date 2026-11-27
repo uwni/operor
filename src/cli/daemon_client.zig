@@ -7,6 +7,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const operor = @import("operor");
 const protocol = @import("protocol");
+const Context = @import("Context.zig");
 const args_mod = @import("args.zig");
 
 const api = protocol.api;
@@ -26,8 +27,10 @@ pub const Location = struct {
     socket_path: []u8,
 
     /// Problems are printed, followed by `error.Diagnosed`.
-    pub fn init(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map) !Location {
-        const runtime_dir = paths.runtimeDir(io, gpa, environ) catch |err| switch (err) {
+    pub fn init(ctx: *const Context) !Location {
+        const gpa = ctx.allocator;
+        const io = ctx.io;
+        const runtime_dir = paths.runtimeDir(io, gpa, ctx.environ, ctx.config()) catch |err| switch (err) {
             error.RelativePath => return printError(io, paths.relative_path_message, .{paths.runtime_dir_env}),
             else => |e| return e,
         };
@@ -48,11 +51,13 @@ pub const Location = struct {
 /// Connects to operord and says hello. When operord is not running, starts
 /// it where `operor` does that (`starts_daemon`), and otherwise says how to
 /// get it started. Problems are printed, followed by `error.Diagnosed`.
-pub fn connect(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map) !protocol.Client {
-    const location: Location = try .init(gpa, io, environ);
+pub fn connect(ctx: *const Context) !protocol.Client {
+    const gpa = ctx.allocator;
+    const io = ctx.io;
+    const location: Location = try .init(ctx);
     defer location.deinit(gpa);
     var client = connectExisting(gpa, io, location) catch |err| switch (err) {
-        error.NotRunning => if (starts_daemon) try start(gpa, io, environ, location) else return notRunning(io),
+        error.NotRunning => if (starts_daemon) try start(ctx, location) else return notRunning(io),
         else => |e| return e,
     };
     errdefer client.deinit();
@@ -107,12 +112,12 @@ pub fn openSocket(io: std.Io, location: Location) !std.Io.net.Stream {
 /// (`starts_daemon`). Elsewhere fails with `error.NotRunning` without
 /// printing anything, so that a caller that connects again and again does
 /// not repeat itself.
-pub fn openSocketStarting(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, location: Location) !std.Io.net.Stream {
-    return openSocket(io, location) catch |err| switch (err) {
+pub fn openSocketStarting(ctx: *const Context, location: Location) !std.Io.net.Stream {
+    return openSocket(ctx.io, location) catch |err| switch (err) {
         error.NotRunning => {
             if (!starts_daemon) return err;
-            try launch(gpa, io);
-            return waitForSocket(gpa, io, environ, location);
+            try launch(ctx);
+            return waitForSocket(ctx, location);
         },
         else => |e| return e,
     };
@@ -134,22 +139,24 @@ pub fn notRunning(io: std.Io) error{Diagnosed} {
 
 /// Starts operord and connects to it once it accepts connections; only
 /// where `starts_daemon`. Problems are printed, followed by `error.Diagnosed`.
-pub fn start(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, location: Location) !protocol.Client {
-    try launch(gpa, io);
-    return connectStarting(gpa, io, environ, location);
+pub fn start(ctx: *const Context, location: Location) !protocol.Client {
+    try launch(ctx);
+    return connectStarting(ctx, location);
 }
 
 /// Connects to an operord that is starting, or to a service manager that
 /// starts to listen for it, once its socket accepts connections. Problems
 /// are printed, followed by `error.Diagnosed`.
-pub fn connectStarting(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, location: Location) !protocol.Client {
-    return protocol.Client.init(io, gpa, try waitForSocket(gpa, io, environ, location));
+pub fn connectStarting(ctx: *const Context, location: Location) !protocol.Client {
+    return protocol.Client.init(ctx.io, ctx.allocator, try waitForSocket(ctx, location));
 }
 
 /// Connects to operord's socket once it accepts connections, waiting a
 /// little for an operord that is starting. Problems are printed, followed by
 /// `error.Diagnosed`.
-fn waitForSocket(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, location: Location) !std.Io.net.Stream {
+fn waitForSocket(ctx: *const Context, location: Location) !std.Io.net.Stream {
+    const gpa = ctx.allocator;
+    const io = ctx.io;
     // Another client may be starting operord at the same time; then that one
     // keeps running and this one exits, and either way the socket appears.
     var waited_ms: i64 = 0;
@@ -164,7 +171,7 @@ fn waitForSocket(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process
         waited_ms += delay_ms;
         delay_ms = @min(delay_ms * 2, 200);
     }
-    const log_dir = paths.logDir(io, gpa, environ) catch
+    const log_dir = paths.logDir(io, gpa, ctx.environ, ctx.config()) catch
         return printError(io, "{s} did not start within {d} s. Run '{s}' in a terminal to see why.", .{ daemon_name, start_timeout_ms / 1000, daemon_name });
     defer gpa.free(log_dir);
     return printError(io, "{s} did not start within {d} s. Run '{s}' in a terminal to see why, or look at its log {s}{c}{s}.", .{
@@ -184,14 +191,30 @@ const idle_timeout_arg = std.fmt.comptimePrint("{d}", .{operor.daemon.Server.def
 /// Starts the operord installed with this operor: without a console window,
 /// so that it does not share this one, and in its own directory, so that it
 /// does not keep this process's working directory in use.
-fn launch(gpa: std.mem.Allocator, io: std.Io) !void {
+fn launch(ctx: *const Context) !void {
+    const gpa = ctx.allocator;
+    const io = ctx.io;
     const exe_dir = try std.process.executableDirPathAlloc(io, gpa);
     defer gpa.free(exe_dir);
     const program = try std.fs.path.join(gpa, &.{ exe_dir, daemon_name ++ comptime builtin.target.exeFileExt() });
     defer gpa.free(program);
+    var argv_buf: [5][]const u8 = undefined;
+    var argc: usize = 0;
+    argv_buf[argc] = program;
+    argc += 1;
+    if (ctx.settings.given) if (ctx.settings.path) |cfg_path| {
+        argv_buf[argc] = "--config";
+        argv_buf[argc + 1] = cfg_path;
+        argc += 2;
+    };
+    if (ctx.config().operord.idle_timeout == null) {
+        argv_buf[argc] = "--idle-timeout";
+        argv_buf[argc + 1] = idle_timeout_arg;
+        argc += 2;
+    }
     // operord outlives this process, so nobody waits for it.
     _ = std.process.spawn(io, .{
-        .argv = &.{ program, "--idle-timeout", idle_timeout_arg },
+        .argv = argv_buf[0..argc],
         .cwd = .{ .path = exe_dir },
         .stdin = .ignore,
         .stdout = .ignore,

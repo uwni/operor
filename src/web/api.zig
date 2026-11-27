@@ -93,6 +93,8 @@ pub const Info = struct {
     message_levels: messages.Record(messages.RunMessageKey, messages.LineLevel),
     /// What instrument errors mean, by error name (`InstrumentSession.error_descriptions`).
     instrument_errors: messages.StringMap,
+    /// Optional default adapter directory from `config.toml`, if configured.
+    adapter_dir: ?[]const u8 = null,
 };
 
 /// How the web UI identifies itself in `hello` to operord.

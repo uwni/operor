@@ -1,8 +1,8 @@
 [
   {
-    "event": { "type": "plan", "data": { "expected_iterations": 3, "data_file": "/data/sweep-1.csv" } },
-    "lines": ["[PLAN] Expected iterations: 3", "[PLAN] Data file: /data/sweep-1.csv"],
-    "levels": ["info", "info"]
+    "event": { "type": "plan", "data": { "expected_iterations": 3, "data_file": "/data/sweep-1.csv", "database_table": "runs.r_20261127_032055_123_a4f9" } },
+    "lines": ["[PLAN] Expected iterations: 3", "[PLAN] Data file: /data/sweep-1.csv", "[PLAN] Database table: runs.r_20261127_032055_123_a4f9"],
+    "levels": ["info", "info", "info"]
   },
   {
     "event": { "type": "plan", "data": { "expected_iterations": null, "data_file": null } },
@@ -24,6 +24,9 @@
   },
   { "event": { "type": "warning", "data": { "kind": "frame_buffer_full" } }, "lines": ["[WARN] frame buffer overflow; stopping run"], "levels": ["warning"] },
   { "event": { "type": "warning", "data": { "kind": "dropped_events", "count": 7 } }, "lines": ["[WARN] dropped log messages: 7"], "levels": ["warning"] },
+  { "event": { "type": "warning", "data": { "kind": "database_unreachable", "err": "ConnectionRefused" } }, "lines": ["[WARN] database unreachable (ConnectionRefused); buffering frames until it returns"], "levels": ["warning"] },
+  { "event": { "type": "warning", "data": { "kind": "database_reachable" } }, "lines": ["[INFO] database reachable again; writing buffered frames"], "levels": ["info"] },
+  { "event": { "type": "warning", "data": { "kind": "database_buffer_full" } }, "lines": ["[WARN] database buffer full; stopping run"], "levels": ["warning"] },
   {
     "event": { "type": "setup_error", "data": { "kind": "adapter_dir", "path": "/a", "err": "FileNotFound" } },
     "lines": ["error: cannot open adapter directory '/a': FileNotFound"],
@@ -67,6 +70,16 @@
   {
     "event": { "type": "setup_error", "data": { "kind": "data_file", "path": "/data/s.csv", "err": "AccessDenied" } },
     "lines": ["error: cannot create data file '/data/s.csv': AccessDenied"],
+    "levels": ["error"]
+  },
+  {
+    "event": { "type": "setup_error", "data": { "kind": "database_not_configured" } },
+    "lines": ["error: this recipe writes to a database, but [database] is not set in the settings file"],
+    "levels": ["error"]
+  },
+  {
+    "event": { "type": "setup_error", "data": { "kind": "database", "server": "db.lab:5432/measurements", "err": "ConnectionRefused" } },
+    "lines": ["error: cannot use database db.lab:5432/measurements: ConnectionRefused"],
     "levels": ["error"]
   },
   {
@@ -227,6 +240,7 @@
     "levels": ["error"]
   },
   { "event": { "type": "run_error", "data": { "kind": "file_sink_write_failed", "err": "NoSpaceLeft" } }, "lines": ["[ERROR] file sink write failed: NoSpaceLeft"], "levels": ["error"] },
+  { "event": { "type": "run_error", "data": { "kind": "database_write_failed", "err": "ConnectionResetByPeer", "frames": 42 } }, "lines": ["[ERROR] database write failed (42 frames not written): ConnectionResetByPeer"], "levels": ["error"] },
   { "event": { "type": "run_error", "data": { "kind": "teardown_step_failed", "step": 0, "err": "Timeout" } }, "lines": ["[ERROR] teardown step 1 failed: Timeout"], "levels": ["error"] },
   {
     "event": { "type": "run_error", "data": { "kind": "teardown_timed_out", "step": 2, "limit_s": 20 } },

@@ -50,7 +50,7 @@ test "a run names its data file after its ID and the recipe, and creates its dir
     defer workspace.deinit();
     const paths = try writeRecipe(&workspace, "data/{recipe}/{run}.csv");
     defer paths.deinit(gpa);
-    var env: Env = .init(gpa, std.testing.io, .{ .functions = &visa.fake.vtable });
+    var env: Env = try .init(gpa, std.testing.io, .{ .visa = .{ .functions = &visa.fake.vtable } });
     defer env.deinit();
     var recording: RecordingSink = .{ .allocator = gpa };
     defer recording.deinit();
@@ -79,7 +79,7 @@ test "a run without an ID names its data file after the time it is prepared" {
     defer workspace.deinit();
     const paths = try writeRecipe(&workspace, "{recipe}-{run}.csv");
     defer paths.deinit(gpa);
-    var env: Env = .init(gpa, std.testing.io, .{ .functions = &visa.fake.vtable });
+    var env: Env = try .init(gpa, std.testing.io, .{ .visa = .{ .functions = &visa.fake.vtable } });
     defer env.deinit();
     var recording: RecordingSink = .{ .allocator = gpa };
     defer recording.deinit();
@@ -87,11 +87,13 @@ test "a run without an ID names its data file after the time it is prepared" {
     const run = try Run.init(gpa, &env, .{ .adapter_dir = paths.adapter_dir, .recipe_path = paths.recipe_path, .dry_run = false }, recording.sink());
     defer run.deinit();
 
-    // As in "sweep-20261125-093000.csv".
+    // As in "sweep-20261127_032055_123_a4f9.csv".
     const name = std.fs.path.basename(recording.events.items[0].plan.data_file.?);
     try std.testing.expect(std.mem.startsWith(u8, name, "sweep-20"));
-    try std.testing.expectEqual(@as(usize, "sweep-YYYYMMDD-HHMMSS.csv".len), name.len);
-    try std.testing.expectEqual(@as(u8, '-'), name["sweep-YYYYMMDD".len]);
+    try std.testing.expectEqual(@as(usize, "sweep-YYYYMMDD_HHMMSS_mmm_xxxx.csv".len), name.len);
+    try std.testing.expectEqual(@as(u8, '_'), name["sweep-YYYYMMDD".len]);
+    try std.testing.expectEqual(@as(u8, '_'), name["sweep-YYYYMMDD_HHMMSS".len]);
+    try std.testing.expectEqual(@as(u8, '_'), name["sweep-YYYYMMDD_HHMMSS_mmm".len]);
     const relative = try std.fs.path.join(gpa, &.{ "recipes", name });
     defer gpa.free(relative);
     const data = try workspace.readFileAlloc(gpa, relative, 1024);
@@ -103,7 +105,7 @@ test "a run does not start when its data file exists or cannot be created" {
     const gpa = std.testing.allocator;
     var workspace: testing.TestWorkspace = .init(gpa);
     defer workspace.deinit();
-    var env: Env = .init(gpa, std.testing.io, .{ .functions = &visa.fake.vtable });
+    var env: Env = try .init(gpa, std.testing.io, .{ .visa = .{ .functions = &visa.fake.vtable } });
     defer env.deinit();
 
     {
@@ -138,7 +140,7 @@ test "a dry run writes no data file" {
     defer workspace.deinit();
     const paths = try writeRecipe(&workspace, "data/samples.csv");
     defer paths.deinit(gpa);
-    var env: Env = .init(gpa, std.testing.io, .{ .library = null });
+    var env: Env = try .init(gpa, std.testing.io, .{ .visa = .{ .library = null } });
     defer env.deinit();
     var recording: RecordingSink = .{ .allocator = gpa };
     defer recording.deinit();

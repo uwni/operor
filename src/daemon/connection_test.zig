@@ -262,3 +262,55 @@ test "a client describes the adapters and checks a recipe it has not saved" {
     try std.testing.expectEqualStrings("missing", partial.steps[1].reads[0].variable);
     try std.testing.expectEqualStrings("v", partial.steps[1].assigns[0].variable);
 }
+
+test "ownership guard restricts cancel and remove to owner or admin" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var t: TestServer = undefined;
+    try t.init();
+    defer t.deinit();
+    try t.start(null);
+    defer t.stop() catch |err| std.debug.panic("server failed: {s}", .{@errorName(err)});
+    try t.workspace.makePath("adapters");
+    try t.workspace.writeFile("recipes/forever.yaml",
+        \\instruments: {}
+        \\pipeline:
+        \\  record: all
+        \\tasks:
+        \\  - name: forever
+        \\    while: true
+        \\    steps:
+        \\      - sleep_ms: 1
+    );
+
+    var alice = try t.connectAs("alice", .user);
+    defer alice.deinit();
+    var bob = try t.connectAs("bob", .user);
+    defer bob.deinit();
+    var admin = try t.connectAs("carol", .admin);
+    defer admin.deinit();
+
+    const run_id = (try alice.call(arena, .@"run.start", .{
+        .adapter_dir = try t.path(arena, "adapters"),
+        .recipe = try t.path(arena, "recipes/forever.yaml"),
+        .dry_run = true,
+        .note = "alice sweep",
+    })).result.run;
+
+    const got = (try bob.call(arena, .@"run.get", .{ .run = run_id })).result;
+    try std.testing.expectEqualStrings("alice", got.run.owner.?);
+    try std.testing.expectEqualStrings("alice sweep", got.run.note.?);
+
+    // Non-owner user cannot cancel or remove Alice's run.
+    try std.testing.expectEqual(protocol.rpc.Code.permission_denied, (try bob.call(arena, .@"run.cancel", .{ .run = run_id })).failure.code);
+    try std.testing.expectEqual(protocol.rpc.Code.permission_denied, (try bob.call(arena, .@"run.remove", .{ .run = run_id })).failure.code);
+
+    // Owner can cancel; admin can remove.
+    _ = (try alice.call(arena, .@"run.cancel", .{ .run = run_id })).result;
+    _ = (try alice.call(arena, .@"run.subscribe", .{ .run = run_id })).result;
+    _ = try collectEvents(&alice, arena);
+    try std.testing.expectEqual(protocol.rpc.Code.permission_denied, (try bob.call(arena, .@"run.remove", .{ .run = run_id })).failure.code);
+    _ = (try admin.call(arena, .@"run.remove", .{ .run = run_id })).result;
+}

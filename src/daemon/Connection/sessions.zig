@@ -35,7 +35,10 @@ pub fn openSession(conn: *Connection, arena: std.mem.Allocator, params: api.sess
     };
 
     const id = server.next_session.fetchAdd(1, .monotonic);
-    const owner = try arena.print(session_name, .{ id, conn.client.? });
+    const owner = if (conn.owner) |user|
+        try arena.print(session_name ++ " by {s}", .{ id, conn.client.?, user })
+    else
+        try arena.print(session_name, .{ id, conn.client.? });
     try conn.sessions.ensureUnusedCapacity(server.gpa, 1);
     var conflict: InstrumentRegistry.Conflict = undefined;
     const session = InstrumentSession.open(server.gpa, resource_manager, &server.env.registry, params.resource, owner, adapter, arena, &conflict) catch |err| return .{ .failure = .{
@@ -49,7 +52,11 @@ pub fn openSession(conn: *Connection, arena: std.mem.Allocator, params: api.sess
     adapter = null;
     conn.sessions.putAssumeCapacityNoClobber(id, session);
     std.log.info("{s} opened {s}", .{ owner, params.resource });
-    return .{ .result = .{ .session = id, .canonical = try arena.dupe(u8, session.claim) } };
+    return .{ .result = .{
+        .session = id,
+        .canonical = try arena.dupe(u8, session.claim),
+        .owner = if (conn.owner) |user| try arena.dupe(u8, user) else null,
+    } };
 }
 
 pub fn closeSession(conn: *Connection, arena: std.mem.Allocator, params: api.SessionRef) !api.Reply(.@"session.close") {

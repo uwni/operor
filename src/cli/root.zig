@@ -1,5 +1,7 @@
 const std = @import("std");
 const clap = @import("clap");
+const settings_mod = @import("settings");
+const Context = @import("Context.zig");
 const args_mod = @import("args.zig");
 const repl = @import("repl.zig");
 const run = @import("run.zig");
@@ -71,17 +73,27 @@ fn dispatch(
         return error.UnknownCommand;
     };
 
+    var settings_arena: std.heap.ArenaAllocator = .init(allocator);
+    defer settings_arena.deinit();
+    const loaded = try settings_mod.load(settings_arena.allocator(), io, environ, res.args.config);
+    const ctx: Context = .{
+        .allocator = allocator,
+        .io = io,
+        .environ = environ,
+        .settings = loaded,
+    };
+
     cli_diag.subcommand = command;
     switch (command) {
-        .run => try run.handle(allocator, io, &iter),
-        .repl => try repl.handle(allocator, io, environ, &iter),
-        .submit => try submit.handle(allocator, io, environ, &iter),
-        .ps => try ps.handle(allocator, io, environ, &iter),
-        .attach => try attach.handle(allocator, io, environ, &iter),
-        .stop => try stop.handle(allocator, io, environ, &iter),
-        .rm => try rm.handle(allocator, io, environ, &iter),
-        .daemon => try daemon.handle(allocator, io, environ, &iter, cli_diag),
-        .web => try web.handle(allocator, io, environ, &iter),
+        .run => try run.handle(&ctx, &iter),
+        .repl => try repl.handle(&ctx, &iter),
+        .submit => try submit.handle(&ctx, &iter),
+        .ps => try ps.handle(&ctx, &iter),
+        .attach => try attach.handle(&ctx, &iter),
+        .stop => try stop.handle(&ctx, &iter),
+        .rm => try rm.handle(&ctx, &iter),
+        .daemon => try daemon.handle(&ctx, &iter, cli_diag),
+        .web => try web.handle(&ctx, &iter),
     }
 }
 

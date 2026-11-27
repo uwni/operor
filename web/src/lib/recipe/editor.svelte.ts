@@ -113,7 +113,7 @@ export class RecipeEditor {
   async findAdapters(preferred: string | null): Promise<void> {
     const recipeDir = dirName(this.path);
     const lastRun = app.runs.filter((run) => run.recipe === this.path).at(-1);
-    const candidates = [preferred, remembered(this.path), lastRun?.adapter_dir ?? null, joinPath(recipeDir, "adapters"), joinPath(dirName(recipeDir), "adapters"), app.info ? joinPath(app.info.cwd, "adapters") : null];
+    const candidates = [preferred, remembered(this.path), lastRun?.adapter_dir ?? null, app.info?.adapter_dir ?? null, joinPath(recipeDir, "adapters"), joinPath(dirName(recipeDir), "adapters"), app.info ? joinPath(app.info.cwd, "adapters") : null];
     for (const dir of new Set(candidates)) {
       if (dir !== null && (await this.useAdapters(dir, false))) return;
     }

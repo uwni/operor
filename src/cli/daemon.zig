@@ -4,6 +4,7 @@
 const std = @import("std");
 const clap = @import("clap");
 const protocol = @import("protocol");
+const Context = @import("Context.zig");
 const args_mod = @import("args.zig");
 const daemon_client = @import("daemon_client.zig");
 const service = @import("service.zig");
@@ -36,12 +37,12 @@ const help_params = clap.parseParamsComptime(
 );
 
 pub fn handle(
-    gpa: std.mem.Allocator,
-    io: std.Io,
-    environ: *const std.process.Environ.Map,
+    ctx: *const Context,
     iter: *std.process.Args.Iterator,
     cli_diag: *args_mod.CliDiagnostic,
 ) !void {
+    const gpa = ctx.allocator;
+    const io = ctx.io;
     var diag: clap.Diagnostic = .{};
     var res = clap.parseEx(clap.Help, &params, parsers, iter, .{
         .allocator = gpa,
@@ -63,23 +64,25 @@ pub fn handle(
         return error.UnknownCommand;
     };
     switch (subcommand) {
-        .start => try start(gpa, io, environ, iter),
-        .stop => try stop(gpa, io, environ, iter),
-        .status => try status(gpa, io, environ, iter),
-        .install => if (!try parseHelp(gpa, io, iter, "install")) try service.install(gpa, io, environ),
-        .uninstall => if (!try parseHelp(gpa, io, iter, "uninstall")) try service.uninstall(gpa, io, environ),
+        .start => try start(ctx, iter),
+        .stop => try stop(ctx, iter),
+        .status => try status(ctx, iter),
+        .install => if (!try parseHelp(gpa, io, iter, "install")) try service.install(ctx),
+        .uninstall => if (!try parseHelp(gpa, io, iter, "uninstall")) try service.uninstall(ctx),
     }
 }
 
-fn start(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, iter: *std.process.Args.Iterator) !void {
+fn start(ctx: *const Context, iter: *std.process.Args.Iterator) !void {
+    const gpa = ctx.allocator;
+    const io = ctx.io;
     if (try parseHelp(gpa, io, iter, "start")) return;
-    const location: daemon_client.Location = try .init(gpa, io, environ);
+    const location: daemon_client.Location = try .init(ctx);
     defer location.deinit(gpa);
 
     // Where the service manager starts operord, connecting is enough.
     var client = daemon_client.connectExisting(gpa, io, location) catch |err| switch (err) {
         error.NotRunning => if (daemon_client.starts_daemon)
-            try daemon_client.start(gpa, io, environ, location)
+            try daemon_client.start(ctx, location)
         else
             return daemon_client.notRunning(io),
         else => |e| return e,
@@ -91,7 +94,9 @@ fn start(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ
     try printOut(io, "{s} is running (pid {d})\n", .{ daemon_name, info.pid });
 }
 
-fn stop(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, iter: *std.process.Args.Iterator) !void {
+fn stop(ctx: *const Context, iter: *std.process.Args.Iterator) !void {
+    const gpa = ctx.allocator;
+    const io = ctx.io;
     var diag: clap.Diagnostic = .{};
     var res = clap.parseEx(clap.Help, &stop_params, clap.parsers.default, iter, .{
         .allocator = gpa,
@@ -106,7 +111,7 @@ fn stop(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.
         return;
     }
 
-    const location: daemon_client.Location = try .init(gpa, io, environ);
+    const location: daemon_client.Location = try .init(ctx);
     defer location.deinit(gpa);
     var managed = false;
     {
@@ -138,9 +143,11 @@ fn stop(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.
     }
 }
 
-fn status(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, iter: *std.process.Args.Iterator) !void {
+fn status(ctx: *const Context, iter: *std.process.Args.Iterator) !void {
+    const gpa = ctx.allocator;
+    const io = ctx.io;
     if (try parseHelp(gpa, io, iter, "status")) return;
-    const location: daemon_client.Location = try .init(gpa, io, environ);
+    const location: daemon_client.Location = try .init(ctx);
     defer location.deinit(gpa);
     var client = daemon_client.connectExisting(gpa, io, location) catch |err| switch (err) {
         error.NotRunning => {
@@ -165,6 +172,8 @@ fn status(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Enviro
     try w.print("  socket:        {s}\n", .{location.socket_path});
     if (info.managed) try w.print("  started by:    the service manager, when a client connected\n", .{});
     if (info.log_file.len > 0) try w.print("  log:           {s}\n", .{info.log_file});
+    if (info.settings_file.len > 0) try w.print("  settings:      {s}\n", .{info.settings_file});
+    if (info.database) |db| try w.print("  database:      {s}\n", .{db});
     if (info.protocol != api.version or !std.mem.eql(u8, info.version, args_mod.version)) {
         try w.print("This {s} is {s} (protocol {d}). Stop {s} with '{s} daemon stop' to use the same version.\n", .{
             args_mod.exe_name,

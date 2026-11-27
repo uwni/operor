@@ -10,6 +10,7 @@ const builtin = @import("builtin");
 const known_folders = @import("known_folders");
 const protocol = @import("protocol");
 const operor = @import("operor");
+const Context = @import("Context.zig");
 const args_mod = @import("args.zig");
 const daemon_client = @import("daemon_client.zig");
 
@@ -20,6 +21,8 @@ const daemon_name = args_mod.daemon_exe_name;
 pub const Definition = struct {
     /// The operord executable.
     program: []const u8,
+    /// Optional settings file passed via `--config`.
+    config_path: ?[]const u8 = null,
     /// The socket clients connect to.
     socket_path: []const u8,
     /// Environment variables that operord must see as the clients do.
@@ -68,6 +71,10 @@ pub const systemd = struct {
             \\ExecStart=
         );
         try writeQuoted(w, &.{definition.program});
+        if (definition.config_path) |cfg_path| {
+            try w.writeAll(" --config ");
+            try writeQuoted(w, &.{cfg_path});
+        }
         try w.writeByte('\n');
         for (definition.environment) |variable| {
             try w.writeAll("Environment=");
@@ -122,8 +129,13 @@ pub const launchd = struct {
             \\    <string>
         );
         try writeXmlText(w, definition.program);
+        try w.writeAll("</string>\n");
+        if (definition.config_path) |cfg_path| {
+            try w.writeAll("    <string>--config</string>\n    <string>");
+            try writeXmlText(w, cfg_path);
+            try w.writeAll("</string>\n");
+        }
         try w.writeAll(
-            \\</string>
             \\  </array>
             \\  <key>Sockets</key>
             \\  <dict>
@@ -178,18 +190,22 @@ pub const launchd = struct {
 /// Writes the service definition for the operord next to this operor and
 /// has the service manager listen on operord's socket. Problems are printed,
 /// followed by `error.Diagnosed`.
-pub fn install(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map) !void {
+pub fn install(ctx: *const Context) !void {
+    const gpa = ctx.allocator;
+    const io = ctx.io;
+    const environ = ctx.environ;
     if (builtin.os.tag != .linux and builtin.os.tag != .macos) return notNeeded(io);
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const location: daemon_client.Location = try .init(gpa, io, environ);
+    const location: daemon_client.Location = try .init(ctx);
     defer location.deinit(gpa);
-    if (builtin.os.tag == .linux and environ.get(paths.runtime_dir_env) == null and environ.get("XDG_RUNTIME_DIR") == null)
+    if (builtin.os.tag == .linux and ctx.config().runtime_dir == null and environ.get(paths.runtime_dir_env) == null and environ.get("XDG_RUNTIME_DIR") == null)
         return daemon_client.printError(io, "XDG_RUNTIME_DIR is not set; run this in your login session", .{});
     const definition: Definition = .{
         .program = try installedDaemon(arena, io),
+        .config_path = if (ctx.settings.given) ctx.settings.path else null,
         .socket_path = location.socket_path,
         .environment = try environment(arena, environ),
     };
@@ -226,14 +242,16 @@ pub fn install(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.E
         },
         else => unreachable,
     }
-    try checkStarts(gpa, io, environ, location);
+    try checkStarts(ctx, location);
 }
 
 /// Connects once, which makes the service manager start operord, so that a
 /// broken definition shows now. launchd sets up the socket after `launchctl`
 /// has returned, so the connection may have to wait for it.
-fn checkStarts(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, location: daemon_client.Location) !void {
-    var client = try daemon_client.connectStarting(gpa, io, environ, location);
+fn checkStarts(ctx: *const Context, location: daemon_client.Location) !void {
+    const gpa = ctx.allocator;
+    const io = ctx.io;
+    var client = try daemon_client.connectStarting(ctx, location);
     defer client.deinit();
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -245,13 +263,16 @@ fn checkStarts(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.E
 
 /// Removes the service definition, after stopping operord. Problems are
 /// printed, followed by `error.Diagnosed`.
-pub fn uninstall(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map) !void {
+pub fn uninstall(ctx: *const Context) !void {
+    const gpa = ctx.allocator;
+    const io = ctx.io;
+    const environ = ctx.environ;
     if (builtin.os.tag != .linux and builtin.os.tag != .macos) return notNeeded(io);
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const location: daemon_client.Location = try .init(gpa, io, environ);
+    const location: daemon_client.Location = try .init(ctx);
     defer location.deinit(gpa);
     try stopRunning(gpa, io, location);
     unload(gpa, io);
@@ -385,6 +406,7 @@ test "systemd units quote paths and escape specifiers" {
     defer out.deinit();
     const definition: Definition = .{
         .program = "/opt/my tools/operord",
+        .config_path = "/etc/operor lab/config.toml",
         .socket_path = "/run/user/1000/operor/operord.sock",
         .environment = &.{.{ .name = "OPEROR_STATE_DIR", .value = "/data/100%" }},
     };
@@ -392,7 +414,7 @@ test "systemd units quote paths and escape specifiers" {
     try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "\nListenStream=/run/user/1000/operor/operord.sock\nSocketMode=0600\n"));
     out.clearRetainingCapacity();
     try systemd.writeServiceUnit(&out.writer, definition);
-    try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "\nExecStart=\"/opt/my tools/operord\"\n"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "\nExecStart=\"/opt/my tools/operord\" --config \"/etc/operor lab/config.toml\"\n"));
     try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "\nEnvironment=\"OPEROR_STATE_DIR=/data/100%%\"\n"));
     try std.testing.expect(std.mem.containsAtLeast(u8, out.written(), 1, "\nRequires=operord.socket\n"));
 }
@@ -402,11 +424,13 @@ test "launch agents name the socket operord takes over" {
     defer out.deinit();
     try launchd.writePropertyList(&out.writer, .{
         .program = "/Users/a&b/bin/operord",
+        .config_path = "/Users/a&b/config.toml",
         .socket_path = "/Users/a&b/Library/Application Support/operor/operord.sock",
         .environment = &.{},
     });
     const text = out.written();
     try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, "<string>/Users/a&amp;b/bin/operord</string>"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, "<string>--config</string>\n    <string>/Users/a&amp;b/config.toml</string>"));
     try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, "<key>Listeners</key>"));
     try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, "<string>/Users/a&amp;b/Library/Application Support/operor/operord.sock</string>"));
     try std.testing.expect(!std.mem.containsAtLeast(u8, text, 1, "EnvironmentVariables"));

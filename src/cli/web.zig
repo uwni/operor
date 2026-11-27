@@ -6,6 +6,7 @@ const builtin = @import("builtin");
 const clap = @import("clap");
 const operor = @import("operor");
 const web_assets = @import("web_assets");
+const Context = @import("Context.zig");
 const args_mod = @import("args.zig");
 const daemon_client = @import("daemon_client.zig");
 const browser = @import("browser.zig");
@@ -23,7 +24,9 @@ const params = clap.parseParamsComptime(
     \\
 );
 
-pub fn handle(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, iter: *std.process.Args.Iterator) !void {
+pub fn handle(ctx: *const Context, iter: *std.process.Args.Iterator) !void {
+    const gpa = ctx.allocator;
+    const io = ctx.io;
     var diag: clap.Diagnostic = .{};
     var res = clap.parseEx(clap.Help, &params, parsers, iter, .{
         .allocator = gpa,
@@ -41,44 +44,59 @@ pub fn handle(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.En
 
     // Says why, the way the other commands do, when operord cannot be reached.
     {
-        var client = try daemon_client.connect(gpa, io, environ);
+        var client = try daemon_client.connect(ctx);
         client.deinit();
     }
     var connector: Connector = .{
-        .gpa = gpa,
-        .io = io,
-        .environ = environ,
-        .location = try .init(gpa, io, environ),
+        .ctx = ctx,
+        .location = try .init(ctx),
     };
     defer connector.location.deinit(gpa);
 
-    const cwd = try std.process.currentPathAlloc(io, gpa);
+    const cwd = if (ctx.config().recipe_dir) |dir|
+        try gpa.dupe(u8, dir)
+    else
+        try std.process.currentPathAlloc(io, gpa);
     defer gpa.free(cwd);
+    const web_cfg = ctx.config().web;
     var gateway: Gateway = undefined;
     try gateway.init(gpa, io, .{
-        .port = res.args.port orelse 0,
+        .port = res.args.port orelse web_cfg.port orelse 0,
         .assets = &web_assets.assets,
         .operord = .{ .context = &connector, .connectFn = Connector.connect },
         .exe_name = args_mod.exe_name,
         .daemon_exe_name = args_mod.daemon_exe_name,
         .version = args_mod.version,
         .cwd = cwd,
+        .adapter_dir = ctx.config().adapter_dir,
+        .users = web_cfg.users,
+        .trusted_user_header = web_cfg.trusted_user_header,
     });
     defer gateway.deinit();
 
-    const address = try gateway.url(gpa);
+    const address = if (gateway.isMultiUser()) try gateway.baseUrl(gpa) else try gateway.url(gpa);
     defer gpa.free(address);
     var stdout_buffer: [512]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(io, &stdout_buffer);
     if (!web_assets.complete) {
         try stdout.interface.print(operor.tty.warning_prefix ++ "this {s} was built without the web UI (-Dweb=false); the page only says so.\n", .{args_mod.exe_name});
     }
-    try stdout.interface.print("{s} web: {s}\nPress Ctrl-C to stop. Runs in {s} keep going.\n", .{ args_mod.exe_name, address, args_mod.daemon_exe_name });
+    try stdout.interface.print("{s} web: {s}\n", .{ args_mod.exe_name, address });
+    if (gateway.isMultiUser()) {
+        if (web_cfg.trusted_user_header) |hdr| {
+            try stdout.interface.print("Authentication: trusted proxy header '{s}'", .{hdr});
+            if (web_cfg.users.len > 0) try stdout.interface.print(" + {d} configured user token(s)", .{web_cfg.users.len});
+            try stdout.interface.writeByte('\n');
+        } else {
+            try stdout.interface.print("Authentication: {d} configured user token(s) (append #token=<token> to the URL)\n", .{web_cfg.users.len});
+        }
+    }
+    try stdout.interface.print("Press Ctrl-C to stop. Runs in {s} keep going.\n", .{args_mod.daemon_exe_name});
     try stdout.interface.flush();
 
     var redirect: ?Redirect = null;
     defer if (redirect) |r| r.remove(gpa, io);
-    if (res.args.@"no-browser" == 0) open: {
+    if (res.args.@"no-browser" == 0 and !gateway.isMultiUser()) open: {
         redirect = Redirect.write(gpa, io, connector.location.runtime_dir, address) catch |err| {
             reportOpenFailure(io, err);
             break :open;
@@ -94,14 +112,12 @@ pub fn handle(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.En
 /// How the gateway reaches operord: through its socket, starting it where
 /// `operor` does that.
 const Connector = struct {
-    gpa: std.mem.Allocator,
-    io: std.Io,
-    environ: *const std.process.Environ.Map,
+    ctx: *const Context,
     location: daemon_client.Location,
 
     fn connect(context: *anyopaque) anyerror!std.Io.net.Stream {
         const connector: *Connector = @ptrCast(@alignCast(context));
-        return daemon_client.openSocketStarting(connector.gpa, connector.io, connector.environ, connector.location);
+        return daemon_client.openSocketStarting(connector.ctx, connector.location);
     }
 };
 

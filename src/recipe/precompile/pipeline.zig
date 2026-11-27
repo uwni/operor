@@ -4,6 +4,7 @@ const diagnostic = @import("../../diagnostic.zig");
 const recipe_ir = @import("../compiled.zig");
 const expr = @import("../../expr.zig");
 const data_file = @import("../data_file.zig");
+const database = @import("../database.zig");
 const slot_map_mod = @import("slot_map.zig");
 
 const SlotMap = slot_map_mod.SlotMap;
@@ -12,6 +13,7 @@ const DiagnosticContext = slot_map_mod.DiagnosticContext;
 pub const PipelineResolution = struct {
     pipeline: recipe_ir.PipelineConfig,
     record_bindings: []const expr.VariableBinding,
+    record_types: []const recipe_ir.ColumnType,
     echo_bindings: []const expr.VariableBinding,
 };
 
@@ -51,6 +53,20 @@ pub fn resolvePipelineConfig(
     const record = try resolveColumnConfig(scratch_alloc, arena, record_cfg, slot_map, diag);
     pipeline.record = .{ .explicit = record.columns };
 
+    const record_types = try resolveColumnTypes(arena, record.bindings, slot_map);
+    if (pipeline.database) |db_cfg| if (db_cfg.isEnabled()) {
+        for (record.columns) |column| {
+            const col_diag = diag.withContext(.{ .variable_name = column });
+            if (database.isFixedColumn(column)) {
+                try col_diag.add(.fatal, null, .{ .database_column_reserved = .{ .column = column } });
+                has_error = true;
+            } else if (column.len > database.max_name_len) {
+                try col_diag.add(.fatal, null, .{ .database_column_too_long = .{ .column = column } });
+                has_error = true;
+            }
+        }
+    };
+
     const echo_bindings: []const expr.VariableBinding = if (pipeline_cfg.echo) |echo_cfg| blk: {
         const echo = try resolveColumnConfig(scratch_alloc, arena, echo_cfg, slot_map, diag);
         pipeline.echo = .{ .explicit = echo.columns };
@@ -61,8 +77,27 @@ pub fn resolvePipelineConfig(
     return .{
         .pipeline = pipeline,
         .record_bindings = record.bindings,
+        .record_types = record_types,
         .echo_bindings = echo_bindings,
     };
+}
+
+fn resolveColumnTypes(
+    arena: std.mem.Allocator,
+    bindings: []const expr.VariableBinding,
+    slot_map: *const SlotMap,
+) ![]const recipe_ir.ColumnType {
+    const types = try arena.alloc(recipe_ir.ColumnType, bindings.len);
+    const initial = slot_map.varInitialValues();
+    for (bindings, types) |binding, *out| {
+        out.* = switch (binding) {
+            .slot => |slot| recipe_ir.ColumnType.fromValue(initial[slot]),
+            .builtin => |b| switch (b) {
+                .iter, .task_idx, .elapsed_ms => .int,
+            },
+        };
+    }
+    return types;
 }
 
 fn resolveAllColumnSources(arena: std.mem.Allocator, slot_map: *const SlotMap) !ColumnResolution {
@@ -123,6 +158,16 @@ pub fn validatePipelineConfig(cfg: *const recipe_ir.PipelineConfig, diag: diagno
     if (cfg.file_path) |path| if (data_file.unknownPlaceholder(path)) |placeholder| {
         try diag.add(.fatal, null, .{ .unknown_file_path_placeholder = .{ .placeholder = placeholder } });
         has_error = true;
+    };
+    if (cfg.database) |db_cfg| if (db_cfg.isEnabled()) {
+        if (db_cfg.schema()) |s| if (!database.isValidSchema(s)) {
+            try diag.add(.fatal, null, .{ .invalid_database_schema = .{ .schema = s } });
+            has_error = true;
+        };
+        if (db_cfg.prefix()) |p| if (!database.isValidPrefix(p)) {
+            try diag.add(.fatal, null, .{ .invalid_database_prefix = .{ .prefix = p } });
+            has_error = true;
+        };
     };
     if (has_error) return error.AnalysisFail;
 }

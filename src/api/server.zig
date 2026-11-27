@@ -22,10 +22,11 @@ pub const ApiServer = struct {
     accept_task: ?std.Io.Future(void) = null,
     connections: std.Io.Group = .init,
 
-    /// Listens on all interfaces at `listen_port`; 0 picks a free port.
+    /// Listens on `host` at `listen_port`; 0 picks a free port.
     pub fn init(
         allocator: std.mem.Allocator,
         io: std.Io,
+        host: []const u8,
         listen_port: u16,
         hub: *Hub,
         columns: []const []const u8,
@@ -33,7 +34,7 @@ pub const ApiServer = struct {
         const self = try allocator.create(ApiServer);
         errdefer allocator.destroy(self);
 
-        const addr = try std.Io.net.IpAddress.parse("0.0.0.0", listen_port);
+        const addr = try std.Io.net.IpAddress.parse(host, listen_port);
         self.* = .{
             .allocator = allocator,
             .io = io,
@@ -276,7 +277,7 @@ test "status reports the latest frame and the server stops with idle connections
     defer hub.destroy();
     try hub.start();
 
-    const server: *ApiServer = try .init(gpa, io, 0, hub, &columns);
+    const server: *ApiServer = try .init(gpa, io, "127.0.0.1", 0, hub, &columns);
     defer server.deinit();
     try server.start();
 
@@ -291,8 +292,8 @@ test "status reports the latest frame and the server stops with idle connections
     defer gpa.free(names);
     try std.testing.expect(std.mem.endsWith(u8, names, "\r\n\r\n[\"voltage\",\"current\"]"));
 
-    const values = try gpa.alloc(?[]u8, 2);
-    values[0] = try gpa.dupe(u8, "1.5");
+    const values = try gpa.alloc(?frame_mod.Value, 2);
+    values[0] = .{ .float = 1.5 };
     values[1] = null;
     var frame: Frame = .{ .values = values };
     defer frame.deinit(gpa);
@@ -320,8 +321,8 @@ test "frames are sent as docs/api.md shows them, without the columns they have n
     const arena = arena_state.allocator();
     const columns = [_][]const u8{ "voltage", "current", "$ITER" };
 
-    var first = [_]?[]u8{ try arena.dupe(u8, "1.230"), null, try arena.dupe(u8, "41") };
-    var second = [_]?[]u8{ null, try arena.dupe(u8, "0.046"), null };
+    var first = [_]?frame_mod.Value{ .{ .string = .borrow("1.230") }, null, .{ .int = 41 } };
+    var second = [_]?frame_mod.Value{ null, .{ .string = .borrow("0.046") }, null };
     const frames = [_]Frame{ .{ .values = &first }, .{ .values = &second } };
     try std.testing.expectEqualStrings(
         "{\"frames\":[{\"fields\":[{\"name\":\"voltage\",\"value\":\"1.230\"},{\"name\":\"$ITER\",\"value\":\"41\"}]}," ++

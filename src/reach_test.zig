@@ -47,6 +47,7 @@ test "every file under src/ with tests is reached from a test root" {
 
     var unreached: std.ArrayList([]const u8) = .empty;
     for (files.keys(), files.values()) |path, file| {
+        if (!test_roots.enable_pg and std.mem.startsWith(u8, path, "store/postgres/")) continue;
         if (file.has_tests and !reached.contains(path)) try unreached.append(arena, path);
     }
     if (unreached.items.len != 0) {

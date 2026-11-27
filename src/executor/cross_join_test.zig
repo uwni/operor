@@ -38,7 +38,7 @@ fn dryRun(arena: std.mem.Allocator, tasks: []const u8) ![]const []const u8 {
     const recipe_path = try workspace.realpathAlloc("recipes/r.yaml");
     defer gpa.free(recipe_path);
 
-    var env: Env = .init(gpa, std.testing.io, .{ .library = null });
+    var env: Env = try .init(gpa, std.testing.io, .{ .visa = .{ .library = null } });
     defer env.deinit();
     var recording: RecordingSink = .{ .allocator = gpa };
     defer recording.deinit();

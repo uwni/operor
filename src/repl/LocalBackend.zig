@@ -32,7 +32,7 @@ pub fn init(gpa: std.mem.Allocator, env: *Env, sink: event.EventSink) !LocalBack
 }
 
 pub fn list(backend: *LocalBackend, arena: std.mem.Allocator) Error![]const protocol.api.Resource {
-    return InstrumentSession.listResources(arena, backend.resource_manager) catch |err| backend.fail(err);
+    return InstrumentSession.listResources(arena, backend.resource_manager, &backend.env.registry) catch |err| backend.fail(err);
 }
 
 /// The canonical name is the one the session claimed, as operord's sessions

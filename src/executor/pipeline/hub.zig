@@ -216,9 +216,9 @@ pub const Hub = struct {
 };
 
 fn testFrame(allocator: std.mem.Allocator, value: []const u8) !Frame {
-    const values = try allocator.alloc(?[]u8, 1);
+    const values = try allocator.alloc(?frame_mod.Value, 1);
     errdefer allocator.free(values);
-    values[0] = try allocator.dupe(u8, value);
+    values[0] = try (frame_mod.Value{ .string = .borrow(value) }).dupe(allocator);
     return .{ .values = values };
 }
 
@@ -246,7 +246,7 @@ test "subscribers receive frames until the hub stops" {
         defer for (frames[0..count]) |*frame| frame.deinit(gpa);
         try std.testing.expectEqual(@as(usize, 3), count);
         for (frames[0..count], [_][]const u8{ "1", "2", "3" }) |frame, expected| {
-            try std.testing.expectEqualStrings(expected, frame.getColumn(0).?);
+            try std.testing.expectEqualStrings(expected, frame.getColumn(0).?.string.items());
         }
         try std.testing.expectError(error.Closed, subscription.receive(&frames));
         try std.testing.expectEqual(@as(u64, 0), subscription.droppedCount());
@@ -256,7 +256,7 @@ test "subscribers receive frames until the hub stops" {
     try std.testing.expect(!hub.isRunning());
     var latest = (try hub.latest(gpa)).?;
     defer latest.deinit(gpa);
-    try std.testing.expectEqualStrings("3", latest.getColumn(0).?);
+    try std.testing.expectEqualStrings("3", latest.getColumn(0).?.string.items());
 
     // A late subscriber sees the end of the stream immediately.
     const late = try hub.subscribe(4);

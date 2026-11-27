@@ -77,4 +77,7 @@ test "an older operord's run.json is read with the summary's percentages" {
     const result = try serde.json.fromSliceWithMap(protocol.api.run_get.Result, arena_state.allocator(), json, stored.map);
     try std.testing.expectEqual(@as(u8, 25), result.summary.?.max_usage_percent);
     try std.testing.expectEqual(@as(u8, 4), result.summary.?.current_usage_percent);
+    try std.testing.expectEqual(@as(?[]const u8, null), result.run.owner);
+    try std.testing.expectEqual(@as(?[]const u8, null), result.run.note);
+    try std.testing.expectEqual(@as(?[]const u8, null), result.database_table);
 }

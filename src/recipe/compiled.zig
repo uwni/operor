@@ -2,8 +2,51 @@ const std = @import("std");
 const instrument = @import("../instrument.zig");
 const expr = @import("../expr.zig");
 const command_mod = @import("command.zig");
+const database_mod = @import("database.zig");
 
 pub const ResponseSpec = instrument.ResponseSpec;
+pub const DatabaseConfig = database_mod.DatabaseConfig;
+
+/// Column type inferred for a recorded variable from its initial value in
+/// `vars` (or fixed integer type for built-ins like `$ITER`).
+pub const ColumnType = enum {
+    int,
+    float,
+    bool,
+    string,
+    /// Numeric list (both int and float items bind cleanly to `double precision[]`).
+    float_list,
+    bool_list,
+    string_list,
+
+    pub fn fromValue(val: Value) ColumnType {
+        return switch (val) {
+            .int => .int,
+            .float => .float,
+            .bool => .bool,
+            .string => .string,
+            .list => |list| blk: {
+                const items = list.items();
+                if (items.len == 0) break :blk .string_list;
+                var all_num = true;
+                var all_bool = true;
+                for (items) |item| {
+                    switch (item) {
+                        .int, .float => all_bool = false,
+                        .bool => all_num = false,
+                        .string, .list => {
+                            all_num = false;
+                            all_bool = false;
+                        },
+                    }
+                }
+                if (all_num) break :blk .float_list;
+                if (all_bool) break :blk .bool_list;
+                break :blk .string_list;
+            },
+        };
+    }
+};
 
 pub const Value = union(enum) {
     /// Runtime string value that either borrows arena/static bytes or owns a mutable buffer.
@@ -135,6 +178,46 @@ pub const Value = union(enum) {
                 }
             },
         }
+    }
+
+    /// Returns a deep copy whose strings and lists are owned by `allocator`.
+    pub fn dupe(self: Value, allocator: std.mem.Allocator) std.mem.Allocator.Error!Value {
+        return switch (self) {
+            .float, .int, .bool => self,
+            .string => |s| blk: {
+                const copy = try allocator.dupe(u8, s.items());
+                break :blk .{ .string = .{ .owned = .{ .items = copy, .len = copy.len } } };
+            },
+            .list => |list| blk: {
+                const src = list.items();
+                const items = try allocator.alloc(Value, src.len);
+                var cloned: usize = 0;
+                errdefer {
+                    for (items[0..cloned]) |*item| item.free(allocator);
+                    allocator.free(items);
+                }
+                for (src, items) |item, *dst| {
+                    dst.* = try item.dupe(allocator);
+                    cloned += 1;
+                }
+                break :blk .{ .list = .{ .owned = .{ .items = items, .len = items.len } } };
+            },
+        };
+    }
+
+    /// Releases any memory owned by this value (from `dupe`).
+    pub fn free(self: *Value, allocator: std.mem.Allocator) void {
+        switch (self.*) {
+            .float, .int, .bool => {},
+            .string => |*s| s.deinit(allocator),
+            .list => |*list| {
+                if (list.* == .owned) {
+                    for (list.mutItems()) |*item| item.free(allocator);
+                }
+                list.deinit(allocator);
+            },
+        }
+        self.* = undefined;
     }
 };
 
@@ -310,6 +393,8 @@ pub const PipelineConfig = struct {
     mode: ?PipelineMode = null,
     /// Optional CSV file sink written by the consumer thread.
     file_path: ?[]const u8 = null,
+    /// Optional PostgreSQL storage (`true`, `false`, or `{ schema, prefix }`).
+    database: ?DatabaseConfig = null,
     /// Optional port for the HTTP/WebSocket API server.
     api_port: ?u16 = null,
     /// Declares which runtime variables to record as frame columns.
@@ -356,6 +441,7 @@ pub const PipelineConfig = struct {
             .warn_usage_percent = cfg.warn_usage_percent,
             .mode = cfg.mode,
             .file_path = if (cfg.file_path) |path| try allocator.dupe(u8, path) else null,
+            .database = if (cfg.database) |db| try db.clone(allocator) else null,
             .api_port = cfg.api_port,
             .record = if (cfg.record) |r| try r.clone(allocator) else null,
             .echo = if (cfg.echo) |r| try r.clone(allocator) else null,
@@ -407,6 +493,8 @@ pub const PrecompiledRecipe = struct {
     /// Runtime variable sources for pipeline columns, aligned with `pipeline.record.explicit`.
     /// `.slot` values are Context slot indices, not record column indices.
     record_bindings: []const expr.VariableBinding,
+    /// Inferred column types aligned with `pipeline.record.explicit` / `record_bindings`.
+    record_types: []const ColumnType = &.{},
     /// Variable bindings for the CLI echo display, aligned with `pipeline.echo.explicit`.
     echo_bindings: []const expr.VariableBinding,
     /// Optional stop condition expression; scheduler stops when this evaluates to truthy.

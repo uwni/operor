@@ -48,10 +48,6 @@ export async function start(): Promise<void> {
     if (location.hash.startsWith(tokenFragment)) location.reload();
   });
   const found = readToken();
-  if (found === null) {
-    app.problem = "no-token";
-    return;
-  }
   let fetched: GatewayInfo | "unauthorized";
   try {
     fetched = await fetchInfo(found);
@@ -60,14 +56,19 @@ export async function start(): Promise<void> {
     return;
   }
   if (fetched === "unauthorized") {
-    forgetToken();
-    app.problem = "wrong-token";
+    if (found === null) {
+      app.problem = "no-token";
+    } else {
+      forgetToken();
+      app.problem = "wrong-token";
+    }
     return;
   }
+  const effectiveToken = found ?? "";
   app.info = fetched;
-  gatewayToken = found;
+  gatewayToken = effectiveToken;
 
-  connection = new Rpc(rpcUrl(found), fetched.client_name, {
+  connection = new Rpc(rpcUrl(effectiveToken), fetched.client_name, {
     exeName: fetched.exe_name,
     daemonExeName: fetched.daemon_exe_name,
   });

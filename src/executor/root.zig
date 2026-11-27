@@ -1,6 +1,7 @@
 const std = @import("std");
 
 pub const event = @import("event.zig");
+pub const pipeline = @import("pipeline/root.zig");
 pub const Env = @import("Env.zig");
 pub const Run = @import("Run.zig");
 pub const TextRenderer = @import("TextRenderer.zig");

@@ -102,6 +102,7 @@ pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
                 try writer.print(line(messages.plan_unbounded), .{});
             }
             if (plan.data_file) |path| try writer.print(line(messages.plan_data_file), .{ .path = path });
+            if (plan.database_table) |table| try writer.print(line(messages.plan_database_table), .{ .table = table });
         },
         .task => |task| try writer.print(line(messages.task), .{ .name = task.name }),
         .dry_run => |dry_run| try writer.print(line(messages.dry_run), .{ .adapter = dry_run.adapter, .command = dry_run.command }),
@@ -111,6 +112,9 @@ pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
             .frame_buffer_overflows => |w| try writer.print(line(messages.frame_buffer_overflows) ++ line(messages.buffer_hint), .{ .count = w.count }),
             .frame_buffer_full => try writer.print(line(messages.frame_buffer_full), .{}),
             .dropped_events => |w| try writer.print(line(messages.dropped_events), .{ .count = w.count }),
+            .database_unreachable => |w| try writer.print(line(messages.database_unreachable), .{ .err = w.err }),
+            .database_reachable => try writer.print(line(messages.database_reachable), .{}),
+            .database_buffer_full => try writer.print(line(messages.database_buffer_full), .{}),
         },
         .setup_error => |setup_error| switch (setup_error) {
             .adapter_dir => |e| try writer.print(line(messages.adapter_dir), .{ .path = e.path, .err = e.err }),
@@ -129,10 +133,13 @@ pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
             }),
             .data_file_exists => |e| try writer.print(line(messages.data_file_exists), .{ .path = e.path }),
             .data_file => |e| try writer.print(line(messages.data_file), .{ .path = e.path, .err = e.err }),
+            .database_not_configured => try writer.print(line(messages.database_not_configured), .{}),
+            .database => |e| try writer.print(line(messages.database), .{ .server = e.server, .err = e.err }),
         },
         .diagnostic => |d| try diagnostic.write(writer, d.file_path, d.item),
         .run_error => |run_error| switch (run_error) {
             .file_sink_write_failed => |e| try writer.print(line(messages.file_sink_write_failed), .{ .err = e.err }),
+            .database_write_failed => |e| try writer.print(line(messages.database_write_failed), .{ .frames = e.frames, .err = e.err }),
             .teardown_step_failed => |e| try writer.print(line(messages.teardown_step_failed), .{ .step = ordinal(e.step), .err = e.err }),
             .teardown_timed_out => |e| try writer.print(line(messages.teardown_timed_out), .{ .limit_s = e.limit_s, .step = ordinal(e.step) }),
         },

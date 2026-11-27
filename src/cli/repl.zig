@@ -1,6 +1,7 @@
 const std = @import("std");
 const clap = @import("clap");
 const operor = @import("operor");
+const Context = @import("Context.zig");
 const args_mod = @import("args.zig");
 const daemon_client = @import("daemon_client.zig");
 
@@ -24,7 +25,9 @@ const Args = clap.ResultEx(clap.Help, &params, parsers);
 /// service manager starts it on demand, operord opens the instruments, so
 /// that the REPL never uses one that a run uses; otherwise this process
 /// opens them.
-pub fn handle(allocator: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, iter: *std.process.Args.Iterator) !void {
+pub fn handle(ctx: *const Context, iter: *std.process.Args.Iterator) !void {
+    const allocator = ctx.allocator;
+    const io = ctx.io;
     var diag = clap.Diagnostic{};
     var res: Args = clap.parseEx(clap.Help, &params, parsers, iter, .{
         .allocator = allocator,
@@ -54,11 +57,13 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, environ: *const std.proc
     else
         null;
 
-    const location: daemon_client.Location = try .init(allocator, io, environ);
+    const location: daemon_client.Location = try .init(ctx);
     defer location.deinit(allocator);
     var client = daemon_client.connectExisting(allocator, io, location) catch |err| switch (err) {
         error.NotRunning => {
-            var env: operor.Env = .init(allocator, io, .{ .library = visa_lib });
+            var env: operor.Env = try .init(allocator, io, .{
+                .visa = .{ .library = visa_lib orelse ctx.config().visa_lib },
+            });
             defer env.deinit();
             var renderer: operor.TextRenderer = .init(allocator, out, false);
             defer renderer.deinit();

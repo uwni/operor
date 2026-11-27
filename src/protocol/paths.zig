@@ -4,6 +4,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const known_folders = @import("known_folders");
+const Config = @import("Config.zig");
 
 pub const socket_name = "operord.sock";
 pub const lock_name = "operord.lock";
@@ -43,12 +44,13 @@ else
     @sizeOf(@FieldType(std.posix.sockaddr.un, "path")) - 1;
 
 /// Returns the directory that holds operord's socket and lock file:
-/// `$OPEROR_RUNTIME_DIR` if set, otherwise `operor` in the platform's runtime
-/// directory (`~/Library/Application Support` on macOS, `$XDG_RUNTIME_DIR` on
-/// Linux, `%LOCALAPPDATA%` on Windows). On Linux without `XDG_RUNTIME_DIR` it
-/// is `/tmp/operor-<uid>`. Caller owns the result.
-pub fn runtimeDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.process.Environ.Map) ![]u8 {
+/// `$OPEROR_RUNTIME_DIR` if set, otherwise `config.runtime_dir`, otherwise
+/// `operor` in the platform's runtime directory (`~/Library/Application Support`
+/// on macOS, `$XDG_RUNTIME_DIR` on Linux, `%LOCALAPPDATA%` on Windows). On Linux
+/// without `XDG_RUNTIME_DIR` it is `/tmp/operor-<uid>`. Caller owns the result.
+pub fn runtimeDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.process.Environ.Map, config: *const Config) ![]u8 {
     if (try override(environ, runtime_dir_env)) |dir| return allocator.dupe(u8, dir);
+    if (config.runtime_dir) |dir| return allocator.dupe(u8, dir);
     // known-folders maps `runtime` to `%LOCALAPPDATA%\Temp` on Windows, which
     // Disk Cleanup may empty; the socket of a long-running daemon must not
     // disappear, so Windows uses the application data folder itself.
@@ -63,23 +65,25 @@ pub fn runtimeDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.
 }
 
 /// Returns the directory of operord's log file: `$OPEROR_STATE_DIR` if set,
-/// otherwise `operor` in `~/Library/Logs` on macOS, in `$XDG_STATE_HOME`
-/// (`~/.local/state` by default) on Linux, and in `%LOCALAPPDATA%` on
-/// Windows. Caller owns the result.
-pub fn logDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.process.Environ.Map) ![]u8 {
+/// otherwise `config.state_dir`, otherwise `operor` in `~/Library/Logs` on
+/// macOS, in `$XDG_STATE_HOME` (`~/.local/state` by default) on Linux, and in
+/// `%LOCALAPPDATA%` on Windows. Caller owns the result.
+pub fn logDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.process.Environ.Map, config: *const Config) ![]u8 {
     if (try override(environ, state_dir_env)) |dir| return allocator.dupe(u8, dir);
+    if (config.state_dir) |dir| return allocator.dupe(u8, dir);
     // known-folders puts logs into `%LOCALAPPDATA%\Temp` on Windows, which
     // Disk Cleanup may empty.
     return platformDir(io, allocator, environ, if (builtin.os.tag == .windows) .local_configuration else .logs, "operor");
 }
 
 /// Returns the directory that holds a subdirectory for each run's record:
-/// `runs` in `$OPEROR_STATE_DIR` if set, otherwise `operor/runs` in
-/// `~/Library/Application Support` on macOS, in `$XDG_STATE_HOME`
-/// (`~/.local/state` by default) on Linux, and in `%LOCALAPPDATA%` on
-/// Windows. Caller owns the result.
-pub fn runsDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.process.Environ.Map) ![]u8 {
+/// `runs` in `$OPEROR_STATE_DIR` if set, otherwise in `config.state_dir`,
+/// otherwise `operor/runs` in `~/Library/Application Support` on macOS, in
+/// `$XDG_STATE_HOME` (`~/.local/state` by default) on Linux, and in
+/// `%LOCALAPPDATA%` on Windows. Caller owns the result.
+pub fn runsDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.process.Environ.Map, config: *const Config) ![]u8 {
     if (try override(environ, state_dir_env)) |dir| return std.fs.path.join(allocator, &.{ dir, "runs" });
+    if (config.state_dir) |dir| return std.fs.path.join(allocator, &.{ dir, "runs" });
     // Run records are history, which XDG puts into the state directory;
     // known-folders calls it `logs`.
     const folder: known_folders.KnownFolder = switch (builtin.os.tag) {
@@ -127,9 +131,14 @@ test "the environment overrides the runtime directory" {
     const gpa = std.testing.allocator;
     var environ: std.process.Environ.Map = .init(gpa);
     defer environ.deinit();
-    try environ.put(runtime_dir_env, "/run/operor-test");
+    const config: Config = .{ .runtime_dir = "/cfg/operor" };
 
-    const dir = try runtimeDir(std.testing.io, gpa, &environ);
+    const from_cfg = try runtimeDir(std.testing.io, gpa, &environ, &config);
+    defer gpa.free(from_cfg);
+    try std.testing.expectEqualStrings("/cfg/operor", from_cfg);
+
+    try environ.put(runtime_dir_env, "/run/operor-test");
+    const dir = try runtimeDir(std.testing.io, gpa, &environ, &config);
     defer gpa.free(dir);
     try std.testing.expectEqualStrings("/run/operor-test", dir);
 }
@@ -138,12 +147,21 @@ test "the environment overrides where the log and the run records go" {
     const gpa = std.testing.allocator;
     var environ: std.process.Environ.Map = .init(gpa);
     defer environ.deinit();
+    const config: Config = .{ .state_dir = "/cfg/state" };
+
+    const cfg_log = try logDir(std.testing.io, gpa, &environ, &config);
+    defer gpa.free(cfg_log);
+    try std.testing.expectEqualStrings("/cfg/state", cfg_log);
+    const cfg_runs = try runsDir(std.testing.io, gpa, &environ, &config);
+    defer gpa.free(cfg_runs);
+    try std.testing.expectEqualStrings("/cfg/state" ++ std.fs.path.sep_str ++ "runs", cfg_runs);
+
     try environ.put(state_dir_env, "/var/operor-test");
 
-    const log_dir = try logDir(std.testing.io, gpa, &environ);
+    const log_dir = try logDir(std.testing.io, gpa, &environ, &config);
     defer gpa.free(log_dir);
     try std.testing.expectEqualStrings("/var/operor-test", log_dir);
-    const runs_dir = try runsDir(std.testing.io, gpa, &environ);
+    const runs_dir = try runsDir(std.testing.io, gpa, &environ, &config);
     defer gpa.free(runs_dir);
     try std.testing.expectEqualStrings("/var/operor-test" ++ std.fs.path.sep_str ++ "runs", runs_dir);
 }
@@ -152,11 +170,12 @@ test "directories in the environment must be absolute" {
     const gpa = std.testing.allocator;
     var environ: std.process.Environ.Map = .init(gpa);
     defer environ.deinit();
+    const empty: Config = .{};
     try environ.put(runtime_dir_env, "rt");
     try environ.put(state_dir_env, "state");
-    try std.testing.expectError(error.RelativePath, runtimeDir(std.testing.io, gpa, &environ));
-    try std.testing.expectError(error.RelativePath, logDir(std.testing.io, gpa, &environ));
-    try std.testing.expectError(error.RelativePath, runsDir(std.testing.io, gpa, &environ));
+    try std.testing.expectError(error.RelativePath, runtimeDir(std.testing.io, gpa, &environ, &empty));
+    try std.testing.expectError(error.RelativePath, logDir(std.testing.io, gpa, &environ, &empty));
+    try std.testing.expectError(error.RelativePath, runsDir(std.testing.io, gpa, &environ, &empty));
 }
 
 test "socket paths that do not fit in a socket address are rejected" {

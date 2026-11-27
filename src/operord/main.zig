@@ -9,6 +9,7 @@ const std = @import("std");
 const clap = @import("clap");
 const operor = @import("operor");
 const protocol = @import("protocol");
+const settings_mod = @import("settings");
 const build_options = @import("build_options");
 
 const exe_name = build_options.daemon_exe_name;
@@ -35,6 +36,7 @@ const parsers = .{
 
 const params = clap.parseParamsComptime(std.fmt.comptimePrint(
     \\-h, --help                     Display this help and exit.
+    \\    --config <path>            Settings file (default: config.toml in operor's settings directory).
     \\    --visa-lib <path>          Path to the VISA shared library (overrides the platform default).
     \\    --idle-timeout <seconds>   Exit after this long without clients and runs (default: {d} when the
     \\                               service manager started it, otherwise never; 0: never).
@@ -93,20 +95,26 @@ fn run(init: std.process.Init) !void {
         return;
     }
 
+    var settings_arena: std.heap.ArenaAllocator = .init(gpa);
+    defer settings_arena.deinit();
+    const loaded_settings = try settings_mod.load(settings_arena.allocator(), io, init.environ_map, args.args.config);
+    const config = &loaded_settings.config;
+
     // A service manager that started operord passes the socket it listens
     // on, and starts operord again after it exited.
     const activated = operor.daemon.activation.listener(init.environ_map, Server.processId()) catch |err| {
         std.debug.print(operor.tty.error_prefix ++ "cannot take the socket from the service manager: {t}\n", .{err});
         return error.Diagnosed;
     };
-    const idle_timeout: ?std.Io.Duration = if (args.args.@"idle-timeout") |seconds|
+    const configured_timeout = args.args.@"idle-timeout" orelse config.operord.idle_timeout;
+    const idle_timeout: ?std.Io.Duration = if (configured_timeout) |seconds|
         if (seconds == 0) null else .fromSeconds(seconds)
     else if (activated != null)
         Server.default_idle_timeout
     else
         null;
 
-    const dir_path = paths.runtimeDir(io, gpa, init.environ_map) catch |err| return reportPathError(err, paths.runtime_dir_env);
+    const dir_path = paths.runtimeDir(io, gpa, init.environ_map, config) catch |err| return reportPathError(err, paths.runtime_dir_env);
     defer gpa.free(dir_path);
     var runtime_dir = operor.daemon.RuntimeDir.open(io, gpa, dir_path, if (activated != null) .service_manager else .operord) catch |err|
         return reportOpenError(err, dir_path);
@@ -114,7 +122,7 @@ fn run(init: std.process.Init) !void {
     const listener = activated orelse try runtime_dir.listen(io);
 
     // Only one operord writes the log: the one that holds the lock.
-    const log_dir = paths.logDir(io, gpa, init.environ_map) catch |err| return reportPathError(err, paths.state_dir_env);
+    const log_dir = paths.logDir(io, gpa, init.environ_map, config) catch |err| return reportPathError(err, paths.state_dir_env);
     defer gpa.free(log_dir);
     var file: operor.daemon.LogFile = operor.daemon.LogFile.open(io, log_dir) catch |err| {
         std.debug.print(operor.tty.error_prefix ++ "cannot open the log in '{s}': {t}\n", .{ log_dir, err });
@@ -127,18 +135,25 @@ fn run(init: std.process.Init) !void {
     const log_path = try std.fs.path.join(gpa, &.{ log_dir, paths.log_name });
     defer gpa.free(log_path);
 
-    const runs_dir = paths.runsDir(io, gpa, init.environ_map) catch |err| return reportPathError(err, paths.state_dir_env);
+    const runs_dir = paths.runsDir(io, gpa, init.environ_map, config) catch |err| return reportPathError(err, paths.state_dir_env);
     defer gpa.free(runs_dir);
-    var env: operor.Env = .init(gpa, io, .{ .library = args.args.@"visa-lib" });
+    var env = try settings_mod.env(gpa, io, &loaded_settings, .{ .library = args.args.@"visa-lib" orelse config.visa_lib });
     defer env.deinit();
     var server: Server = try .init(gpa, io, &env, listener, .{
         .runs_dir = runs_dir,
         .log_file = log_path,
+        .settings_file = loaded_settings.path orelse "",
         .version = build_options.version,
         .idle_timeout = idle_timeout,
         .managed = activated != null,
     });
     defer server.deinit();
+
+    var probe_task: ?std.Io.Future(void) = if (env.store) |store|
+        io.concurrent(probeDatabase, .{ io, store }) catch null
+    else
+        null;
+    defer if (probe_task) |*task| task.cancel(io);
 
     operor.interrupt.watch(Server, &server, Server.requestShutdown, .{ .terminate = true });
     defer operor.interrupt.unwatch();
@@ -158,6 +173,12 @@ fn run(init: std.process.Init) !void {
         else => |e| return e,
     };
     std.log.info("{s} stopped", .{exe_name});
+}
+
+fn probeDatabase(io: std.Io, store: operor.store) void {
+    var buffer: [256]u8 = undefined;
+    var stderr = std.Io.File.stderr().writerStreaming(io, &buffer);
+    store.logReachability(io, &stderr.interface);
 }
 
 fn reportOpenError(err: anyerror, dir_path: []const u8) anyerror {

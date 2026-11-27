@@ -72,6 +72,9 @@ pub const Plan = struct {
     /// The file the run writes its frames to, `pipeline.file_path` with its
     /// placeholders filled in. Null when the recipe has none and in dry runs.
     data_file: ?[]const u8 = null,
+    /// The PostgreSQL table (`<schema>.<table>`) the run writes its frames to.
+    /// Null when database storage is not enabled or in dry runs.
+    database_table: ?[]const u8 = null,
 };
 
 pub const Task = struct {
@@ -104,6 +107,13 @@ pub const Warning = union(enum) {
     frame_buffer_full,
     /// Events were lost because the event queue was full.
     dropped_events: struct { count: u64 },
+    /// The database could not be reached while writing frames; frames are
+    /// buffered in memory until it comes back.
+    database_unreachable: struct { err: []const u8 },
+    /// The database became reachable again after `database_unreachable`.
+    database_reachable,
+    /// The database frame buffer filled up, so the run stops scheduling new work.
+    database_buffer_full,
 
     pub const serde = .{ .tag = .internal, .tag_field = "kind" };
 };
@@ -126,6 +136,10 @@ pub const SetupError = union(enum) {
     data_file_exists: struct { path: []const u8 },
     /// The run's data file could not be created; `err` is the error name.
     data_file: struct { path: []const u8, err: []const u8 },
+    /// The recipe enabled `pipeline.database`, but no `[database]` is configured.
+    database_not_configured,
+    /// The database could not be prepared for the run; `server` omits credentials.
+    database: struct { server: []const u8, err: []const u8 },
 
     pub const serde = .{ .tag = .internal, .tag_field = "kind" };
 };
@@ -141,6 +155,8 @@ pub const Diagnostic = struct {
 pub const RunError = union(enum) {
     /// Writing to `pipeline.file_path` failed; `err` is the error name.
     file_sink_write_failed: struct { err: []const u8 },
+    /// Writing frames to the database failed and `frames` were not written.
+    database_write_failed: struct { err: []const u8, frames: u64 },
     /// Teardown step `step` failed; the steps after it still ran. `err` is
     /// the error name.
     teardown_step_failed: struct { step: usize, err: []const u8 },

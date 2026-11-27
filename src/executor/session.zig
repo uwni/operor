@@ -8,12 +8,15 @@ pub const RunSpec = struct {
     adapter_dir: []const u8,
     /// Path to the recipe document to execute.
     recipe_path: []const u8,
-    /// The run's ID, which takes the place of `{run}` in
-    /// `pipeline.file_path`. Without one the run uses the time it is
-    /// prepared, as in "20261119-101530".
+    /// The run's ID, which takes the place of `{run}` in `pipeline.file_path`
+    /// and names its database table. Without one the run generates a 24-char
+    /// UTC timestamped ID (`YYYYMMDD_HHMMSS_mmm_xxxx`).
     id: ?[]const u8 = null,
+    /// Milliseconds since the Unix epoch when the run was created; defaults to
+    /// the current wall-clock time when `Run.init` runs.
+    created_at_ms: ?i64 = null,
     /// If true, rendered commands are reported instead of being sent to
-    /// instruments, and no data file is written.
+    /// instruments, and no data file or database table is written.
     dry_run: bool = true,
     /// Optional runtime override for the ring buffer size.
     pipeline_buffer_size: ?usize = null,
@@ -24,8 +27,12 @@ pub const RunSpec = struct {
     /// Allow `Run.subscribeFrames`. Recipes with `pipeline.api_port` always allow it.
     frame_subscriptions: bool = false,
     /// How the run is named to other runs and sessions of the process that
-    /// want one of its instruments, e.g. "run 20261119-101530-1".
+    /// want one of its instruments, e.g. "run 20261127_032055_123_a4f9".
     owner: []const u8 = "a run",
+    /// Authenticated username who started this run (persisted in metadata).
+    user: ?[]const u8 = null,
+    /// Optional human note attached to this run (persisted in metadata).
+    note: ?[]const u8 = null,
 };
 
 /// Runtime state associated with one precompiled instrument.

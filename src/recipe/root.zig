@@ -23,6 +23,9 @@ pub const Reporter = diagnostic.Reporter;
 pub const PreviewResult = precompile_mod.PreviewResult;
 /// The placeholders `pipeline.file_path` may contain.
 pub const data_file = @import("data_file.zig");
+/// `pipeline.database` configuration, SQL column types, and table naming.
+pub const database = @import("database.zig");
+pub const ColumnType = recipe_ir.ColumnType;
 
 /// Opens an adapter directory, resolving relative paths against the current working directory.
 pub fn openAdapterDir(io: std.Io, path: []const u8) !std.Io.Dir {
@@ -79,6 +82,7 @@ pub fn writePreview(compiled: *const PrecompiledRecipe, log: *std.Io.Writer) !vo
         compiled.pipeline.buffer_size != null or
         compiled.pipeline.warn_usage_percent != null or
         compiled.pipeline.file_path != null or
+        compiled.pipeline.database != null or
         compiled.pipeline.api_port != null)
     {
         // What a run uses, so the preview shows the defaults and the rounding.
@@ -90,6 +94,12 @@ pub fn writePreview(compiled: *const PrecompiledRecipe, log: *std.Io.Writer) !vo
         if (compiled.pipeline.file_path) |path| {
             try log.print("  file={s}\n", .{path});
         }
+        if (compiled.pipeline.database) |db| if (db.isEnabled()) {
+            try log.print("  database=enabled", .{});
+            if (db.schema()) |s| try log.print(" schema={s}", .{s});
+            if (db.prefix()) |p| try log.print(" prefix={s}", .{p});
+            try log.print("\n", .{});
+        };
         if (compiled.pipeline.api_port) |port| {
             try log.print("  api=:{d}\n", .{port});
         }

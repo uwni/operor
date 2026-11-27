@@ -1,5 +1,6 @@
 const session = @import("../session.zig");
 const recipe_compiled = @import("../../recipe/compiled.zig");
+const FrameSink = @import("FrameSink.zig");
 
 /// Fully resolved runtime configuration for the sampling pipeline.
 pub const ResolvedConfig = struct {
@@ -7,9 +8,13 @@ pub const ResolvedConfig = struct {
     buffer_size: usize,
     warn_usage_percent: u8,
     file_path: ?[]const u8 = null,
+    api_host: []const u8 = "127.0.0.1",
     api_port: ?u16 = null,
     /// Whether frames can be subscribed to even without `api_port`.
     frame_subscriptions: bool = false,
+    /// Optional external frame sink (for example PostgreSQL), owned by `Runtime`
+    /// once `Runtime.init` succeeds.
+    extra_sink: ?FrameSink = null,
 };
 
 pub fn resolveConfig(recipe_pipeline: *const recipe_compiled.PipelineConfig, opts: *const session.RunSpec) ResolvedConfig {

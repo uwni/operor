@@ -28,7 +28,7 @@
 
 - 网关是 `operor` 的子命令 `operor web`，在前台运行，和 `operor attach` 一样只是 operord 的客户端。HTTP 不放进 operord：operord 的入口仍然只有 0700 目录里的 Unix socket（5.1），网关崩溃或被关掉也不影响运行。
 - 不另做可执行文件：网关要用的东西 CLI 都有，包括连接 operord（Windows 上顺便启动它）、`protocol` 模块和 Ctrl-C 处理。代价是要开着一个终端，关掉终端页面就断开（运行不受影响），每次启动的端口和 token 都不同。以后要让页面一直可用（比如远程访问），可以让服务管理器像启动 operord 一样启动 `operor web`，那时再改成固定端口，并把 token 存在磁盘上。
-- 每个 WebSocket 连接对应网关到 operord 的一条连接。一条 WebSocket 文本消息就是一条 JSON-RPC 消息（socket 上的一行），网关两个方向原样转发，不解析；`hello`、订阅和会话都由页面自己做，`hello` 用的协议版本由网关告诉页面（`/api/info`）。所以第 4 步的规则原样适用：关掉标签页，它打开的会话就被关闭。
+- 每个 WebSocket 连接对应网关到 operord 的一条连接。一条 WebSocket 文本消息就是一条 JSON-RPC 消息（socket 上的一行），网关两个方向转发；`hello`、订阅和会话都由页面发起，`hello` 用的协议版本由网关告诉页面（`/api/info`）。转发客户端发出的 `hello` 时，网关剥离浏览器自带的 `user`/`role` 并覆写为网关鉴权后的身份（`src/web/Gateway/bridge.zig`），防止浏览器冒充他人或提权。第 4 步的规则原样适用：关掉标签页，它打开的会话就被关闭。
 - `/repl` 的 WebSocket 不转发：网关在这条连接上运行 `operor repl` 的 REPL，页面只是它的终端（8.3.6）。
 - 除了转发和 REPL，网关只做浏览器做不了的文件操作：列目录，读写 recipe 和面板文件（8.3.4）。编译 recipe、解析 adapter、和仪器收发都在 operord 里，经协议完成（8.3.9）。
 - 只监听 `127.0.0.1`，远程访问以后再做。
@@ -39,7 +39,8 @@
 
 本机的 TCP 端口谁都能连：同一台电脑上的其他用户（实验室电脑常常多人共用），还有浏览器里打开的任何网页（WebSocket 不受同源策略限制，还可能借 DNS rebinding）。这个页面能给仪器发命令、能写文件，所以：
 
-- 每次启动生成一个随机 token（32 字节）。打开的地址是 `http://127.0.0.1:<端口>/#token=<token>`：token 在 `#` 后面，浏览器不会把它发给任何服务器。页面把它存进 `localStorage`（按源隔离，源包括端口），然后从地址栏去掉。
+- 零配置默认模式：每次启动生成一个随机 token（32 字节），身份为当前 OS 用户（`admin`）。打开的地址是 `http://127.0.0.1:<端口>/#token=<token>`：token 在 `#` 后面，浏览器不会把它发给任何服务器。页面把它存进 `localStorage`（按源隔离，源包括端口），然后从地址栏去掉。
+- 多用户配置模式（见 [Settings](../config.md#multi-user-web-access)）：可在 `config.toml` 中配置 `[[web.users]]`（为每位用户指定独立的 bearer token、用户名与 `user`/`admin` 角色）或 `web.trusted_user_header`（信任反向代理注入的已鉴权用户名头，此时页面无需 `#token=` 即可访问）。网关在 `/rpc` 和 `/repl` 握手后将已鉴权身份传给 `operord`。
 - 不用 cookie。cookie 不按端口隔离（RFC 6265 第 8.5 节），同一台电脑上别人开在其他端口的服务也会收到它。
 - `/api/*` 要求 `Authorization: Bearer <token>`，WebSocket 握手要求 `?token=<token>`，用常数时间比较。别的网页的脚本跨源请求时带不了 `Authorization` 头（要先预检，网关不响应预检），也读不到这个源的 `localStorage`。网关的日志里不出现 token。
 - 每个请求都检查 `Host` 是 `127.0.0.1:<端口>` 或 `localhost:<端口>`，挡住 DNS rebinding；WebSocket 握手还检查 `Origin` 是 `http://` 加上同一个 `Host`。
@@ -61,7 +62,7 @@
 | 路径 | 要求 token | 内容 |
 |---|---|---|
 | `GET /`、`GET /assets/…` | 否 | 页面、脚本和样式，编进 `operor` 可执行文件 |
-| `GET /api/info` | 是 | 程序名（`exe_name`、`daemon_exe_name`）、operor 的版本、协议版本、页面 `hello` 用的客户端名（`client_name`）、版本不一致的提示语（`version_mismatch`）、`operor web` 的工作目录（选文件从这里开始）、面板文件名的后缀（`panel_suffix`，页面用它给面板文件起名），以及各种消息的措辞和行级别（`message_levels`、`diagnostic_levels`，8.3.7） |
+| `GET /api/info` | 是 | 程序名（`exe_name`、`daemon_exe_name`）、operor 的版本、协议版本、页面 `hello` 用的客户端名（`client_name`）、版本不一致的提示语（`version_mismatch`）、`operor web` 的工作目录（配置了 `recipe_dir` 时用它）、配置的默认 `adapter_dir`（可选）、面板文件名的后缀（`panel_suffix`，页面用它给面板文件起名），以及各种消息的措辞和行级别（`message_levels`、`diagnostic_levels`，8.3.7） |
 | `GET /api/files?dir=<绝对路径>` | 是 | 目录里的子目录和能读写的文件，目录在前，各自按名字排序，不含隐藏的；每项的 `kind` 是 `recipe` 或 `panel`，目录为 null，页面按它挑出 recipe；加上上一级目录（`parent`，根目录时为 null） |
 | `GET /api/file?path=<绝对路径>` | 是 | 读一个 recipe 或面板文件，最大 1 MiB |
 | `PUT /api/file?path=<绝对路径>` | 是 | 写一个文件：先写临时文件再替换，不会留下写了一半的文件；替换的文件保留原来的权限 |

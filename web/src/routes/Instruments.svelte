@@ -3,7 +3,7 @@
 <script lang="ts">
   import { app, info, rpc } from "../lib/app.svelte";
   import { joinPath } from "../lib/format";
-  import type { AdapterInfo } from "../lib/protocol.gen";
+  import type { AdapterInfo, Resource } from "../lib/protocol.gen";
   import { href } from "../lib/route.svelte";
   import { errorText } from "../lib/rpc";
 
@@ -11,12 +11,12 @@
 
   /** The adapter directory used last for a panel. */
   const storageKey = "operor-panel-adapters";
-  const dir = $derived(adapters ?? remembered() ?? (app.info ? joinPath(app.info.cwd, "adapters") : ""));
+  const dir = $derived(adapters ?? remembered() ?? app.info?.adapter_dir ?? (app.info ? joinPath(app.info.cwd, "adapters") : ""));
   let dirInput = $state("");
   let described = $state.raw<AdapterInfo[] | null>(null);
   let describeProblem = $state<string | null>(null);
   let chosen = $state("");
-  let resources = $state.raw<string[] | null>(null);
+  let resources = $state.raw<Resource[] | null>(null);
   let resourcesProblem = $state<string | null>(null);
   let finding = $state(false);
   let resource = $state("");
@@ -59,8 +59,8 @@
     finding = true;
     resourcesProblem = null;
     try {
-      resources = (await rpc().call("resources.list", {})).resources.map((found) => found.address);
-      if (resource === "" && resources[0]) resource = resources[0];
+      resources = (await rpc().call("resources.list", {})).resources;
+      if (resource === "" && resources[0]) resource = resources[0].address;
     } catch (error) {
       resourcesProblem = errorText(error);
     } finally {
@@ -132,8 +132,13 @@
           <p class="muted">VISA found no instruments; type the address.</p>
         {:else}
           <ul class="found">
-            {#each resources as found (found)}
-              <li><button type="button" class:chosen={resource === found} onclick={() => (resource = found)}><code>{found}</code></button></li>
+            {#each resources as found (found.address)}
+              <li>
+                <button type="button" class:chosen={resource === found.address} onclick={() => (resource = found.address)}>
+                  <code>{found.address}</code>
+                  {#if found.owner}<span class="owner muted">in use by {found.owner}</span>{/if}
+                </button>
+              </li>
             {/each}
           </ul>
         {/if}
@@ -241,6 +246,11 @@
 
   .error {
     color: var(--err);
+  }
+
+  .owner {
+    margin-left: 6px;
+    font-size: 12px;
   }
 
   @media (max-width: 560px) {

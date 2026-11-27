@@ -26,12 +26,16 @@ export const messageLevels: Record<RunMessageKey, LineLevel> = {
   plan: "info",
   plan_unbounded: "info",
   plan_data_file: "info",
+  plan_database_table: "info",
   task: "info",
   dry_run: "dry_run",
   buffer_usage_high: "warning",
   frame_buffer_overflows: "warning",
   frame_buffer_full: "warning",
   dropped_events: "warning",
+  database_unreachable: "warning",
+  database_reachable: "info",
+  database_buffer_full: "warning",
   buffer_hint: "info",
   adapter_dir: "error",
   visa_library_missing: "error",
@@ -41,7 +45,10 @@ export const messageLevels: Record<RunMessageKey, LineLevel> = {
   instrument_open: "error",
   data_file_exists: "error",
   data_file: "error",
+  database_not_configured: "error",
+  database: "error",
   file_sink_write_failed: "error",
+  database_write_failed: "error",
   teardown_step_failed: "error",
   teardown_timed_out: "error",
   teardown: "info",
@@ -74,9 +81,10 @@ export interface GatewayInfo {
   messages: Record<RunMessageKey, string>;
   message_levels: Record<RunMessageKey, LineLevel>;
   instrument_errors: Record<string, string>;
+  adapter_dir?: string | null;
 }
 
-export type DiagnosticMessageKey = "file_not_found" | "syntax_error" | "unsupported_format" | "wrong_type" | "partial_bool_map" | "missing_pipeline" | "missing_record_config" | "invalid_pipeline_config" | "unknown_file_path_placeholder" | "nested_parallel_step" | "duplicate_parallel_instrument" | "adapter_not_found" | "termination_too_long" | "instrument_not_found" | "command_not_found" | "invalid_call_format" | "missing_command_argument" | "unexpected_command_argument" | "record_const_not_recordable" | "unknown_variable" | "assign_to_const" | "object_assign_to_var" | "builtin_variable_conflict" | "duplicate_variable" | "duplicate_record_column" | "cross_join_with_while" | "empty_cross_join" | "cross_join_value_type" | "cross_join_expression" | "invalid_expression" | "division_by_zero" | "expected_expression" | "expected_variable" | "expected_token" | "unexpected_token" | "invalid_number" | "unknown_function" | "unterminated_string" | "unbound_variable" | "const_runtime_value" | "negative_list_index" | "list_index_out_of_bounds" | "nested_list_value" | "invalid_stack_shape" | "stack_too_deep" | "missing_closing_brace" | "missing_closing_bracket" | "nested_optional_group" | "empty_argument" | "missing_argument_type" | "invalid_identifier" | "invalid_argument_type" | "invalid_read_type" | "missing_list_separator" | "missing_option_values" | "invalid_option_value" | "conflicting_argument_type";
+export type DiagnosticMessageKey = "file_not_found" | "syntax_error" | "unsupported_format" | "wrong_type" | "partial_bool_map" | "missing_pipeline" | "missing_record_config" | "invalid_pipeline_config" | "unknown_file_path_placeholder" | "invalid_database_schema" | "invalid_database_prefix" | "database_column_too_long" | "database_column_reserved" | "nested_parallel_step" | "duplicate_parallel_instrument" | "adapter_not_found" | "termination_too_long" | "instrument_not_found" | "command_not_found" | "invalid_call_format" | "missing_command_argument" | "unexpected_command_argument" | "record_const_not_recordable" | "unknown_variable" | "assign_to_const" | "object_assign_to_var" | "builtin_variable_conflict" | "duplicate_variable" | "duplicate_record_column" | "cross_join_with_while" | "empty_cross_join" | "cross_join_value_type" | "cross_join_expression" | "invalid_expression" | "division_by_zero" | "expected_expression" | "expected_variable" | "expected_token" | "unexpected_token" | "invalid_number" | "unknown_function" | "unterminated_string" | "unbound_variable" | "const_runtime_value" | "negative_list_index" | "list_index_out_of_bounds" | "nested_list_value" | "invalid_stack_shape" | "stack_too_deep" | "missing_closing_brace" | "missing_closing_bracket" | "nested_optional_group" | "empty_argument" | "missing_argument_type" | "invalid_identifier" | "invalid_argument_type" | "invalid_read_type" | "missing_list_separator" | "missing_option_values" | "invalid_option_value" | "conflicting_argument_type";
 
 export type DiagnosticLineKey = "fatal" | "warning" | "task" | "teardown" | "step" | "group_step" | "instrument_name" | "adapter_name" | "command_name" | "argument_name" | "variable_name" | "expression" | "argument_expression" | "adapter_write_template" | "adapter_read_type" | "source" | "byte";
 
@@ -84,7 +92,7 @@ export type DiagnosticSeverity = "warning" | "fatal";
 
 export type LineLevel = "info" | "dry_run" | "warning" | "error";
 
-export type RunMessageKey = "plan" | "plan_unbounded" | "plan_data_file" | "task" | "dry_run" | "buffer_usage_high" | "frame_buffer_overflows" | "frame_buffer_full" | "dropped_events" | "buffer_hint" | "adapter_dir" | "visa_library_missing" | "visa_library_not_at" | "visa_symbol_missing" | "instrument_in_use" | "instrument_open" | "data_file_exists" | "data_file" | "file_sink_write_failed" | "teardown_step_failed" | "teardown_timed_out" | "teardown" | "summary_strategy" | "summary_capacity" | "summary_max_usage" | "summary_current_usage" | "summary_overflows" | "run_failed" | "run_failed_unknown";
+export type RunMessageKey = "plan" | "plan_unbounded" | "plan_data_file" | "plan_database_table" | "task" | "dry_run" | "buffer_usage_high" | "frame_buffer_overflows" | "frame_buffer_full" | "dropped_events" | "database_unreachable" | "database_reachable" | "database_buffer_full" | "buffer_hint" | "adapter_dir" | "visa_library_missing" | "visa_library_not_at" | "visa_symbol_missing" | "instrument_in_use" | "instrument_open" | "data_file_exists" | "data_file" | "database_not_configured" | "database" | "file_sink_write_failed" | "database_write_failed" | "teardown_step_failed" | "teardown_timed_out" | "teardown" | "summary_strategy" | "summary_capacity" | "summary_max_usage" | "summary_current_usage" | "summary_overflows" | "run_failed" | "run_failed_unknown";
 
 export interface Listing {
   dir: string;

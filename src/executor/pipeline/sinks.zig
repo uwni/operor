@@ -74,6 +74,7 @@ pub const FileSink = struct {
     io: std.Io,
     file: std.Io.File,
     frame_columns: []const []const u8,
+    scratch: std.Io.Writer.Allocating,
 
     /// Creates the file at `path`, and the directories it is in, and writes
     /// the header. A file that exists already is never overwritten: that is
@@ -89,14 +90,19 @@ pub const FileSink = struct {
             .io = io,
             .file = try cwd.createFile(io, path, .{ .exclusive = true }),
             .frame_columns = columns_copy,
+            .scratch = .init(allocator),
         };
-        errdefer sink.file.close(io);
+        errdefer {
+            sink.scratch.deinit();
+            sink.file.close(io);
+        }
 
         try sink.writeHeader();
         return sink;
     }
 
     pub fn deinit(self: *FileSink) void {
+        self.scratch.deinit();
         self.allocator.free(self.frame_columns);
         self.file.close(self.io);
     }
@@ -111,7 +117,8 @@ pub const FileSink = struct {
             if (!first) try writer.writeByte(',');
             first = false;
             if (frame.getColumn(col)) |value| {
-                try writeCsvField(writer, value);
+                const formatted = try frame_mod.Frame.text(&self.scratch, value);
+                try writeCsvField(writer, formatted);
             }
         }
         try writer.writeByte('\n');
@@ -160,9 +167,9 @@ test "file sink writes one frame row with all saved fields" {
     var sink: FileSink = try .init(gpa, std.testing.io, sink_path, &columns);
     defer sink.deinit();
 
-    const values = try gpa.alloc(?[]u8, 2);
-    values[0] = try gpa.dupe(u8, "1.23");
-    values[1] = try gpa.dupe(u8, "0.45");
+    const values = try gpa.alloc(?frame_mod.Value, 2);
+    values[0] = .{ .float = 1.23 };
+    values[1] = .{ .float = 0.45 };
 
     var frame = frame_mod.Frame{
         .values = values,
@@ -214,8 +221,8 @@ test "file sink leaves unrelated frame columns blank" {
     var sink: FileSink = try .init(gpa, std.testing.io, sink_path, &columns);
     defer sink.deinit();
 
-    const values = try gpa.alloc(?[]u8, 2);
-    values[0] = try gpa.dupe(u8, "1.23");
+    const values = try gpa.alloc(?frame_mod.Value, 2);
+    values[0] = .{ .float = 1.23 };
     values[1] = null;
 
     var frame = frame_mod.Frame{
@@ -248,8 +255,8 @@ test "file sink escapes csv quotes commas and newlines in frame values" {
     var sink: FileSink = try .init(gpa, std.testing.io, sink_path, &columns);
     defer sink.deinit();
 
-    const values = try gpa.alloc(?[]u8, 1);
-    values[0] = try gpa.dupe(u8, "1,\"2\"\n3");
+    const values = try gpa.alloc(?frame_mod.Value, 1);
+    values[0] = try (frame_mod.Value{ .string = .borrow("1,\"2\"\n3") }).dupe(gpa);
 
     var frame = frame_mod.Frame{
         .values = values,

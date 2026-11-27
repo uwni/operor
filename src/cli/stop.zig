@@ -2,6 +2,7 @@
 //! safe point, the same as Ctrl-C does for `operor run`.
 const std = @import("std");
 const clap = @import("clap");
+const Context = @import("Context.zig");
 const args_mod = @import("args.zig");
 const daemon_client = @import("daemon_client.zig");
 
@@ -15,7 +16,9 @@ const params = clap.parseParamsComptime(
     \\
 );
 
-pub fn handle(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map, iter: *std.process.Args.Iterator) !void {
+pub fn handle(ctx: *const Context, iter: *std.process.Args.Iterator) !void {
+    const gpa = ctx.allocator;
+    const io = ctx.io;
     var diag: clap.Diagnostic = .{};
     var res = clap.parseEx(clap.Help, &params, parsers, iter, .{
         .allocator = gpa,
@@ -32,7 +35,7 @@ pub fn handle(gpa: std.mem.Allocator, io: std.Io, environ: *const std.process.En
     }
     const run_id = res.positionals[0] orelse return error.MissingRunId;
 
-    var client = try daemon_client.connect(gpa, io, environ);
+    var client = try daemon_client.connect(ctx);
     defer client.deinit();
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();

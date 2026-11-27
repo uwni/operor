@@ -63,7 +63,7 @@ pub const CliDiagnostic = struct {
         switch (err) {
             error.MissingCommand => try writer.writeAll("missing command."),
             error.UnknownCommand => try writer.print("unknown command '{s}'.", .{self.command orelse "<unknown>"}),
-            error.MissingAdapterDirectory => try writer.writeAll("missing required option '--adapter-dir'."),
+            error.MissingAdapterDirectory => try writer.writeAll("missing required option '--adapter-dir' (or set adapter_dir in config.toml)."),
             error.MissingRecipePath => try writer.writeAll("missing required argument '<recipe>'."),
             error.MissingRunId => try writer.writeAll("missing required argument '<run>'."),
         }
@@ -78,13 +78,15 @@ pub const CliDiagnostic = struct {
 /// Parser table for the root command: the positional is parsed as a raw string
 /// so we can show the user what they typed before validating it.
 pub const root_parsers = .{
+    .path = clap.parsers.string,
     .command = clap.parsers.string,
 };
 
 /// Shared top-level CLI parameter definitions.
 /// The positional is typed as a plain string; validation happens in root.zig.
 pub const root_params = clap.parseParamsComptime(
-    \\-h, --help  Display this help and exit.
+    \\-h, --help           Display this help and exit.
+    \\    --config <path>  Settings file (default: config.toml in operor's settings directory).
     \\<command>
     \\        Command to run:
 ++ " " ++ command_list ++ ".\n");

@@ -64,6 +64,14 @@ pub const Message = union(enum) {
     /// `pipeline.file_path` has a name in braces other than `{run}` and
     /// `{recipe}`; `placeholder` is it with its braces.
     unknown_file_path_placeholder: struct { placeholder: []const u8 },
+    /// `pipeline.database.schema` is not a valid PostgreSQL identifier.
+    invalid_database_schema: struct { schema: []const u8 },
+    /// `pipeline.database.prefix` cannot be sanitized into a valid table prefix.
+    invalid_database_prefix: struct { prefix: []const u8 },
+    /// A recorded variable name exceeds PostgreSQL's 63-byte column limit.
+    database_column_too_long: struct { column: []const u8 },
+    /// A recorded variable name conflicts with a reserved database column (`seq`, `recorded_at`).
+    database_column_reserved: struct { column: []const u8 },
     nested_parallel_step,
     duplicate_parallel_instrument: struct { instrument: []const u8 },
     adapter_not_found,

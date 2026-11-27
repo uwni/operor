@@ -12,12 +12,16 @@ const Run = @import("../executor/Run.zig");
 const InstrumentSession = @import("../executor/InstrumentSession.zig");
 const recipe = @import("../recipe/root.zig");
 const adapter_info = @import("adapter_info.zig");
+const peer_user = @import("peer_user.zig");
+const runs_mod = @import("Connection/runs.zig");
 const sessions_mod = @import("Connection/sessions.zig");
 const subscriptions_mod = @import("Connection/subscriptions.zig");
 
 const api = protocol.api;
+const Config = protocol.Config;
 const rpc = protocol.rpc;
 pub const Failure = rpc.Error(api.ErrorData);
+pub const canManageRun = runs_mod.canManageRun;
 
 const read_buffer_len = rpc.max_message_len + 1;
 const write_buffer_len = 4096;
@@ -29,6 +33,12 @@ write_mutex: std.Io.Mutex = .init,
 greeted: bool = false,
 /// The client's name from `hello`, for the log. Owned.
 client: ?[]u8 = null,
+/// OS identity of the peer process on the Unix socket.
+peer: peer_user.Peer = .{},
+/// Authenticated username for this connection (delegated via `hello` or OS peer). Owned.
+owner: ?[]u8 = null,
+/// Access role for ownership checks (`run.cancel`, `run.remove`).
+role: Config.Role = .user,
 /// Only the connection's own task touches this list.
 subscriptions: std.ArrayList(*subscriptions_mod.Subscription) = .empty,
 /// The client's interactive sessions, by number. They are closed when the
@@ -50,7 +60,10 @@ pub fn serve(server: *Server, stream: std.Io.net.Stream) std.Io.Cancelable!void 
     var conn: Connection = .{
         .server = server,
         .writer = stream.writer(io, buffers[read_buffer_len..]),
+        .peer = peer_user.resolve(server.gpa, stream),
     };
+    defer conn.peer.deinit(server.gpa);
+    defer if (conn.owner) |o| server.gpa.free(o);
     defer subscriptions_mod.unsubscribeAll(&conn);
     defer subscriptions_mod.stopFollowingRuns(&conn);
     defer if (conn.client) |client| {
@@ -127,14 +140,14 @@ fn call(conn: *Connection, comptime method: api.Method, arena: std.mem.Allocator
         .@"resources.list" => conn.listResources(arena),
         .@"adapters.describe" => conn.describeAdapters(arena, params),
         .@"recipe.preview" => conn.previewRecipe(arena, params),
-        .@"run.start" => conn.startRun(arena, params),
+        .@"run.start" => runs_mod.startRun(conn, arena, params),
         .@"run.list" => .{ .result = .{ .runs = try conn.server.runs.list(arena) } },
-        .@"run.get" => conn.getRun(arena, params),
-        .@"run.cancel" => conn.cancelRun(arena, params),
+        .@"run.get" => runs_mod.getRun(conn, arena, params),
+        .@"run.cancel" => runs_mod.cancelRun(conn, arena, params),
         .@"run.subscribe" => subscriptions_mod.subscribe(conn, arena, params),
         .@"run.unsubscribe" => subscriptions_mod.unsubscribe(conn, params),
-        .@"run.remove" => conn.removeRun(arena, params),
-        .@"run.file" => conn.readRunFile(arena, params),
+        .@"run.remove" => runs_mod.removeRun(conn, arena, params),
+        .@"run.file" => runs_mod.readRunFile(conn, arena, params),
         .@"runs.subscribe" => subscriptions_mod.followRuns(conn, arena),
         .@"session.open" => sessions_mod.openSession(conn, arena, params),
         .@"session.close" => sessions_mod.closeSession(conn, arena, params),
@@ -170,11 +183,32 @@ fn hello(conn: *Connection, arena: std.mem.Allocator, params: api.hello.Params) 
         }),
     } };
     if (!conn.greeted) {
+        if (params.user) |delegated| {
+            if (!Config.isValidUsername(delegated)) return .{ .failure = .{
+                .code = .invalid_params,
+                .message = "invalid user name",
+            } };
+            conn.owner = try conn.server.gpa.dupe(u8, delegated);
+            conn.role = params.role orelse .user;
+        } else {
+            conn.owner = if (conn.peer.username) |u| try conn.server.gpa.dupe(u8, u) else null;
+            conn.role = if (conn.peer.is_admin) .admin else .user;
+        }
         conn.client = try conn.server.gpa.dupe(u8, params.client);
-        std.log.info("client {s} connected", .{params.client});
+        std.log.info("client {s} connected (user={s}, role={t})", .{
+            params.client,
+            conn.owner orelse "unknown",
+            conn.role,
+        });
     }
     conn.greeted = true;
-    return .{ .result = .{ .protocol = api.version, .version = conn.server.options.version, .pid = conn.server.pid } };
+    return .{ .result = .{
+        .protocol = api.version,
+        .version = conn.server.options.version,
+        .pid = conn.server.pid,
+        .user = conn.owner,
+        .role = conn.role,
+    } };
 }
 
 fn shutdown(conn: *Connection, arena: std.mem.Allocator, params: api.daemon_shutdown.Params) !api.Reply(.@"daemon.shutdown") {
@@ -195,7 +229,7 @@ fn listResources(conn: *Connection, arena: std.mem.Allocator) !api.Reply(.@"reso
         error.Diagnosed => return .{ .failure = setupFailure("VISA could not be loaded", log.pending.items) },
         else => |e| return e,
     };
-    return .{ .result = .{ .resources = try InstrumentSession.listResources(arena, resource_manager) } };
+    return .{ .result = .{ .resources = try InstrumentSession.listResources(arena, resource_manager, &server.env.registry) } };
 }
 
 fn describeAdapters(conn: *Connection, arena: std.mem.Allocator, params: api.adapters_describe.Params) !api.Reply(.@"adapters.describe") {
@@ -223,88 +257,6 @@ fn previewRecipe(conn: *Connection, arena: std.mem.Allocator, params: api.recipe
     var text: std.Io.Writer.Allocating = .init(arena);
     try recipe.writePreview(&compiled, &text.writer);
     return .{ .result = .{ .text = text.written(), .events = log.pending.items, .outline = preview.outline.? } };
-}
-
-fn startRun(conn: *Connection, arena: std.mem.Allocator, params: api.run_start.Params) !api.Reply(.@"run.start") {
-    if (try relativePath(arena, &.{ params.adapter_dir, params.recipe })) |failure| return .{ .failure = failure };
-    const server = conn.server;
-
-    const log = try server.gpa.create(EventLog);
-    log.* = .init(server.gpa, server.io);
-    var log_owned = true;
-    defer if (log_owned) {
-        log.deinit();
-        server.gpa.destroy(log);
-    };
-
-    // The run has its ID while it is prepared, so that a run that wants one
-    // of its instruments learns which run has it.
-    const reservation = try server.runs.reserve();
-    var reserved = true;
-    defer if (reserved) server.runs.unreserve(reservation);
-    const run = run: {
-        try server.env_mutex.lock(server.io);
-        defer server.env_mutex.unlock(server.io);
-        break :run Run.init(server.gpa, server.env, .{
-            .adapter_dir = params.adapter_dir,
-            .recipe_path = params.recipe,
-            .id = reservation.id,
-            .dry_run = params.dry_run,
-            .frame_subscriptions = true,
-            .owner = try arena.print("run {s}", .{reservation.id}),
-        }, log.sink()) catch |err| switch (err) {
-            // The events outlive the log, which is freed before the response is written.
-            error.Diagnosed => return .{ .failure = setupFailure("the run could not be prepared", try cloneEvents(arena, log.pending.items)) },
-            else => |e| return e,
-        };
-    };
-    const record = server.runs.add(reservation, run, log, params) catch |err| {
-        run.deinit();
-        return err;
-    };
-    reserved = false;
-    log_owned = false;
-    defer record.release();
-
-    record.run.?.start() catch |err| {
-        server.runs.discard(record);
-        return err;
-    };
-    server.runs.watch(record);
-    std.log.info("run {s} started: {s}{s}", .{ record.id, record.recipe, if (record.dry_run) " (dry run)" else "" });
-    return .{ .result = .{ .run = try arena.dupe(u8, record.id) } };
-}
-
-fn getRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef) !api.Reply(.@"run.get") {
-    const record = conn.server.runs.get(params.run) orelse return .{ .failure = try runNotFound(arena, params.run) };
-    defer record.release();
-    return .{ .result = try record.result(arena) };
-}
-
-fn cancelRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef) !api.Reply(.@"run.cancel") {
-    const record = conn.server.runs.get(params.run) orelse return .{ .failure = try runNotFound(arena, params.run) };
-    defer record.release();
-    conn.server.runs.cancel(record);
-    return .{ .result = .{} };
-}
-
-fn removeRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef) !api.Reply(.@"run.remove") {
-    conn.server.runs.remove(params.run) catch |err| switch (err) {
-        error.RunNotFound => return .{ .failure = try runNotFound(arena, params.run) },
-        error.RunActive => return .{ .failure = .{ .code = .run_active, .message = "the run has not finished; cancel it first" } },
-        else => |e| return e,
-    };
-    return .{ .result = .{} };
-}
-
-fn readRunFile(conn: *Connection, arena: std.mem.Allocator, params: api.run_file.Params) !api.Reply(.@"run.file") {
-    const record = conn.server.runs.get(params.run) orelse return .{ .failure = try runNotFound(arena, params.run) };
-    defer record.release();
-    const bytes = conn.server.runs.readFile(arena, record, params.name) catch |err| switch (err) {
-        error.FileNotFound => return .{ .failure = .{ .code = .invalid_params, .message = try arena.print("run '{s}' keeps no file '{s}'", .{ params.run, params.name }) } },
-        else => |e| return e,
-    };
-    return .{ .result = .{ .data = try .encode(arena, bytes) } };
 }
 
 /// Writes one message and flushes it.
@@ -364,10 +316,4 @@ pub fn relativePath(arena: std.mem.Allocator, paths: []const []const u8) !?Failu
         return .{ .code = .invalid_params, .message = try arena.print("path '{s}' is not absolute", .{path}) };
     }
     return null;
-}
-
-fn cloneEvents(arena: std.mem.Allocator, events: []const protocol.event.Event) ![]protocol.event.Event {
-    const copies = try arena.alloc(protocol.event.Event, events.len);
-    for (events, copies) |ev, *copy| copy.* = try ev.clone(arena);
-    return copies;
 }

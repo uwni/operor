@@ -7,7 +7,7 @@ Recipe documents are YAML files with these top-level sections:
 - `vars`: initial variable values used by expressions and `assign` slots
 - `tasks`: ordered list of task definitions
 - `teardown`: optional steps that run after the tasks however they ended, see [Teardown](#teardown)
-- `pipeline`: the data file (`file_path`), the frame server (`api_port`) and buffering
+- `pipeline`: the data file (`file_path`), optional PostgreSQL storage (`database`), the frame server (`api_port`) and buffering
 - `stop_when`: optional stop condition expression
 
 Example:
@@ -207,6 +207,7 @@ pipeline:
   buffer_size: 8192
   warn_usage_percent: 90
   file_path: "data/{recipe}-{run}.csv"
+  database: true                     # or { schema: "optical", prefix: "phase_power" }
   api_port: 9000
   record: all
 ```
@@ -217,6 +218,7 @@ Notes:
 - `buffer_size` is normalized internally to a power of two.
 - `warn_usage_percent` must be between 1 and 100.
 - `file_path` writes CSV rows using recorded `assign` values, see [The data file](#the-data-file).
+- `database` writes frames to a dedicated PostgreSQL table and records content-addressed recipe/adapter metadata, see [Database storage](#database-storage).
 - `api_port` serves the same task-level frames over HTTP and WebSocket on that port; see [the frame server](api.md).
 - `record` can be `all` or an explicit list of `assign` variable names.
 - Relative sink paths are resolved from the recipe file directory.
@@ -226,7 +228,7 @@ Notes:
 `file_path` names the file a run writes its frames to. Each run needs a file of its own:
 
 - A run does not start when its file exists already, so it never overwrites data. Delete the file, or give each run its own name with the placeholders below.
-- `{run}` is replaced with the run's ID, which `operord` gives each run, such as `20261125-093000-3`. `operor run` uses the time the run starts, in UTC, such as `20261125-093000`.
+- `{run}` is replaced with the run's 24-character UTC timestamped ID (for example `20261127_032055_123_a4f9`).
 - `{recipe}` is replaced with the recipe's file name without its extension.
 - Precompile reports any other name in braces, such as `{date}`.
 - Directories in the path that do not exist are created.
@@ -234,3 +236,29 @@ Notes:
 - YAML reads a value that starts with `{` as a mapping, so quote it: `file_path: "{recipe}-{run}.csv"`.
 
 The run's first lines name the file (`[PLAN] Data file: ...`). In `operord`, the run's record also keeps the recipe and adapters as they were compiled for it; see `run.get` and `run.file` in [the protocol](daemon/protocol.md).
+
+### Database storage
+
+Set `pipeline.database` to write each run's metadata and frames to the PostgreSQL server configured in `config.toml` (see [Settings](config.md#postgresql-storage)). It can be used alone or alongside `file_path` and `api_port`:
+
+```yaml
+pipeline:
+  record: [measured_voltage, delta]
+  database: true
+```
+
+Or customize the data schema and table prefix:
+
+```yaml
+pipeline:
+  record: [measured_voltage, delta]
+  database:
+    schema: optical        # overrides [database].data_schema for this recipe
+    prefix: phase_power    # table name becomes phase_power_<run_id>
+```
+
+- **Dual-schema layout**: Metadata and content-addressed SHA-256 snapshots of the exact compiled recipe and adapters are stored in `[database].meta_schema` (default `operor`: tables `recipes`, `adapters`, `runs`, `run_adapters`). Each run's frames go into a dedicated unquoted table in `[database].data_schema` (default `runs`, or `pipeline.database.schema`), named `r_<run_id>` or `<prefix>_<run_id>`.
+- **Columns**: Every data table starts with `seq bigint primary key` and `recorded_at timestamptz not null`, followed by one column per recorded variable with SQL types inferred from `vars` initial values (`bigint`, `double precision`, `boolean`, or `text`). Recorded variables cannot be named `seq` or `recorded_at`, and column names must be at most 63 bytes.
+- **Dry runs and preview**: `--dry-run` and `--preview` never connect to the database.
+- **Missing database**: On a real run, if `pipeline.database` is enabled without `[database]` configured, the run fails during setup before opening any instruments.
+- The run's plan prints `[PLAN] Database table: <schema>.<table>`, and `run.get` returns it in `database_table`.

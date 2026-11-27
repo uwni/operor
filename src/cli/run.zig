@@ -1,6 +1,8 @@
 const std = @import("std");
 const clap = @import("clap");
 const operor = @import("operor");
+const settings_mod = @import("settings");
+const Context = @import("Context.zig");
 const args_mod = @import("args.zig");
 
 /// Parser table for the `run` command.
@@ -17,6 +19,7 @@ const params = clap.parseParamsComptime(
     \\-d, --adapter-dir <adapter_dir>       Path to adapter directory.
     \\    --preview                       Preview the recipe without instrument I/O.
     \\    --dry-run                       Force dry-run even in run mode.
+    \\    --note <str>                    Optional human note attached to the run.
     \\    --visa-lib <str>                Path to VISA shared library (overrides platform default).
     \\<recipe>
     \\
@@ -26,7 +29,9 @@ const params = clap.parseParamsComptime(
 const Args = clap.ResultEx(clap.Help, &params, parsers);
 
 /// Parses and executes the `run` command, including preview mode.
-pub fn handle(allocator: std.mem.Allocator, io: std.Io, iter: *std.process.Args.Iterator) !void {
+pub fn handle(ctx: *const Context, iter: *std.process.Args.Iterator) !void {
+    const allocator = ctx.allocator;
+    const io = ctx.io;
     var diag = clap.Diagnostic{};
     var res: Args = clap.parseEx(clap.Help, &params, parsers, iter, .{
         .allocator = allocator,
@@ -42,7 +47,7 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, iter: *std.process.Args.
         return;
     }
 
-    const adapter_dir = res.args.@"adapter-dir" orelse return error.MissingAdapterDirectory;
+    const adapter_dir = res.args.@"adapter-dir" orelse ctx.config().adapter_dir orelse return error.MissingAdapterDirectory;
     const recipe_path = res.positionals[0] orelse return error.MissingRecipePath;
     var stdout_buffer: [1024]u8 = undefined;
     var stdout_writer = std.Io.File.stdout().writerStreaming(io, &stdout_buffer);
@@ -57,13 +62,20 @@ pub fn handle(allocator: std.mem.Allocator, io: std.Io, iter: *std.process.Args.
         return;
     }
 
-    var env: operor.Env = .init(allocator, io, .{ .library = res.args.@"visa-lib" });
+    var env = try settings_mod.env(allocator, io, &ctx.settings, .{
+        .library = res.args.@"visa-lib" orelse ctx.config().visa_lib,
+    });
     defer env.deinit();
+
+    const user = operor.daemon.peer_user.currentUsername(allocator);
+    defer if (user) |u| allocator.free(u);
 
     const run = try operor.Run.init(allocator, &env, .{
         .adapter_dir = adapter_dir,
         .recipe_path = recipe_path,
         .dry_run = res.args.@"dry-run" != 0,
+        .user = user,
+        .note = res.args.note,
     }, renderer.sink());
     defer run.deinit();
 

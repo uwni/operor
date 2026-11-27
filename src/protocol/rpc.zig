@@ -78,6 +78,8 @@ pub const Code = enum(i32) {
     /// The instrument's response to `session.call` does not have the form
     /// that the command's `read` gives; the message quotes it.
     response_mismatch = -32009,
+    /// The caller does not own the run and does not have admin privileges.
+    permission_denied = -32010,
     _,
 
     pub const serde = .{ .enum_repr = .integer };
