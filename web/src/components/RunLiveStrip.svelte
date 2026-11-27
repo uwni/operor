@@ -8,9 +8,9 @@
   let { live }: { live: Live } = $props();
 </script>
 
-<Card.Root size="sm">
+<Card.Root>
   <Card.Header>
-    <Card.Title class="flex items-center gap-2 text-sm">
+    <Card.Title class="flex items-center gap-2">
       <ActivityIcon class="size-4 text-primary" />
       Live values
     </Card.Title>

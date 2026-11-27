@@ -7,6 +7,7 @@ import { parseArg } from "../args";
 import type { ArgType, ArgValue, CommandInfo, ConnectOutline, Event, RecipeOutline } from "../protocol.gen";
 import {
   addCrossJoinAxis,
+  columnListValue,
   conditionValue,
   connectAxis,
   connectResult,
@@ -19,11 +20,12 @@ import {
   renameCrossJoinAxis,
   setCrossJoin,
   setCrossJoinValues,
+  setPipelineDatabase,
   setValue,
   valueNode,
 } from "./edit";
 import { layoutRecipe, sizes } from "./layout";
-import { allSteps, diagnosticNode, nodeId, parseRecipe, printRecipe, readRecipe } from "./model";
+import { allSteps, diagnosticNode, formatColumnList, nodeId, parseRecipe, printRecipe, readPipelineDatabase, readRecipe } from "./model";
 
 const commented = `# Sweeps the supply.
 instruments:
@@ -245,6 +247,35 @@ describe("the model", () => {
   test("conditions", () => {
     expect(conditionValue(" true ")).toBe(true);
     expect(conditionValue("$ITER < 3")).toBe("$ITER < 3");
+  });
+
+  test("pipeline database and column lists toggle cleanly and omit empty fields", () => {
+    const doc = parseRecipe(commented);
+    expect(readPipelineDatabase(readRecipe(doc).pipeline.database)).toEqual({ enabled: false, schema: "", prefix: "" });
+
+    setPipelineDatabase(doc, { enabled: true });
+    expect(printRecipe(doc)).toContain("pipeline:\n  record: all\n  database: true\n");
+    expect(readPipelineDatabase(readRecipe(doc).pipeline.database)).toEqual({ enabled: true, schema: "", prefix: "" });
+
+    setPipelineDatabase(doc, { enabled: true, schema: "optical", prefix: "phase_power" });
+    expect(printRecipe(doc)).toContain("  database:\n    schema: optical\n    prefix: phase_power\n");
+    expect(readPipelineDatabase(readRecipe(doc).pipeline.database)).toEqual({ enabled: true, schema: "optical", prefix: "phase_power" });
+
+    setPipelineDatabase(doc, { enabled: true, schema: "", prefix: "phase_power" });
+    expect(printRecipe(doc)).toContain("  database:\n    prefix: phase_power\n");
+    expect(printRecipe(doc)).not.toContain("schema:");
+
+    setPipelineDatabase(doc, { enabled: true, schema: "", prefix: "" });
+    expect(printRecipe(doc)).toContain("  database: true\n");
+
+    setPipelineDatabase(doc, { enabled: false, schema: "optical" });
+    expect(printRecipe(doc)).not.toContain("database:");
+
+    setValue(doc, ["pipeline", "echo"], columnListValue("v, $ITER"));
+    expect(formatColumnList(readRecipe(doc).pipeline.echo)).toBe("v, $ITER");
+    expect(printRecipe(doc)).toContain("  echo: [v, $ITER]\n");
+    setValue(doc, ["pipeline", "echo"], columnListValue(" , "));
+    expect(printRecipe(doc)).not.toContain("echo:");
   });
 
   test("arguments are written as the panel sends what was typed, and read back with their types", () => {

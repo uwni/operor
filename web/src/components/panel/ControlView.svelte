@@ -24,7 +24,7 @@
 </script>
 
 <Card.Header>
-  <Card.Title class="truncate font-mono text-xs" title={command?.description ?? undefined}>
+  <Card.Title class="truncate font-mono" title={command?.description ?? undefined}>
     {control.label || control.command}
   </Card.Title>
 </Card.Header>

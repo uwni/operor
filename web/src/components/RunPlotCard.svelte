@@ -1,7 +1,5 @@
 <script lang="ts">
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
-  import DatabaseIcon from "@lucide/svelte/icons/database";
-  import FileSpreadsheetIcon from "@lucide/svelte/icons/file-spreadsheet";
   import InfoIcon from "@lucide/svelte/icons/info";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import * as Alert from "$lib/components/ui/alert";
@@ -10,6 +8,7 @@
   import * as Card from "$lib/components/ui/card";
   import { Skeleton } from "$lib/components/ui/skeleton";
   import { Spinner } from "$lib/components/ui/spinner";
+  import DataSourceBadge from "./DataSourceBadge.svelte";
   import Plot from "./Plot.svelte";
   import { baseName } from "../lib/format";
   import type { FrameSeries } from "../lib/frames";
@@ -50,7 +49,7 @@
 </script>
 
 {#if loading && series === null}
-  <Card.Root size="sm">
+  <Card.Root>
     <Card.Header>
       <Card.Title>Results plot</Card.Title>
       <Card.Description>Loading persisted measurement data…</Card.Description>
@@ -69,21 +68,13 @@
     </Alert.Action>
   </Alert.Root>
 {:else if plotMeta.kind === "persisted" && series}
-  <Card.Root size="sm">
+  <Card.Root>
     <Card.Header>
       <div class="flex flex-wrap items-center gap-2">
         <Card.Title>Results plot</Card.Title>
-        <Badge variant="outline" class="font-mono text-[11px]">
-          {#if plotMeta.source === "database"}
-            <DatabaseIcon data-icon="inline-start" />
-            PostgreSQL
-          {:else}
-            <FileSpreadsheetIcon data-icon="inline-start" />
-            CSV
-          {/if}
-        </Badge>
+        <DataSourceBadge source={plotMeta.source} />
         {#if plotMeta.stride > 1}
-          <Badge variant="secondary" class="font-mono text-[11px]">
+          <Badge variant="outline" class="px-1.5 text-muted-foreground tabular-nums">
             1:{plotMeta.stride} sample
           </Badge>
         {/if}
@@ -128,7 +119,7 @@
       </Alert.Description>
     </Alert.Root>
   {:else}
-    <Card.Root size="sm">
+    <Card.Root>
       <Card.Header>
         <Card.Title>Live data</Card.Title>
         <Card.Description>

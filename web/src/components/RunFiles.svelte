@@ -1,9 +1,7 @@
 <script lang="ts">
   import CopyIcon from "@lucide/svelte/icons/copy";
   import DownloadIcon from "@lucide/svelte/icons/download";
-  import EyeIcon from "@lucide/svelte/icons/eye";
   import FileCode2Icon from "@lucide/svelte/icons/file-code-2";
-  import FileTextIcon from "@lucide/svelte/icons/file-text";
   import FolderOpenIcon from "@lucide/svelte/icons/folder-open";
   import { toast } from "svelte-sonner";
   import { Button } from "$lib/components/ui/button";
@@ -13,8 +11,9 @@
   import * as Field from "$lib/components/ui/field";
   import * as InputGroup from "$lib/components/ui/input-group";
   import * as Sheet from "$lib/components/ui/sheet";
-  import * as Table from "$lib/components/ui/table";
+  import * as Tooltip from "$lib/components/ui/tooltip";
   import { useHighlightedCode } from "$lib/hooks/use-highlighted-code.svelte";
+  import FileTreeBranch, { type FileTreeNode } from "./FileTreeBranch.svelte";
   import { rpc } from "../lib/app.svelte";
   import { dataString, saveFile } from "../lib/files";
   import { baseName } from "../lib/format";
@@ -45,6 +44,28 @@
     () => preview?.text ?? "",
     () => previewLang,
   );
+
+  const treeNodes = $derived.by((): FileTreeNode[] => {
+    const folders = new Map<string, FileTreeNode>();
+    const roots: FileTreeNode[] = [];
+    for (const fullPath of files) {
+      const slash = fullPath.indexOf("/");
+      if (slash === -1) {
+        roots.push({ type: "file", name: fullPath, path: fullPath });
+        continue;
+      }
+      const dir = fullPath.slice(0, slash);
+      const name = fullPath.slice(slash + 1);
+      let folder = folders.get(dir);
+      if (!folder) {
+        folder = { type: "folder", name: dir, path: dir, defaultOpen: true, children: [] };
+        folders.set(dir, folder);
+        roots.push(folder);
+      }
+      folder.children!.push({ type: "file", name, path: fullPath });
+    }
+    return roots;
+  });
 
   async function keptFile(name: string): Promise<Data> {
     let data = fetched.get(name);
@@ -81,7 +102,7 @@
   }
 </script>
 
-<Card.Root size="sm">
+<Card.Root>
   <Card.Header>
     <Card.Title>Files &amp; compiled snapshots</Card.Title>
     <Card.Description>Measurement output path and the exact recipe and adapter sources compiled for this run.</Card.Description>
@@ -123,7 +144,7 @@
     </Field.FieldGroup>
 
     {#if files.length === 0}
-      <Empty.Root class="py-8">
+      <Empty.Root>
         <Empty.Header>
           <Empty.Media variant="icon">
             <FolderOpenIcon />
@@ -133,39 +154,32 @@
         </Empty.Header>
       </Empty.Root>
     {:else}
-      <div class="overflow-hidden rounded-lg border">
-        <Table.Root>
-          <Table.Header>
-            <Table.Row>
-              <Table.Head class="pl-4">Snapshot file</Table.Head>
-              <Table.Head class="pr-4 text-right">Actions</Table.Head>
-            </Table.Row>
-          </Table.Header>
-          <Table.Body>
-            {#each files as name (name)}
-              <Table.Row>
-                <Table.Cell class="pl-4 font-mono text-xs">
-                  <div class="flex items-center gap-2">
-                    <FileTextIcon class="size-3.5 shrink-0 text-muted-foreground" />
-                    <span>{name}</span>
-                  </div>
-                </Table.Cell>
-                <Table.Cell class="pr-4 text-right">
-                  <div class="inline-flex items-center gap-1.5">
-                    <Button variant="outline" size="xs" onclick={() => void inspect(name)}>
-                      <EyeIcon data-icon="inline-start" />
-                      Inspect
-                    </Button>
-                    <Button variant="ghost" size="xs" onclick={() => void download(name)}>
-                      <DownloadIcon data-icon="inline-start" />
-                      Download
-                    </Button>
-                  </div>
-                </Table.Cell>
-              </Table.Row>
-            {/each}
-          </Table.Body>
-        </Table.Root>
+      <div class="min-w-0 rounded-lg border p-2">
+        <FileTreeBranch
+          nodes={treeNodes}
+          selected={preview?.name ?? null}
+          onSelect={(node) => void inspect(node.path)}
+        >
+          {#snippet fileAction(file)}
+            <Tooltip.Root>
+              <Tooltip.Trigger>
+                {#snippet child({ props })}
+                  <Button
+                    {...props}
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Download {file.name}"
+                    onclick={() => void download(file.path)}
+                  >
+                    <DownloadIcon />
+                  </Button>
+                {/snippet}
+              </Tooltip.Trigger>
+              <Tooltip.Content>Download</Tooltip.Content>
+            </Tooltip.Root>
+          {/snippet}
+        </FileTreeBranch>
       </div>
     {/if}
   </Card.Content>

@@ -114,7 +114,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--mono);
+  font-family: var(--font-mono);
   color: var(--muted-foreground);
 }
 
@@ -127,7 +127,7 @@
   border-radius: 5px;
   background: var(--background);
   color: var(--foreground);
-  font: 12px var(--mono);
+  font: 12px var(--font-mono);
   transition: border-color 120ms, box-shadow 120ms;
 }
 
@@ -138,7 +138,7 @@
 }
 
 .flow-input.flow-missing {
-  border-color: var(--warn);
+  border-color: var(--destructive);
 }
 
 .flow-mini {
@@ -243,7 +243,7 @@
 }
 
 .flow-cross-join {
-  font: 12px var(--mono);
+  font: 12px var(--font-mono);
   font-weight: 400;
   white-space: nowrap;
 }
@@ -263,7 +263,7 @@
   border: 1px solid var(--border);
   background: var(--background);
   color: var(--muted-foreground);
-  font: 11px var(--mono);
+  font: 11px var(--font-mono);
   white-space: nowrap;
 }
 
@@ -305,7 +305,7 @@
 
 .svelte-flow__edge.variable .svelte-flow__edge-label,
 .svelte-flow__edge-label {
-  font: 11px var(--mono);
+  font: 11px var(--font-mono);
   background: var(--card);
   color: var(--card-foreground);
   border: 1px solid var(--border);

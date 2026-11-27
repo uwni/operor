@@ -117,10 +117,10 @@
         <Accordion.Root type="multiple" value={openGroups}>
           {#each visibleGroups as group (group.instrument.name)}
             <Accordion.Item value={group.instrument.name} class="border-b-0">
-              <Accordion.Trigger class="py-1.5 text-xs hover:no-underline">
+              <Accordion.Trigger>
                 <div class="flex min-w-0 flex-1 items-center gap-1.5 pr-1">
-                  <span class="truncate font-mono font-semibold text-foreground">{group.instrument.name}</span>
-                  <Badge variant="secondary" class="font-mono text-[10px]">{group.commands.length}</Badge>
+                  <span class="truncate font-mono">{group.instrument.name}</span>
+                  <Badge variant="secondary" class="font-mono">{group.commands.length}</Badge>
                 </div>
               </Accordion.Trigger>
               <Accordion.Content class="pb-2">

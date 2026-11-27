@@ -53,11 +53,12 @@ pub fn handle(ctx: *const Context, iter: *std.process.Args.Iterator) !void {
     };
     defer connector.location.deinit(gpa);
 
-    const cwd = if (ctx.config().recipe_dir) |dir|
-        try gpa.dupe(u8, dir)
+    const owned_cwd: ?[:0]u8 = if (ctx.config().recipe_dir == null)
+        try std.process.currentPathAlloc(io, gpa)
     else
-        try std.process.currentPathAlloc(io, gpa);
-    defer gpa.free(cwd);
+        null;
+    defer if (owned_cwd) |p| gpa.free(p);
+    const cwd: []const u8 = ctx.config().recipe_dir orelse owned_cwd.?;
     const web_cfg = ctx.config().web;
     var gateway: Gateway = undefined;
     try gateway.init(gpa, io, .{

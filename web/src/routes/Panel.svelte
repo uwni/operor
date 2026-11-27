@@ -24,6 +24,7 @@
   import { Separator } from "$lib/components/ui/separator";
   import * as Tooltip from "$lib/components/ui/tooltip";
   import { cn } from "$lib/utils";
+  import StatusBadge, { type StatusTone } from "../components/StatusBadge.svelte";
   import AddWidgetSheet from "../components/panel/AddWidgetSheet.svelte";
   import ControlView from "../components/panel/ControlView.svelte";
   import RawConsole from "../components/panel/RawConsole.svelte";
@@ -53,17 +54,17 @@
     };
   });
 
-  const status = $derived.by(() => {
-    if (panel.connection.status !== "open") return { text: "Not connected", dot: "bg-muted-foreground" };
+  const status = $derived.by((): { text: string; tone: StatusTone } => {
+    if (panel.connection.status !== "open") return { text: "Not connected", tone: "muted" };
     switch (panel.sessionState) {
       case "open":
-        return { text: "In use by this panel", dot: "bg-status-ok" };
+        return { text: "In use by this panel", tone: "ok" };
       case "opening":
-        return { text: "Opening…", dot: "bg-muted-foreground animate-pulse" };
+        return { text: "Opening…", tone: "loading" };
       case "released":
-        return { text: "Released", dot: "bg-muted-foreground" };
+        return { text: "Released", tone: "muted" };
       case "closed":
-        return { text: "Not in use", dot: "bg-status-warn" };
+        return { text: "Not in use", tone: "muted" };
     }
   });
 
@@ -97,10 +98,10 @@
         </Breadcrumb.Item>
       </Breadcrumb.List>
     </Breadcrumb.Root>
-    <Badge variant="secondary" class="font-mono text-xs">{resource}</Badge>
+    <Badge variant="outline" class="px-1.5 font-mono text-muted-foreground">{resource}</Badge>
   </div>
 
-  <Card.Root size="sm">
+  <Card.Root>
     <Card.Content class="flex flex-wrap items-center gap-3">
       <div class="flex min-w-0 flex-col gap-0.5">
         <h1 class="truncate text-base font-semibold tracking-tight">{panel.adapter?.description ?? adapter}</h1>
@@ -109,10 +110,7 @@
       <Separator orientation="vertical" class="hidden h-5 data-vertical:self-center sm:block" />
 
       <div class="flex items-center gap-2">
-        <Badge variant="outline">
-          <span class={cn("size-1.5 shrink-0 rounded-full", status.dot)} aria-hidden="true"></span>
-          {status.text}
-        </Badge>
+        <StatusBadge tone={status.tone} label={status.text} />
         {#if panel.sessionState === "open"}
           <Tooltip.Root>
             <Tooltip.Trigger>
@@ -135,7 +133,7 @@
 
       <div class="ml-auto flex flex-wrap items-center gap-2">
         {#if panel.waiting > 1}
-          <Badge variant="secondary" class="font-mono tabular-nums">{panel.waiting} waiting</Badge>
+          <Badge variant="outline" class="px-1.5 text-muted-foreground tabular-nums">{panel.waiting} waiting</Badge>
         {/if}
         <Button variant="outline" size="sm" disabled={panel.sessionState !== "open"} onclick={() => panel.readAll()}>
           <RefreshCwIcon data-icon="inline-start" />
@@ -179,7 +177,7 @@
   {/if}
   {#if panel.layoutProblem}
     <Alert.Root>
-      <TriangleAlertIcon class="text-status-warn" />
+      <TriangleAlertIcon />
       <Alert.Title>Layout fallback</Alert.Title>
       <Alert.Description>{panel.layoutProblem}</Alert.Description>
     </Alert.Root>
@@ -208,7 +206,6 @@
       {@const command = widget.kind === "raw" ? null : panel.command(widget.command)}
       {@const wide = widget.kind === "raw" || (widget.kind === "reading" && (widget.style === "gauge" || widget.style === "trend"))}
       <Card.Root
-        size="sm"
         class={cn("min-w-0", wide && "sm:col-span-2", dragging === entry.id && "opacity-40", panel.editing && "cursor-grab")}
         draggable={panel.editing}
         ondragstart={(event) => {
@@ -233,7 +230,7 @@
         {/if}
 
         {#if panel.editing}
-          <Card.Footer class="gap-2 py-2">
+          <Card.Footer class="gap-2">
             <ButtonGroup.Root>
               <Tooltip.Root>
                 <Tooltip.Trigger>

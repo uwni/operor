@@ -5,12 +5,11 @@
   import EraserIcon from "@lucide/svelte/icons/eraser";
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
   import * as Alert from "$lib/components/ui/alert";
-  import { Badge } from "$lib/components/ui/badge";
   import { Button } from "$lib/components/ui/button";
   import * as Card from "$lib/components/ui/card";
   import * as Kbd from "$lib/components/ui/kbd";
   import * as Tooltip from "$lib/components/ui/tooltip";
-  import { cn } from "$lib/utils";
+  import StatusBadge from "../components/StatusBadge.svelte";
   import { info } from "../lib/app.svelte";
   import { pageRepl } from "../lib/repl/terminal";
 
@@ -23,13 +22,9 @@
   }
 </script>
 
-<section class="flex h-[calc(100vh-5.5rem)] min-h-[340px] flex-col gap-3">
+<section class="flex h-[calc(100svh-var(--header-height)-4rem)] min-h-[340px] flex-col gap-3">
   <div class="flex flex-wrap items-center gap-3">
-    <h1 class="text-lg font-semibold tracking-tight">REPL</h1>
-    <Badge variant={ended ? "secondary" : "outline"} class="font-mono">
-      <span class={cn("size-1.5 shrink-0 rounded-full", ended ? "bg-muted-foreground" : "bg-status-ok")} aria-hidden="true"></span>
-      {ended ? "ended" : "connected"}
-    </Badge>
+    <StatusBadge tone={ended ? "muted" : "ok"} label={ended ? "Ended" : "Connected"} />
     <span class="flex items-center gap-1.5 text-xs text-muted-foreground">
       <span>Commands of <code class="font-mono">{info().exe_name} repl</code>; type</span>
       <Kbd.Root>help</Kbd.Root>
@@ -78,8 +73,10 @@
     </Alert.Root>
   {/if}
 
-  <Card.Root class="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-    <div class="terminal-host min-h-0 flex-1 bg-muted p-2.5" {@attach (host) => view.attach(host)}></div>
+  <Card.Root class="flex min-h-0 flex-1 flex-col">
+    <Card.Content class="flex min-h-0 flex-1 flex-col">
+      <div class="terminal-host min-h-0 flex-1 overflow-hidden rounded-lg bg-muted p-2.5" {@attach (host) => view.attach(host)}></div>
+    </Card.Content>
   </Card.Root>
 </section>
 

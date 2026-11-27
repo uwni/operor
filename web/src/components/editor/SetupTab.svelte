@@ -20,6 +20,7 @@
   import { Spinner } from "$lib/components/ui/spinner";
   import * as Tooltip from "$lib/components/ui/tooltip";
   import { cn } from "$lib/utils";
+  import DirectoryPicker from "../DirectoryPicker.svelte";
   import { rpc } from "../../lib/app.svelte";
   import { getEditor } from "../../lib/recipe/context";
   import { errorText } from "../../lib/rpc";
@@ -78,6 +79,16 @@
             bind:value={dirInput}
           />
           <InputGroup.Addon align="inline-end">
+            <DirectoryPicker
+              compact
+              value={dirInput}
+              onselect={(picked) => {
+                dirInput = picked;
+                void editor.useAdapters(picked).then((ok) => {
+                  if (ok) toast.success("Adapter directory updated");
+                });
+              }}
+            />
             <InputGroup.Button type="submit">Use</InputGroup.Button>
           </InputGroup.Addon>
         </InputGroup.Root>
@@ -98,7 +109,7 @@
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-1.5">
           <h3 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Instruments</h3>
-          <Badge variant="secondary" class="font-mono text-[10px]">{recipe.instruments.length}</Badge>
+          <Badge variant="secondary" class="font-mono">{recipe.instruments.length}</Badge>
         </div>
         <div class="flex items-center gap-1">
           <Tooltip.Root>
@@ -127,13 +138,13 @@
       {/if}
 
       {#if recipe.instruments.length === 0}
-        <Empty.Root class="py-6">
+        <Empty.Root>
           <Empty.Header>
             <Empty.Media variant="icon">
               <CpuIcon />
             </Empty.Media>
-            <Empty.Title class="text-sm">No instruments yet</Empty.Title>
-            <Empty.Description class="text-xs">Add an instrument to unlock its adapter commands in the library.</Empty.Description>
+            <Empty.Title>No instruments yet</Empty.Title>
+            <Empty.Description>Add an instrument to unlock its adapter commands in the library.</Empty.Description>
           </Empty.Header>
           <Empty.Content>
             <Button variant="outline" size="xs" onclick={() => editor.addInstrument()}>

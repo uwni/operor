@@ -22,7 +22,7 @@
         <PlusIcon data-icon="inline-start" />
         Add widget
         {#if availableCount > 0}
-          <Badge variant="secondary" class="ml-0.5 font-mono text-[10px]">{availableCount}</Badge>
+          <Badge variant="secondary" class="ml-0.5 font-mono">{availableCount}</Badge>
         {/if}
       </Button>
     {/snippet}
@@ -49,7 +49,7 @@
                   <div class="flex min-w-0 flex-1 flex-col gap-0.5">
                     <div class="flex items-center justify-between gap-2">
                       <span class="truncate font-mono text-xs font-medium">{command.name}</span>
-                      <Badge variant="secondary" class="shrink-0 text-[10px]">
+                      <Badge variant="secondary" class="shrink-0">
                         {command.read === null ? "control" : "reading"}
                       </Badge>
                     </div>

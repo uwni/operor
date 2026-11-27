@@ -43,11 +43,11 @@
 </script>
 
 <Card.Header>
-  <Card.Title class="truncate font-mono text-xs" title={command?.description ?? undefined}>
+  <Card.Title class="truncate font-mono" title={command?.description ?? undefined}>
     {reading.label || reading.command}{reading.part !== null ? ` [${reading.part}]` : ""}
   </Card.Title>
   {#if fixed}
-    <Card.Description class="font-mono text-[11px]">{fixed}</Card.Description>
+    <Card.Description class="font-mono">{fixed}</Card.Description>
   {/if}
   <Card.Action>
     <Tooltip.Root>
@@ -144,7 +144,7 @@
       <span class="truncate tabular-nums">Read {formatAge(request.at, panel.now)}</span>
     {/if}
     {#if reading.interval > 0}
-      <Badge variant="secondary" class="ml-auto font-mono text-[10px]">every {reading.interval / 1000} s</Badge>
+      <Badge variant="secondary" class="ml-auto font-mono">every {reading.interval / 1000} s</Badge>
     {/if}
   </div>
 </Card.Content>
@@ -159,12 +159,12 @@
   }
 
   .light.on {
-    background: var(--ok);
-    box-shadow: 0 0 10px var(--ok);
+    background: var(--primary);
+    box-shadow: 0 0 10px var(--primary);
   }
 
   .light.on.alarm {
-    background: var(--err);
-    box-shadow: 0 0 10px var(--err);
+    background: var(--destructive);
+    box-shadow: 0 0 10px var(--destructive);
   }
 </style>

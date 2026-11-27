@@ -31,7 +31,7 @@ export default defineConfig({
     // Everything the page needs is in the three files, so the script is
     // large; most of it is ECharts' gauge and xterm.js, the REPL's terminal.
     assetsInlineLimit: () => true,
-    chunkSizeWarningLimit: 2100,
+    chunkSizeWarningLimit: 2200,
     rolldownOptions: {
       output: {
         entryFileNames: "assets/index.js",

@@ -11,7 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@lucide/svelte": "^1.81.0",
+    "@lucide/svelte": "^1.82.0",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
     "@xyflow/svelte": "1.7.1",
@@ -31,6 +31,7 @@
     "@tsconfig/svelte": "5.0.9",
     "mode-watcher": "^1.1.0",
     "paneforge": "^1.0.2",
+    "shadcn-svelte": "^1.8.2",
     "svelte": "5.59.1",
     "svelte-check": "4.7.8",
     "svelte-sonner": "^1.2.3",

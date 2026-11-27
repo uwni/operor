@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { mode } from "mode-watcher";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
   import { Label } from "$lib/components/ui/label";
@@ -8,7 +9,8 @@
 
   let { series }: { series: FrameSeries } = $props();
 
-  const fallbackPalette = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#65a30d"];
+  const lightPalette = ["#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#65a30d"];
+  const darkPalette = ["#60a5fa", "#f87171", "#4ade80", "#fbbf24", "#a78bfa", "#22d3ee", "#f472b6", "#a3e635"];
   const metadataColumns = new Set(["seq", "recorded_at"]);
   const height = 320;
   const frameChoice = "frame";
@@ -18,8 +20,7 @@
   let shown = $state<string[]>([]);
   /** Column on the horizontal axis; empty for the frame number. */
   let horizontal = $state("");
-  let palette = $state<string[]>(fallbackPalette);
-  let themeTick = $state(0);
+  const palette = $derived(mode.current === "dark" ? darkPalette : lightPalette);
 
   function defaultShown(s: FrameSeries): string[] {
     const hasPoints = s.x.length > 0;
@@ -35,15 +36,6 @@
     horizontal = "";
   });
 
-  $effect(() => {
-    const media = matchMedia("(prefers-color-scheme: dark)");
-    const update = () => {
-      themeTick++;
-    };
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  });
-
   /** The selected columns, with rows whose horizontal value is not a number left out. */
   function plotData(columns: string[], x: string): uPlot.AlignedData {
     const ys = columns.map((column) => series.values[series.columns.indexOf(column)] ?? []);
@@ -54,15 +46,14 @@
   }
 
   $effect(() => {
-    void themeTick;
+    void mode.current;
     if (!container) return;
     const target = container;
     const columns = shown;
     const x = horizontal;
+    const colors = palette;
     // The canvas cannot use CSS variables directly.
     const style = getComputedStyle(target);
-    const colors = fallbackPalette.map((fallback, i) => style.getPropertyValue(`--chart-${i + 1}`).trim() || fallback);
-    palette = colors;
     const muted = style.getPropertyValue("--muted-foreground").trim();
     const grid = style.getPropertyValue("--border").trim();
     const axis = { stroke: muted, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid, width: 1 } };

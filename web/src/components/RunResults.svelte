@@ -20,6 +20,7 @@
   import * as Table from "$lib/components/ui/table";
   import * as ToggleGroup from "$lib/components/ui/toggle-group";
   import * as Tooltip from "$lib/components/ui/tooltip";
+  import DataSourceBadge from "./DataSourceBadge.svelte";
   import { rpc } from "../lib/app.svelte";
   import { saveFile } from "../lib/files";
   import { baseName } from "../lib/format";
@@ -183,21 +184,13 @@
   }
 </script>
 
-<Card.Root size="sm">
+<Card.Root>
   <Card.Header>
     <div class="flex flex-wrap items-center gap-2">
       <Card.Title>Persisted results</Card.Title>
-      <Badge variant="outline" class="font-mono text-[11px]">
-        {#if activeSource === "database"}
-          <DatabaseIcon data-icon="inline-start" />
-          PostgreSQL
-        {:else}
-          <FileSpreadsheetIcon data-icon="inline-start" />
-          CSV
-        {/if}
-      </Badge>
+      <DataSourceBadge source={activeSource} />
       {#if result}
-        <Badge variant="secondary" class="font-mono text-[11px] tabular-nums">
+        <Badge variant="outline" class="px-1.5 text-muted-foreground tabular-nums">
           {result.total_rows.toLocaleString()} {result.total_rows === 1 ? "row" : "rows"}
         </Badge>
       {/if}
@@ -298,7 +291,7 @@
         <Skeleton class="h-6 w-full" />
       </div>
     {:else if result && result.total_rows === 0}
-      <Empty.Root class="py-8">
+      <Empty.Root>
         <Empty.Header>
           <Empty.Media variant="icon">
             <Table2Icon />
@@ -332,18 +325,13 @@
 
       <div class="max-h-[540px] overflow-auto rounded-lg border">
         <Table.Root>
-          <Table.Header class="sticky top-0 z-10 bg-muted/95 backdrop-blur-xs">
+          <Table.Header class="sticky top-0 z-10 bg-muted">
             <Table.Row>
               {#if showRowIndex}
-                <Table.Head class="w-14 text-right font-mono text-xs text-muted-foreground">#</Table.Head>
+                <Table.Head class="w-14 text-right text-muted-foreground">#</Table.Head>
               {/if}
               {#each result.columns as column, colIndex (column)}
-                <Table.Head
-                  class={[
-                    "font-mono text-xs whitespace-nowrap",
-                    numericColumns.has(colIndex) && "text-right",
-                  ]}
-                >
+                <Table.Head class={[numericColumns.has(colIndex) && "text-right"]}>
                   {column}
                 </Table.Head>
               {/each}
@@ -353,7 +341,7 @@
             {#each result.rows as row, rowIndex (result.offset + rowIndex)}
               <Table.Row>
                 {#if showRowIndex}
-                  <Table.Cell class="text-right font-mono text-xs tabular-nums text-muted-foreground">
+                  <Table.Cell class="text-right tabular-nums text-muted-foreground">
                     {result.offset + rowIndex + 1}
                   </Table.Cell>
                 {/if}
@@ -361,7 +349,7 @@
                   {@const cell = row[colIndex] ?? null}
                   <Table.Cell
                     class={[
-                      "max-w-[24rem] truncate font-mono text-xs whitespace-nowrap",
+                      "max-w-[24rem] truncate",
                       numericColumns.has(colIndex) && "text-right tabular-nums",
                     ]}
                     title={cell !== null && cell.length > 36 ? cell : undefined}

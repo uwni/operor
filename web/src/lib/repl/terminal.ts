@@ -56,12 +56,13 @@ function pageValue(name: string): string {
 }
 
 function theme(): ITheme {
+  const dark = darkScheme.matches;
   return {
-    ...palettes[darkScheme.matches ? "dark" : "light"],
-    background: pageValue("--panel"),
-    foreground: pageValue("--fg"),
-    cursor: pageValue("--fg"),
-    selectionBackground: pageValue("--border"),
+    ...palettes[dark ? "dark" : "light"],
+    background: dark ? "#262626" : "#f5f5f5",
+    foreground: dark ? "#fafafa" : "#0a0a0a",
+    cursor: dark ? "#fafafa" : "#0a0a0a",
+    selectionBackground: dark ? "#404040" : "#e5e5e5",
   };
 }
 
@@ -73,7 +74,7 @@ class TerminalView {
 
   constructor() {
     this.terminal = new Terminal({
-      fontFamily: pageValue("--mono"),
+      fontFamily: pageValue("--font-mono") || "ui-monospace, monospace",
       fontSize: 13,
       scrollback: 5000,
       cursorBlink: true,

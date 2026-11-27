@@ -28,7 +28,7 @@
   import * as ToggleGroup from "$lib/components/ui/toggle-group";
   import * as Tooltip from "$lib/components/ui/tooltip";
   import { useHighlightedCode } from "$lib/hooks/use-highlighted-code.svelte";
-  import { cn } from "$lib/utils";
+  import StatusBadge from "../components/StatusBadge.svelte";
   import Library from "../components/editor/Library.svelte";
   import Sidebar, { type InspectorTab } from "../components/editor/Sidebar.svelte";
   import Canvas from "../components/flow/Canvas.svelte";
@@ -121,7 +121,7 @@
   });
 </script>
 
-<div class="flex h-[calc(100vh-3rem)] flex-col overflow-hidden">
+<div class="flex h-[calc(100svh-var(--header-height))] flex-col overflow-hidden md:h-[calc(100svh-var(--header-height)-1rem)] md:rounded-b-xl">
   <div class="flex shrink-0 flex-wrap items-center gap-2 border-b bg-card px-3 py-1.5">
     <Breadcrumb.Root>
       <Breadcrumb.List>
@@ -145,23 +145,14 @@
     </Breadcrumb.Root>
 
     {#if editor.dirty}
-      <Badge variant="secondary">edited</Badge>
+      <Badge variant="outline" class="px-1.5 text-muted-foreground">Edited</Badge>
     {/if}
 
     <button type="button" class="inline-flex cursor-pointer items-center rounded-full" onclick={openProblems}>
-      {#if status.tone === "checking"}
-        <Badge variant="secondary">
-          <Spinner data-icon="inline-start" />
-          {status.text}
-        </Badge>
-      {:else if status.tone === "err"}
-        <Badge variant="destructive">{status.text}</Badge>
-      {:else}
-        <Badge variant="outline">
-          <span class={cn("size-1.5 shrink-0 rounded-full", status.tone === "ok" ? "bg-status-ok" : "bg-status-warn")} aria-hidden="true"></span>
-          {status.text}
-        </Badge>
-      {/if}
+      <StatusBadge
+        tone={status.tone === "checking" ? "loading" : status.tone === "err" ? "error" : status.tone === "ok" ? "ok" : "warn"}
+        label={status.text}
+      />
     </button>
 
     <Separator orientation="vertical" class="h-4 data-vertical:self-center" />

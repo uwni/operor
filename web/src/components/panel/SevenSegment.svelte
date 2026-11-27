@@ -63,11 +63,11 @@
   .segments {
     height: 2.6em;
     max-width: 100%;
-    color: var(--ok);
+    color: var(--primary);
   }
 
   .alarm {
-    color: var(--err);
+    color: var(--destructive);
   }
 
   rect,

@@ -45,7 +45,7 @@
   }
 
   .limit {
-    stroke: var(--err);
+    stroke: var(--destructive);
     stroke-width: 1;
     stroke-dasharray: 3 3;
     vector-effect: non-scaling-stroke;

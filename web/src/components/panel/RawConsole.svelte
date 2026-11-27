@@ -53,7 +53,7 @@
 </script>
 
 <Card.Header>
-  <Card.Title class="font-mono text-xs">Raw commands</Card.Title>
+  <Card.Title class="font-mono">Raw commands</Card.Title>
   {#if exchanges.length > 0}
     <Card.Action>
       <Button variant="ghost" size="xs" onclick={() => (exchanges = [])}>

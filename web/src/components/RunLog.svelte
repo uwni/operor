@@ -56,7 +56,7 @@
   }
 </script>
 
-<Card.Root size="sm">
+<Card.Root>
   <Card.Header>
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex flex-col gap-0.5">
@@ -94,7 +94,7 @@
           <ToggleGroup.Item value="issues">
             Warn &amp; Err
             {#if issueCount > 0}
-              <Badge variant="destructive" class="ml-1 font-mono text-[10px]">{issueCount}</Badge>
+              <Badge variant="destructive" class="ml-1 font-mono">{issueCount}</Badge>
             {/if}
           </ToggleGroup.Item>
           {#if dryCount > 0}
@@ -117,7 +117,7 @@
         Waiting for log output…
       </div>
     {:else if filtered.length === 0}
-      <Empty.Root class="py-8">
+      <Empty.Root>
         <Empty.Header>
           <Empty.Media variant="icon">
             <SearchIcon />
@@ -156,9 +156,9 @@
           {#each filtered as line, i (i)}
             <CodeBlock.Line
               class={cn(
-                line.level === "warning" && "text-status-warn",
-                line.level === "error" && "text-status-err",
-                line.level === "dry_run" && "text-status-dry",
+                line.level === "warning" && "font-medium text-foreground",
+                line.level === "error" && "text-destructive",
+                line.level === "dry_run" && "text-muted-foreground",
                 line.level === "state" && "italic text-muted-foreground",
               )}
               code={line.text}

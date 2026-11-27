@@ -6,6 +6,7 @@
   import { GaugeChart, type GaugeSeriesOption } from "echarts/charts";
   import { init, use, type ComposeOption, type ECharts } from "echarts/core";
   import { CanvasRenderer } from "echarts/renderers";
+  import { mode } from "mode-watcher";
   import { onMount } from "svelte";
   import { formatNumber } from "../../lib/panel/values";
 
@@ -30,9 +31,9 @@
     const span = max - min || 1;
     const fraction = (limit: number) => Math.min(1, Math.max(0, (limit - min) / span));
     const bands: [number, string][] = [];
-    if (low !== null) bands.push([fraction(low), color("--err")]);
-    bands.push([high !== null ? fraction(high) : 1, color("--ok")]);
-    if (high !== null) bands.push([1, color("--err")]);
+    if (low !== null) bands.push([fraction(low), color("--destructive")]);
+    bands.push([high !== null ? fraction(high) : 1, color("--primary")]);
+    if (high !== null) bands.push([1, color("--destructive")]);
     return {
       series: [
         {
@@ -69,8 +70,8 @@
   });
 
   $effect(() => {
-    // The props that the option reads.
-    void [value, min, max, low, high];
+    // The props and theme that the option reads.
+    void [value, min, max, low, high, mode.current];
     chart?.setOption(option());
   });
 </script>

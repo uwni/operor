@@ -1,17 +1,15 @@
-<!-- Choosing a recipe: the directories and recipes in a directory, as `operor
-     web` lists them, starting where it runs; and making a new recipe. -->
+<!-- Choosing a recipe: a lazy-loaded file tree of directories and recipes as
+     `operor web` lists them, starting where it runs; and making a new recipe. -->
 <script lang="ts">
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
-  import FileCode2Icon from "@lucide/svelte/icons/file-code-2";
-  import FolderIcon from "@lucide/svelte/icons/folder";
+  import CornerDownRightIcon from "@lucide/svelte/icons/corner-down-right";
   import FolderOpenIcon from "@lucide/svelte/icons/folder-open";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SearchIcon from "@lucide/svelte/icons/search";
   import XIcon from "@lucide/svelte/icons/x";
   import { toast } from "svelte-sonner";
   import * as Alert from "$lib/components/ui/alert";
-  import { Badge } from "$lib/components/ui/badge";
   import * as Breadcrumb from "$lib/components/ui/breadcrumb";
   import { Button } from "$lib/components/ui/button";
   import * as Card from "$lib/components/ui/card";
@@ -21,11 +19,11 @@
   import * as InputGroup from "$lib/components/ui/input-group";
   import { Skeleton } from "$lib/components/ui/skeleton";
   import { Spinner } from "$lib/components/ui/spinner";
-  import * as Table from "$lib/components/ui/table";
   import * as Tooltip from "$lib/components/ui/tooltip";
+  import FileTreeBranch, { type FileTreeNode } from "../components/FileTreeBranch.svelte";
   import { app, token } from "../lib/app.svelte";
-  import { joinPath } from "../lib/format";
-  import { listFiles, writeFile, type Listing } from "../lib/gateway";
+  import { joinPath, pathCrumbs } from "../lib/format";
+  import { listFiles, writeFile, type Entry, type Listing } from "../lib/gateway";
   import { href } from "../lib/route.svelte";
   import { errorText } from "../lib/rpc";
 
@@ -41,37 +39,33 @@
 
   const newRecipe = "instruments: {}\npipeline:\n  record: all\ntasks: []\n";
 
-  const breadcrumbs = $derived.by(() => {
-    const path = listing?.dir ?? current;
-    const isWindows = path.includes("\\") && !path.includes("/");
-    const sep = isWindows ? "\\" : "/";
-    const parts = path.split(/[\\/]+/).filter(Boolean);
-    const items: { label: string; path: string }[] = [];
-    if (!isWindows && path.startsWith("/")) {
-      items.push({ label: "/", path: "/" });
-      let acc = "";
-      for (const part of parts) {
-        acc += `/${part}`;
-        items.push({ label: part, path: acc });
-      }
-    } else {
-      let acc = "";
-      for (let i = 0; i < parts.length; i++) {
-        const part = parts[i]!;
-        acc = i === 0 ? (part.endsWith(":") ? `${part}${sep}` : part) : joinPath(acc, part);
-        items.push({ label: part, path: acc });
-      }
-    }
-    return items;
-  });
+  const breadcrumbs = $derived(pathCrumbs(listing?.dir ?? current));
+
+  function toTreeNodes(baseDir: string, entries: Entry[]): FileTreeNode[] {
+    return entries
+      .filter((entry) => entry.directory || entry.kind === "recipe")
+      .map((entry) => {
+        const fullPath = joinPath(baseDir, entry.name);
+        return entry.directory
+          ? { type: "folder", name: entry.name, path: fullPath }
+          : {
+              type: "file",
+              name: entry.name,
+              path: fullPath,
+              href: href({ name: "recipe", path: fullPath, adapters: null }),
+            };
+      });
+  }
 
   const visibleEntries = $derived(
     (listing?.entries ?? []).filter((entry) => entry.directory || entry.kind === "recipe"),
   );
 
-  const filteredEntries = $derived.by(() => {
+  const filteredNodes = $derived.by(() => {
+    if (!listing) return [];
     const q = filter.trim().toLowerCase();
-    return q === "" ? visibleEntries : visibleEntries.filter((entry) => entry.name.toLowerCase().includes(q));
+    const entries = q === "" ? visibleEntries : visibleEntries.filter((entry) => entry.name.toLowerCase().includes(q));
+    return toTreeNodes(listing.dir, entries);
   });
 
   $effect(() => {
@@ -88,6 +82,11 @@
       },
     );
   });
+
+  async function loadFolder(folder: FileTreeNode): Promise<FileTreeNode[]> {
+    const result = await listFiles(token(), folder.path);
+    return toTreeNodes(result.dir, result.entries);
+  }
 
   function openNewDialog(): void {
     name = "";
@@ -123,15 +122,7 @@
   }
 </script>
 
-<div class="mx-auto flex max-w-4xl flex-col gap-4">
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <h1 class="text-lg font-semibold tracking-tight">Recipes</h1>
-    <Button size="sm" disabled={listing === null} onclick={openNewDialog}>
-      <PlusIcon data-icon="inline-start" />
-      New recipe
-    </Button>
-  </div>
-
+<div class="flex flex-col gap-4">
   <div class="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2">
     {#if listing?.parent !== null && listing !== null}
       {@const parentDir = listing.parent}
@@ -167,7 +158,7 @@
         <InputGroup.Addon>
           <SearchIcon />
         </InputGroup.Addon>
-        <InputGroup.Input class="text-xs" placeholder="Filter…" bind:value={filter} />
+        <InputGroup.Input placeholder="Filter…" bind:value={filter} />
         {#if filter !== ""}
           <InputGroup.Addon align="inline-end">
             <InputGroup.Button size="icon-xs" aria-label="Clear filter" onclick={() => (filter = "")}>
@@ -177,6 +168,10 @@
         {/if}
       </InputGroup.Root>
     {/if}
+    <Button size="sm" disabled={listing === null} onclick={openNewDialog}>
+      <PlusIcon data-icon="inline-start" />
+      New recipe
+    </Button>
   </div>
 
   {#if problem}
@@ -186,13 +181,10 @@
       <Alert.Description>{problem}</Alert.Description>
     </Alert.Root>
   {:else if listing === null}
-    <Card.Root size="sm">
-      <Card.Content class="flex flex-col gap-2.5 py-4">
+    <Card.Root>
+      <Card.Content class="flex flex-col gap-2.5">
         {#each [1, 2, 3, 4] as row (row)}
-          <div class="flex items-center justify-between gap-4">
-            <Skeleton class="h-4 w-48" />
-            <Skeleton class="h-5 w-14 rounded-full" />
-          </div>
+          <Skeleton class="h-7 w-2/3" />
         {/each}
       </Card.Content>
     </Card.Root>
@@ -225,10 +217,10 @@
       </Card.Content>
     </Card.Root>
   {:else}
-    <Card.Root size="sm">
-      <Card.Content class="px-0">
-        {#if filteredEntries.length === 0}
-          <Empty.Root class="py-8">
+    <Card.Root>
+      <Card.Content>
+        {#if filteredNodes.length === 0}
+          <Empty.Root>
             <Empty.Header>
               <Empty.Media variant="icon">
                 <SearchIcon />
@@ -241,42 +233,28 @@
             </Empty.Content>
           </Empty.Root>
         {:else}
-          <Table.Root>
-            <Table.Header>
-              <Table.Row>
-                <Table.Head class="pl-4">Name</Table.Head>
-                <Table.Head class="w-28 pr-4 text-right">Type</Table.Head>
-              </Table.Row>
-            </Table.Header>
-            <Table.Body>
-              {#each filteredEntries as entry (entry.name)}
-                <Table.Row>
-                  <Table.Cell class="pl-4">
-                    {#if entry.directory}
-                      <a
-                        href={href({ name: "recipes", dir: joinPath(listing.dir, entry.name) })}
-                        class="inline-flex items-center gap-2 text-foreground hover:text-primary hover:underline"
+          {#key listing.dir}
+            <FileTreeBranch nodes={filteredNodes} loadChildren={loadFolder}>
+              {#snippet folderAction(folder)}
+                <Tooltip.Root>
+                  <Tooltip.Trigger>
+                    {#snippet child({ props })}
+                      <Button
+                        {...props}
+                        href={href({ name: "recipes", dir: folder.path })}
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label="Open {folder.name}"
                       >
-                        <FolderIcon class="size-4 shrink-0 text-muted-foreground" />
-                        <span>{entry.name}/</span>
-                      </a>
-                    {:else}
-                      <a
-                        href={href({ name: "recipe", path: joinPath(listing.dir, entry.name), adapters: null })}
-                        class="inline-flex items-center gap-2 font-mono text-xs text-primary hover:underline"
-                      >
-                        <FileCode2Icon class="size-4 shrink-0" />
-                        <span>{entry.name}</span>
-                      </a>
-                    {/if}
-                  </Table.Cell>
-                  <Table.Cell class="pr-4 text-right">
-                    <Badge variant={entry.directory ? "secondary" : "outline"}>{entry.directory ? "folder" : "recipe"}</Badge>
-                  </Table.Cell>
-                </Table.Row>
-              {/each}
-            </Table.Body>
-          </Table.Root>
+                        <CornerDownRightIcon />
+                      </Button>
+                    {/snippet}
+                  </Tooltip.Trigger>
+                  <Tooltip.Content>Open folder</Tooltip.Content>
+                </Tooltip.Root>
+              {/snippet}
+            </FileTreeBranch>
+          {/key}
         {/if}
       </Card.Content>
     </Card.Root>

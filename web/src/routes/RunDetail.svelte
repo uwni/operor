@@ -238,10 +238,10 @@
     {#if run}
       <StatusBadge status={run.status} />
       {#if run.dry_run}
-        <Badge variant="outline" class="font-mono text-status-dry">dry run</Badge>
+        <Badge variant="outline" class="px-1.5 text-muted-foreground">Dry run</Badge>
       {/if}
       {#if run.owner}
-        <Badge variant="secondary" class="font-mono">{run.owner}</Badge>
+        <Badge variant="outline" class="px-1.5 text-muted-foreground">{run.owner}</Badge>
       {/if}
       <div class="ml-auto flex items-center gap-2">
         <Button href={href({ name: "recipe", path: run.recipe, adapters: run.adapter_dir })} variant="outline" size="sm">
@@ -300,7 +300,7 @@
     {/if}
 
     {#if run}
-      <Card.Root size="sm">
+      <Card.Root>
         <Card.Content class="flex flex-col gap-3">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div class="flex min-w-0 flex-col gap-0.5">
@@ -377,13 +377,15 @@
     />
 
     <Tabs.Root bind:value={activeTab}>
-      <Tabs.List>
+      <Tabs.List
+        class="**:data-[slot=badge]:min-w-5 **:data-[slot=badge]:rounded-full **:data-[slot=badge]:bg-muted-foreground/30 **:data-[slot=badge]:px-1"
+      >
         {#if hasPersisted}
           <Tabs.Trigger value="results">
             <Table2Icon data-icon="inline-start" />
             Results
             {#if persistedRows !== null}
-              <Badge variant="secondary" class="ml-1 font-mono text-[10px] tabular-nums">
+              <Badge variant="secondary" class="tabular-nums">
                 {persistedRows.toLocaleString()}
               </Badge>
             {/if}
@@ -392,7 +394,7 @@
         <Tabs.Trigger value="log">
           <ScrollTextIcon data-icon="inline-start" />
           Event log
-          <Badge variant={issueCount > 0 ? "destructive" : "secondary"} class="ml-1 font-mono text-[10px]">
+          <Badge variant={issueCount > 0 ? "destructive" : "secondary"}>
             {lines.length}
           </Badge>
         </Tabs.Trigger>
@@ -400,7 +402,7 @@
           <FolderArchiveIcon data-icon="inline-start" />
           Files &amp; snapshots
           {#if files.length > 0 || hasPersisted}
-            <Badge variant="secondary" class="ml-1 font-mono text-[10px]">{files.length}</Badge>
+            <Badge variant="secondary">{files.length}</Badge>
           {/if}
         </Tabs.Trigger>
       </Tabs.List>

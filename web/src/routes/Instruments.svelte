@@ -23,6 +23,7 @@
   import * as Table from "$lib/components/ui/table";
   import * as Tooltip from "$lib/components/ui/tooltip";
   import { cn } from "$lib/utils";
+  import DirectoryPicker from "../components/DirectoryPicker.svelte";
   import { app, info, rpc } from "../lib/app.svelte";
   import { joinPath } from "../lib/format";
   import type { AdapterInfo, Resource } from "../lib/protocol.gen";
@@ -116,13 +117,10 @@
   }
 </script>
 
-<div class="flex flex-col gap-5">
-  <div class="flex flex-col gap-1">
-    <h1 class="text-lg font-semibold tracking-tight">Instruments</h1>
-    <p class="text-sm text-muted-foreground">
-      A panel controls one instrument through its adapter. While the panel is open, runs cannot use that instrument.
-    </p>
-  </div>
+<div class="flex flex-col gap-4">
+  <p class="text-sm text-muted-foreground">
+    A panel controls one instrument through its adapter. While the panel is open, runs cannot use that instrument.
+  </p>
 
   <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-5">
     <Card.Root class="lg:col-span-3">
@@ -141,6 +139,13 @@
                 </InputGroup.Addon>
                 <InputGroup.Input id="adapter-dir" class="font-mono text-xs" bind:value={dirInput} placeholder="/path/to/adapters" />
                 <InputGroup.Addon align="inline-end">
+                  <DirectoryPicker
+                    value={dirInput}
+                    onselect={(picked) => {
+                      dirInput = picked;
+                      location.hash = href({ name: "instruments", adapters: picked });
+                    }}
+                  />
                   <InputGroup.Button type="submit" variant="secondary">Use</InputGroup.Button>
                 </InputGroup.Addon>
               </InputGroup.Root>
@@ -203,7 +208,7 @@
                               <div class="flex min-w-0 flex-1 flex-col gap-0.5">
                                 <div class="flex items-center justify-between gap-2">
                                   <span class="truncate font-mono text-xs font-medium">{found.name}</span>
-                                  <Badge variant="secondary" class="shrink-0 font-mono text-[10px]">
+                                  <Badge variant="outline" class="shrink-0 px-1.5 text-muted-foreground tabular-nums">
                                     {found.commands.length} cmd{found.commands.length === 1 ? "" : "s"}
                                   </Badge>
                                 </div>
@@ -225,7 +230,7 @@
                     {#if meta}
                       <span>{meta}</span>
                     {/if}
-                    <Badge variant="secondary" class="font-mono">{selectedAdapter.commands.length} commands</Badge>
+                    <Badge variant="outline" class="px-1.5 text-muted-foreground tabular-nums">{selectedAdapter.commands.length} commands</Badge>
                   </div>
                 {/if}
               {/if}
@@ -252,7 +257,7 @@
       </Card.Footer>
     </Card.Root>
 
-    <Card.Root size="sm" class="lg:col-span-2">
+    <Card.Root class="lg:col-span-2">
       <Card.Header>
         <Card.Title>Discovered VISA resources</Card.Title>
         <Card.Description>Click an instrument to select it or launch its panel directly.</Card.Description>
@@ -268,17 +273,15 @@
           </Button>
         </Card.Action>
       </Card.Header>
-      <Card.Content class="px-0">
+      <Card.Content>
         {#if resourcesProblem}
-          <div class="px-3">
-            <Alert.Root variant="destructive">
-              <CircleAlertIcon />
-              <Alert.Title>VISA scan failed</Alert.Title>
-              <Alert.Description>{resourcesProblem}</Alert.Description>
-            </Alert.Root>
-          </div>
+          <Alert.Root variant="destructive">
+            <CircleAlertIcon />
+            <Alert.Title>VISA scan failed</Alert.Title>
+            <Alert.Description>{resourcesProblem}</Alert.Description>
+          </Alert.Root>
         {:else if resources === null}
-          <div class="flex flex-col gap-2.5 px-4 py-3">
+          <div class="flex flex-col gap-2.5">
             {#each [1, 2, 3] as row (row)}
               <div class="flex items-center justify-between gap-3">
                 <Skeleton class="h-4 flex-1" />
@@ -287,7 +290,7 @@
             {/each}
           </div>
         {:else if resources.length === 0}
-          <Empty.Root class="py-8">
+          <Empty.Root>
             <Empty.Header>
               <Empty.Media variant="icon">
                 <CpuIcon />
@@ -297,55 +300,56 @@
             </Empty.Header>
           </Empty.Root>
         {:else}
-          <Table.Root>
-            <Table.Header>
-              <Table.Row>
-                <Table.Head class="pl-4">Resource</Table.Head>
-                <Table.Head class="pr-4 text-right">Panel</Table.Head>
-              </Table.Row>
-            </Table.Header>
-            <Table.Body>
-              {#each resources as found (found.address)}
-                {@const selected = resource === found.address}
-                <Table.Row
-                  data-state={selected ? "selected" : undefined}
-                  class="cursor-pointer"
-                  onclick={() => (resource = found.address)}
-                >
-                  <Table.Cell class="max-w-0 pl-4">
-                    <Tooltip.Root>
-                      <Tooltip.Trigger>
-                        {#snippet child({ props })}
-                          <div class="flex items-center gap-2" {...props}>
-                            <CheckIcon class={cn("size-3.5 shrink-0 text-primary", selected ? "opacity-100" : "opacity-0")} />
-                            <span class="truncate font-mono text-xs">{found.address}</span>
-                            {#if found.owner}
-                              <Badge variant="outline" class="shrink-0 font-mono text-[10px]">in use by {found.owner}</Badge>
-                            {/if}
-                          </div>
-                        {/snippet}
-                      </Tooltip.Trigger>
-                      <Tooltip.Content class="font-mono text-xs">{found.address}</Tooltip.Content>
-                    </Tooltip.Root>
-                  </Table.Cell>
-                  <Table.Cell class="pr-4 text-right">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      disabled={chosen === ""}
-                      onclick={(event: MouseEvent) => {
-                        event.stopPropagation();
-                        openPanel(found.address);
-                      }}
-                    >
-                      Open
-                    </Button>
-                  </Table.Cell>
+          <div class="overflow-hidden rounded-lg border">
+            <Table.Root>
+              <Table.Header class="sticky top-0 z-10 bg-muted">
+                <Table.Row>
+                  <Table.Head>Resource</Table.Head>
+                  <Table.Head class="text-right">Panel</Table.Head>
                 </Table.Row>
-              {/each}
-            </Table.Body>
-          </Table.Root>
+              </Table.Header>
+              <Table.Body>
+                {#each resources as found (found.address)}
+                  {@const selected = resource === found.address}
+                  <Table.Row
+                    data-state={selected ? "selected" : undefined}
+                    class="cursor-pointer"
+                    onclick={() => (resource = found.address)}
+                  >
+                    <Table.Cell class="max-w-0">
+                      <Tooltip.Root>
+                        <Tooltip.Trigger>
+                          {#snippet child({ props })}
+                            <div class="flex items-center gap-2" {...props}>
+                              <CheckIcon class={cn("size-3.5 shrink-0 text-primary", selected ? "opacity-100" : "opacity-0")} />
+                              <span class="truncate font-mono">{found.address}</span>
+                              {#if found.owner}
+                                <Badge variant="outline" class="shrink-0 px-1.5 text-muted-foreground">In use by {found.owner}</Badge>
+                              {/if}
+                            </div>
+                          {/snippet}
+                        </Tooltip.Trigger>
+                        <Tooltip.Content class="font-mono text-xs">{found.address}</Tooltip.Content>
+                      </Tooltip.Root>
+                    </Table.Cell>
+                    <Table.Cell class="text-right">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={chosen === ""}
+                        onclick={(event: MouseEvent) => {
+                          event.stopPropagation();
+                          openPanel(found.address);
+                        }}
+                      >
+                        Open
+                      </Button>
+                    </Table.Cell>
+                  </Table.Row>
+                {/each}
+              </Table.Body>
+            </Table.Root>
+          </div>
         {/if}
       </Card.Content>
     </Card.Root>

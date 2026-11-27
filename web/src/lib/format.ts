@@ -41,3 +41,27 @@ export function joinPath(dir: string, name: string): string {
   const separator = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
   return dir.endsWith(separator) ? `${dir}${name}` : `${dir}${separator}${name}`;
 }
+
+/** Breadcrumb segments for a filesystem path on Unix or Windows. */
+export function pathCrumbs(path: string): { label: string; path: string }[] {
+  const isWindows = path.includes("\\") && !path.includes("/");
+  const sep = isWindows ? "\\" : "/";
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  const items: { label: string; path: string }[] = [];
+  if (!isWindows && path.startsWith("/")) {
+    items.push({ label: "/", path: "/" });
+    let acc = "";
+    for (const part of parts) {
+      acc += `/${part}`;
+      items.push({ label: part, path: acc });
+    }
+  } else {
+    let acc = "";
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]!;
+      acc = i === 0 ? (part.endsWith(":") ? `${part}${sep}` : part) : joinPath(acc, part);
+      items.push({ label: part, path: acc });
+    }
+  }
+  return items;
+}

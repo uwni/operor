@@ -62,7 +62,7 @@
         <Field.FieldGroup class="gap-3">
           <Field.Field>
             <Field.FieldLabel class="text-xs">Display label</Field.FieldLabel>
-            <Input class="h-8 text-xs" placeholder={widget.command} bind:value={widget.label} />
+            <Input placeholder={widget.command} bind:value={widget.label} />
           </Field.Field>
         </Field.FieldGroup>
 
@@ -99,7 +99,7 @@
                     </Select.Root>
                   {:else}
                     <Input
-                      class="h-8 font-mono text-xs"
+                      class="font-mono"
                       inputmode="numeric"
                       placeholder="all items"
                       value={reading.part ?? ""}
@@ -132,12 +132,12 @@
                 <div class="grid grid-cols-2 gap-2.5">
                   <Field.Field>
                     <Field.FieldLabel class="text-xs">Unit</Field.FieldLabel>
-                    <Input class="h-8 font-mono text-xs" placeholder="V" bind:value={reading.unit} />
+                    <Input class="font-mono" placeholder="V" bind:value={reading.unit} />
                   </Field.Field>
                   <Field.Field>
                     <Field.FieldLabel class="text-xs">Decimals</Field.FieldLabel>
                     <Input
-                      class="h-8 font-mono text-xs"
+                      class="font-mono"
                       inputmode="numeric"
                       placeholder="as read"
                       value={reading.digits ?? ""}
@@ -159,7 +159,7 @@
                   <Field.Field>
                     <Field.FieldLabel class="text-xs">Scale min</Field.FieldLabel>
                     <Input
-                      class="h-8 font-mono text-xs"
+                      class="font-mono"
                       inputmode="decimal"
                       placeholder="auto"
                       value={reading.min ?? ""}
@@ -169,7 +169,7 @@
                   <Field.Field>
                     <Field.FieldLabel class="text-xs">Scale max</Field.FieldLabel>
                     <Input
-                      class="h-8 font-mono text-xs"
+                      class="font-mono"
                       inputmode="decimal"
                       placeholder="auto"
                       value={reading.max ?? ""}
@@ -181,7 +181,7 @@
                   <Field.Field>
                     <Field.FieldLabel class="text-xs">Alarm below</Field.FieldLabel>
                     <Input
-                      class="h-8 font-mono text-xs"
+                      class="font-mono"
                       inputmode="decimal"
                       placeholder="none"
                       value={reading.low ?? ""}
@@ -191,7 +191,7 @@
                   <Field.Field>
                     <Field.FieldLabel class="text-xs">Alarm above</Field.FieldLabel>
                     <Input
-                      class="h-8 font-mono text-xs"
+                      class="font-mono"
                       inputmode="decimal"
                       placeholder="none"
                       value={reading.high ?? ""}
@@ -220,7 +220,7 @@
                 <Field.Field orientation="horizontal">
                   <Field.FieldLabel class="shrink-0 text-xs text-muted-foreground">Interval (s)</Field.FieldLabel>
                   <Input
-                    class="h-8 font-mono text-xs"
+                    class="font-mono"
                     inputmode="decimal"
                     value={reading.interval / 1000}
                     onchange={(event) => (reading.interval = Math.max(100, Math.round((numberOrNull(event.currentTarget.value) ?? 1) * 1000)))}
@@ -275,7 +275,7 @@
                     <Field.Field>
                       <Field.FieldLabel class="text-xs">From</Field.FieldLabel>
                       <Input
-                        class="h-8 font-mono text-xs"
+                        class="font-mono"
                         inputmode="decimal"
                         value={range.min}
                         onchange={(event) => (range.min = numberOrNull(event.currentTarget.value) ?? range.min)}
@@ -284,7 +284,7 @@
                     <Field.Field>
                       <Field.FieldLabel class="text-xs">To</Field.FieldLabel>
                       <Input
-                        class="h-8 font-mono text-xs"
+                        class="font-mono"
                         inputmode="decimal"
                         value={range.max}
                         onchange={(event) => (range.max = numberOrNull(event.currentTarget.value) ?? range.max)}
@@ -293,7 +293,7 @@
                     <Field.Field>
                       <Field.FieldLabel class="text-xs">Step</Field.FieldLabel>
                       <Input
-                        class="h-8 font-mono text-xs"
+                        class="font-mono"
                         inputmode="decimal"
                         value={range.step}
                         onchange={(event) => (range.step = numberOrNull(event.currentTarget.value) ?? range.step)}

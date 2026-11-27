@@ -28,7 +28,7 @@
         <Tabs.Trigger value="problems" class="text-xs">
           Problems
           {#if lines.length > 0}
-            <Badge variant={editor.valid ? "secondary" : "destructive"} class="ml-1 font-mono text-[10px]">{lines.length}</Badge>
+            <Badge variant={editor.valid ? "secondary" : "destructive"} class="ml-1 font-mono">{lines.length}</Badge>
           {/if}
         </Tabs.Trigger>
       </Tabs.List>

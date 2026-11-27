@@ -7,30 +7,29 @@
   import * as Field from "$lib/components/ui/field";
   import { Input } from "$lib/components/ui/input";
   import { Separator } from "$lib/components/ui/separator";
+  import { Switch } from "$lib/components/ui/switch";
   import * as ToggleGroup from "$lib/components/ui/toggle-group";
+  import OptionalInput from "../OptionalInput.svelte";
   import { argText } from "../../lib/args";
   import { getEditor, variablesList } from "../../lib/recipe/context";
+  import { columnListValue, setPipelineDatabase } from "../../lib/recipe/edit";
+  import { formatColumnList, readPipelineDatabase } from "../../lib/recipe/model";
 
   const editor = getEditor();
   const recipe = $derived(editor.recipe);
   const defaultMode = "__default__";
 
-  const record = $derived.by(() => {
-    const value = recipe?.pipeline.record;
-    return Array.isArray(value) ? value.join(", ") : value === undefined ? "" : String(value);
-  });
+  const record = $derived(formatColumnList(recipe?.pipeline.record));
+  const echo = $derived(formatColumnList(recipe?.pipeline.echo));
+  const db = $derived(readPipelineDatabase(recipe?.pipeline.database));
 
-  function setRecord(input: string): void {
-    const text = input.trim();
-    editor.set(
-      ["pipeline", "record"],
-      text === "" || text === "all"
-        ? text
-        : text
-            .split(",")
-            .map((name) => name.trim())
-            .filter((name) => name !== ""),
-    );
+  function updateDatabase(patch: { enabled?: boolean; schema?: string; prefix?: string }): void {
+    const next = {
+      enabled: patch.enabled ?? db.enabled,
+      schema: patch.schema ?? db.schema,
+      prefix: patch.prefix ?? db.prefix,
+    };
+    editor.change((doc) => setPipelineDatabase(doc, next));
   }
 </script>
 
@@ -38,10 +37,10 @@
   {@const modeValue = recipe.pipeline.mode ? String(recipe.pipeline.mode) : defaultMode}
   <Accordion.Root type="multiple" value={["vars", "pipeline", "run"]}>
     <Accordion.Item value="vars">
-      <Accordion.Trigger class="py-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase hover:no-underline">
+      <Accordion.Trigger>
         <span class="flex items-center gap-1.5">
           <span>Variables &amp; Constants</span>
-          <Badge variant="secondary" class="font-mono text-[10px]">{recipe.vars.length + recipe.consts.length}</Badge>
+          <Badge variant="outline" class="px-1.5 text-muted-foreground tabular-nums">{recipe.vars.length + recipe.consts.length}</Badge>
         </span>
       </Accordion.Trigger>
       <Accordion.Content class="flex flex-col gap-3 pb-3">
@@ -61,7 +60,7 @@
               <div class="flex items-center gap-1.5">
                 <code class="w-24 shrink-0 truncate font-mono text-xs" title={item.name}>{item.name}</code>
                 <Input
-                  class="h-7 flex-1 font-mono text-xs"
+                  class="flex-1 font-mono"
                   value={argText(item.value)}
                   onchange={(event) => editor.setNamed(group.section, item.name, event.currentTarget.value, "list" in item.value)}
                 />
@@ -83,31 +82,78 @@
     </Accordion.Item>
 
     <Accordion.Item value="pipeline">
-      <Accordion.Trigger class="py-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase hover:no-underline">
+      <Accordion.Trigger>
         Pipeline
       </Accordion.Trigger>
       <Accordion.Content class="pb-3">
         <Field.FieldGroup class="gap-2.5">
           <Field.Field>
             <Field.FieldLabel for="pipe-record" class="text-xs">Record</Field.FieldLabel>
-            <Input
+            <OptionalInput
               id="pipe-record"
-              class="h-7 font-mono text-xs"
               value={record}
-              placeholder="all, or comma-separated names"
-              onchange={(event) => setRecord(event.currentTarget.value)}
+              placeholder="none (all, or comma-separated)"
+              clearLabel="Clear record"
+              oncommit={(value) => editor.set(["pipeline", "record"], columnListValue(value))}
+            />
+          </Field.Field>
+          <Field.Field>
+            <Field.FieldLabel for="pipe-echo" class="text-xs">Echo</Field.FieldLabel>
+            <OptionalInput
+              id="pipe-echo"
+              value={echo}
+              placeholder="none (all, or comma-separated)"
+              clearLabel="Clear echo"
+              oncommit={(value) => editor.set(["pipeline", "echo"], columnListValue(value))}
             />
           </Field.Field>
           <Field.Field>
             <Field.FieldLabel for="pipe-csv" class="text-xs">CSV file</Field.FieldLabel>
-            <Input
+            <OptionalInput
               id="pipe-csv"
-              class="h-7 font-mono text-xs"
               value={String(recipe.pipeline.file_path ?? "")}
-              placeholder="relative to recipe"
-              onchange={(event) => editor.set(["pipeline", "file_path"], event.currentTarget.value.trim())}
+              placeholder="none (e.g. data/&#123;recipe&#125;-&#123;run&#125;.csv)"
+              clearLabel="Clear CSV file"
+              oncommit={(value) => editor.set(["pipeline", "file_path"], value.trim())}
             />
           </Field.Field>
+
+          <Field.Field>
+            <div class="flex items-center justify-between gap-2">
+              <Field.FieldLabel for="pipe-db" class="text-xs">Database (PostgreSQL)</Field.FieldLabel>
+              <Switch
+                id="pipe-db"
+                size="sm"
+                checked={db.enabled}
+                onCheckedChange={(checked) => updateDatabase({ enabled: checked })}
+              />
+            </div>
+            {#if db.enabled}
+              <div class="grid grid-cols-2 gap-2 pt-1">
+                <Field.Field>
+                  <Field.FieldLabel for="pipe-db-schema" class="text-xs text-muted-foreground">Schema</Field.FieldLabel>
+                  <OptionalInput
+                    id="pipe-db-schema"
+                    value={db.schema}
+                    placeholder="default"
+                    clearLabel="Clear database schema"
+                    oncommit={(value) => updateDatabase({ schema: value })}
+                  />
+                </Field.Field>
+                <Field.Field>
+                  <Field.FieldLabel for="pipe-db-prefix" class="text-xs text-muted-foreground">Table prefix</Field.FieldLabel>
+                  <OptionalInput
+                    id="pipe-db-prefix"
+                    value={db.prefix}
+                    placeholder="default (r_)"
+                    clearLabel="Clear table prefix"
+                    oncommit={(value) => updateDatabase({ prefix: value })}
+                  />
+                </Field.Field>
+              </div>
+            {/if}
+          </Field.Field>
+
           <Field.Field>
             <Field.FieldTitle class="text-xs">Mode</Field.FieldTitle>
             <ToggleGroup.Root
@@ -125,72 +171,85 @@
               <ToggleGroup.Item value="realtime" class="flex-1 font-mono text-xs">realtime</ToggleGroup.Item>
             </ToggleGroup.Root>
           </Field.Field>
+
           <div class="grid grid-cols-2 gap-2">
             <Field.Field>
               <Field.FieldLabel for="pipe-buf" class="text-xs">Buffer size</Field.FieldLabel>
-              <Input
+              <OptionalInput
                 id="pipe-buf"
-                class="h-7 font-mono text-xs"
                 value={String(recipe.pipeline.buffer_size ?? "")}
                 inputmode="numeric"
                 placeholder="default"
-                onchange={(event) => editor.setNumber(["pipeline", "buffer_size"], event.currentTarget.value)}
+                clearLabel="Clear buffer size"
+                oncommit={(value) => editor.setNumber(["pipeline", "buffer_size"], value)}
               />
             </Field.Field>
             <Field.Field>
-              <Field.FieldLabel for="pipe-port" class="text-xs">API port</Field.FieldLabel>
-              <Input
-                id="pipe-port"
-                class="h-7 font-mono text-xs"
-                value={String(recipe.pipeline.api_port ?? "")}
+              <Field.FieldLabel for="pipe-warn" class="text-xs">Warn usage %</Field.FieldLabel>
+              <OptionalInput
+                id="pipe-warn"
+                value={String(recipe.pipeline.warn_usage_percent ?? "")}
                 inputmode="numeric"
-                placeholder="none"
-                onchange={(event) => editor.setNumber(["pipeline", "api_port"], event.currentTarget.value)}
+                placeholder="85"
+                clearLabel="Clear warn usage percent"
+                oncommit={(value) => editor.setNumber(["pipeline", "warn_usage_percent"], value)}
               />
             </Field.Field>
           </div>
+
+          <Field.Field>
+            <Field.FieldLabel for="pipe-port" class="text-xs">API port</Field.FieldLabel>
+            <OptionalInput
+              id="pipe-port"
+              value={String(recipe.pipeline.api_port ?? "")}
+              inputmode="numeric"
+              placeholder="none"
+              clearLabel="Clear API port"
+              oncommit={(value) => editor.setNumber(["pipeline", "api_port"], value)}
+            />
+          </Field.Field>
         </Field.FieldGroup>
       </Accordion.Content>
     </Accordion.Item>
 
     <Accordion.Item value="run">
-      <Accordion.Trigger class="py-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase hover:no-underline">
+      <Accordion.Trigger>
         Run
       </Accordion.Trigger>
       <Accordion.Content class="pb-3">
         <Field.FieldGroup class="gap-2.5">
           <Field.Field>
             <Field.FieldLabel for="run-stop" class="text-xs">Stop when</Field.FieldLabel>
-            <Input
+            <OptionalInput
               id="run-stop"
-              class="h-7 font-mono text-xs"
               value={recipe.stopWhen ?? ""}
               list={variablesList}
-              placeholder="e.g. $ITER >= 100"
-              onchange={(event) => editor.setCondition(["stop_when"], event.currentTarget.value)}
+              placeholder="none (e.g. $ITER >= 100)"
+              clearLabel="Clear stop condition"
+              oncommit={(value) => editor.setCondition(["stop_when"], value)}
             />
           </Field.Field>
           <div class="grid grid-cols-2 gap-2">
             <Field.Field>
               <Field.FieldLabel for="run-iters" class="text-xs">Iterations</Field.FieldLabel>
-              <Input
+              <OptionalInput
                 id="run-iters"
-                class="h-7 font-mono text-xs"
                 value={String(recipe.expectedIterations ?? "")}
                 inputmode="numeric"
-                placeholder="expected"
-                onchange={(event) => editor.setNumber(["expected_iterations"], event.currentTarget.value)}
+                placeholder="none"
+                clearLabel="Clear expected iterations"
+                oncommit={(value) => editor.setNumber(["expected_iterations"], value)}
               />
             </Field.Field>
             <Field.Field>
               <Field.FieldLabel for="run-prec" class="text-xs">Precision</Field.FieldLabel>
-              <Input
+              <OptionalInput
                 id="run-prec"
-                class="h-7 font-mono text-xs"
                 value={String(recipe.floatPrecision ?? "")}
                 inputmode="numeric"
                 placeholder="adapter's"
-                onchange={(event) => editor.setNumber(["float_precision"], event.currentTarget.value)}
+                clearLabel="Clear float precision"
+                oncommit={(value) => editor.setNumber(["float_precision"], value)}
               />
             </Field.Field>
           </div>
