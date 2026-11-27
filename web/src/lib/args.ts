@@ -8,6 +8,18 @@
 // quotes, which may hold commas.
 import type { ArgScalar, ArgType, ArgValue } from "./protocol.gen";
 
+/** The scalar types a recipe variable or typed list item can have. */
+export type ScalarArgType = Exclude<ArgType, "list" | "option">;
+
+/** The scalar type of `value`, or null when `value` is a list. */
+export function scalarType(value: ArgValue): ScalarArgType | null {
+  if ("list" in value) return null;
+  if ("float" in value.scalar) return "float";
+  if ("int" in value.scalar) return "int";
+  if ("bool" in value.scalar) return "bool";
+  return "string";
+}
+
 /**
  * Reads `text` typed for the argument `arg` as its value; null when nothing
  * is typed. Text with `${` is an expression, which a recipe evaluates. Throws
@@ -30,6 +42,20 @@ export function parseValue(text: string, list: boolean): ArgValue | null {
   if (trimmed === "") return null;
   if (list) return { list: parseItems(trimmed) };
   return { scalar: plainScalar(trimmed) ?? { string: trimmed } };
+}
+
+/**
+ * Reads comma-separated values as scalars: typed by `item` when given
+ * (like `parseArg` for each item) or as YAML scalars otherwise (like
+ * `parseValue(..., true)`). Empty text gives an empty list.
+ */
+export function parseList(text: string, item?: { name: string; type: ScalarArgType }): ArgScalar[] {
+  const trimmed = text.trim();
+  if (trimmed === "") return [];
+  if (!item) return parseItems(trimmed);
+  return splitItems(trimmed).map(({ raw, quoted }) =>
+    item.type === "string" ? { string: raw } : typedScalar(quoted ? "" : raw, item),
+  );
 }
 
 /** The text for `value`, which `parseArg` and `parseValue` read back as the same value. */
@@ -77,16 +103,21 @@ function typedScalar(text: string, arg: { name: string; type: ArgType }): ArgSca
   }
 }
 
-/** The items of a list, separated by commas outside double quotes. */
-function parseItems(text: string): ArgScalar[] {
-  const items: ArgScalar[] = [];
+/** Splits a list's items separated by commas outside double quotes. */
+function splitItems(text: string): { raw: string; quoted: boolean }[] {
+  const items: { raw: string; quoted: boolean }[] = [];
   for (const match of text.matchAll(/\s*("(?:[^"\\]|\\.)*"|[^,]*?)\s*(?:,|$)/g)) {
     const item = match[1]!;
-    if (item.length > 1 && item.startsWith('"') && item.endsWith('"')) items.push({ string: JSON.parse(item) as string });
-    else if (item !== "") items.push(plainScalar(item) ?? { string: item });
+    if (item.length > 1 && item.startsWith('"') && item.endsWith('"')) items.push({ raw: JSON.parse(item) as string, quoted: true });
+    else if (item !== "") items.push({ raw: item, quoted: false });
     if (match.index + match[0].length >= text.length) break;
   }
   return items;
+}
+
+/** The items of a list, separated by commas outside double quotes. */
+function parseItems(text: string): ArgScalar[] {
+  return splitItems(text).map(({ raw, quoted }) => (quoted ? { string: raw } : (plainScalar(raw) ?? { string: raw })));
 }
 
 function scalarText(scalar: ArgScalar): string {

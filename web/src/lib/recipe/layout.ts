@@ -87,6 +87,12 @@ interface Box {
   height: number;
 }
 
+/** Height of a group's header: two lines, plus one row per cross-join axis and an add row when expanded. */
+export function groupHeaderHeight(task: Task | null, isFolded: boolean): number {
+  if (task === null || task.crossJoin === null || isFolded) return sizes.groupHeader;
+  return sizes.groupHeader + (task.crossJoin.length + 1) * sizes.row + sizes.padding;
+}
+
 /** Lays out the recipe; `folded` says which tasks and parallel groups show only their header. */
 export function layoutRecipe(
   recipe: Recipe,
@@ -163,14 +169,23 @@ export function layoutRecipe(
 
   // Lays out a step list inside the group `parent`, whose top left corner is
   // at `absX`, `absY` on the canvas.
-  const layoutList = (steps: Step[], list: Path, parent: string, horizontal: boolean, absX: number, absY: number, allowsParallel: boolean) => {
+  const layoutList = (
+    steps: Step[],
+    list: Path,
+    parent: string,
+    horizontal: boolean,
+    absX: number,
+    absY: number,
+    allowsParallel: boolean,
+    headerHeight: number = sizes.groupHeader,
+  ) => {
     let along = 0;
     let across = 0;
     const middles: number[] = [];
     steps.forEach((step, index) => {
       if (index > 0) along += sizes.stepGap;
       const x = sizes.groupPadding + (horizontal ? along : 0);
-      const y = sizes.groupHeader + (horizontal ? 0 : along);
+      const y = headerHeight + (horizontal ? 0 : along);
       const box = addStep(step, parent, x, y, absX + x, absY + y);
       middles.push(horizontal ? absX + x + box.width / 2 : absY + y + box.height / 2);
       along += horizontal ? box.width : box.height;
@@ -185,10 +200,10 @@ export function layoutRecipe(
     return { content, listIndex: lists.length - 1 };
   };
 
-  const groupBox = (inner: { content: Box; listIndex: number }, wide: boolean): Box => {
+  const groupBox = (inner: { content: Box; listIndex: number }, wide: boolean, headerHeight: number = sizes.groupHeader): Box => {
     const minWidth = sizes.stepWidth + 2 * sizes.groupPadding;
     const width = Math.max(inner.content.width + 2 * sizes.groupPadding, wide ? minWidth + 40 : minWidth);
-    const height = sizes.groupHeader + (inner.content.height || sizes.empty) + sizes.groupPadding;
+    const height = headerHeight + (inner.content.height || sizes.empty) + sizes.groupPadding;
     const drop = lists[inner.listIndex]!;
     drop.width = width;
     drop.height = height;
@@ -196,6 +211,7 @@ export function layoutRecipe(
   };
 
   let x = 0;
+  const renderedAxes = new Set<string>();
   const groups: { id: string; path: Path; list: Path; task: Task | null }[] = recipe.tasks.map((task) => ({ id: nodeId(task.path), path: task.path, list: [...task.path, "steps"], task }));
   if (recipe.teardown.length > 0) groups.push({ id: "teardown", path: ["teardown"], list: ["teardown"], task: null });
   groups.forEach((group, index) => {
@@ -204,9 +220,13 @@ export function layoutRecipe(
     const allowsParallel = group.task ? (taskOutline?.allows_parallel ?? true) : (outline?.teardown_allows_parallel ?? true);
     const firstNode = nodes.length;
     const isFolded = folded(group.path);
+    const headerHeight = groupHeaderHeight(group.task, isFolded);
+    if (group.task !== null && !isFolded && group.task.crossJoin !== null) {
+      for (const axis of group.task.crossJoin) if (axis.name !== "") renderedAxes.add(`${group.id}:axis:${axis.name}`);
+    }
     const box = isFolded
       ? foldedBox(group.list, steps, true, x, 0, allowsParallel)
-      : groupBox(layoutList(steps, group.list, group.id, false, x, 0, allowsParallel), true);
+      : groupBox(layoutList(steps, group.list, group.id, false, x, 0, allowsParallel, headerHeight), true, headerHeight);
     nodes.splice(firstNode, 0, {
       id: group.id,
       type: group.task ? "task" : "teardown",
@@ -243,9 +263,13 @@ export function layoutRecipe(
     x += box.width + sizes.taskGap;
   });
 
-  // Links to and from the steps that folded groups hide are not drawn.
+  // Links to and from hidden steps or hidden cross-join axes (when folded) are not drawn.
   const shown = new Set(nodes.map((node) => node.id));
-  edges.push(...variableEdges(outline).filter((edge) => shown.has(edge.source) && shown.has(edge.target)));
+  edges.push(
+    ...variableEdges(outline).filter(
+      (edge) => shown.has(edge.source) && shown.has(edge.target) && (!edge.sourceHandle?.startsWith("axis:") || renderedAxes.has(`${edge.source}:${edge.sourceHandle}`)),
+    ),
+  );
   return { nodes, edges, lists };
 }
 
@@ -285,13 +309,21 @@ function stepHeight(step: Step, command: CommandInfo | null, args: string[]): nu
 }
 
 /**
- * Dashed edges from each step that assigns a variable to the steps that read
- * it, straight from precompile's outline: to the argument's handle, or to the
- * step's handle for expressions.
+ * Dashed edges from each cross-join axis or step that produces a variable to
+ * the steps that read it, straight from precompile's outline: to the
+ * argument's handle, or to the step's handle for expressions.
  */
 function variableEdges(outline: RecipeOutline | null): Edge[] {
   if (outline === null) return [];
   const assigners = new Map<string, { id: string; handle: string }[]>();
+  for (const task of outline.tasks) {
+    if (task.cross_join === null) continue;
+    const id = nodeId(["tasks", task.index]);
+    for (const axis of task.cross_join.axes) {
+      if (axis.name === "") continue;
+      assigners.set(axis.name, [...(assigners.get(axis.name) ?? []), { id, handle: `axis:${axis.name}` }]);
+    }
+  }
   for (const step of outline.steps) {
     const id = diagnosticNode(step.path);
     if (id === null) continue;
@@ -323,6 +355,7 @@ function variableEdges(outline: RecipeOutline | null): Edge[] {
           label: read.variable,
           selectable: false,
           deletable: false,
+          interactionWidth: 0,
         });
       }
     }

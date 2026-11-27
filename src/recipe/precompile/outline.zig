@@ -101,7 +101,11 @@ fn buildTasks(arena: std.mem.Allocator, recipe: *const config.RecipeConfig) ![]c
             const axes = try arena.alloc(outline.CrossJoinAxisOutline, cj.count());
             var combinations: u64 = 1;
             for (cj.keys(), cj.values(), axes) |name, docs, *axis| {
-                axis.* = .{ .name = try arena.dupe(u8, name), .count = docs.len };
+                axis.* = .{
+                    .name = try arena.dupe(u8, name),
+                    .count = docs.len,
+                    .reference = try rules.formatVarRef(arena, name),
+                };
                 combinations = recipe_ir.CrossJoinTask.combineCounts(combinations, docs.len);
             }
             break :blk .{ .axes = axes, .combinations = combinations };

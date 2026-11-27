@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { argText, parseArg, parseValue } from "./args";
+import { argText, parseArg, parseList, parseValue, scalarType } from "./args";
 import type { ArgType, ArgValue } from "./protocol.gen";
 
 const arg = (type: ArgType) => ({ name: "x", type });
@@ -48,5 +48,25 @@ describe("typed argument text", () => {
     expect(parseValue("abc", false)).toEqual({ scalar: { string: "abc" } });
     expect(parseValue("1, 2", true)).toEqual({ list: [{ int: 1 }, { int: 2 }] });
     expect(parseValue("", true)).toBeNull();
+  });
+
+  it("reads typed comma-separated lists for cross-join axes and reports scalar types", () => {
+    expect(scalarType({ scalar: { float: 0 } })).toBe("float");
+    expect(scalarType({ scalar: { int: 1 } })).toBe("int");
+    expect(scalarType({ scalar: { bool: true } })).toBe("bool");
+    expect(scalarType({ scalar: { string: "x" } })).toBe("string");
+    expect(scalarType({ list: [{ int: 1 }] })).toBeNull();
+
+    expect(parseList("1, 2.5, 3", { name: "voltage", type: "float" })).toEqual([{ float: 1 }, { float: 2.5 }, { float: 3 }]);
+    expect(parseList("1, 2.0", { name: "channel", type: "int" })).toEqual([{ int: 1 }, { int: 2 }]);
+    expect(parseList("true, false", { name: "state", type: "bool" })).toEqual([{ bool: true }, { bool: false }]);
+    expect(parseList('fast, "a, b", "1.0"', { name: "mode", type: "string" })).toEqual([{ string: "fast" }, { string: "a, b" }, { string: "1.0" }]);
+    expect(parseList("1, 1.0, true, hi")).toEqual([{ int: 1 }, { float: 1 }, { bool: true }, { string: "hi" }]);
+    expect(parseList("   ", { name: "voltage", type: "float" })).toEqual([]);
+
+    expect(() => parseList("1.0, bad", { name: "voltage", type: "float" })).toThrow("voltage must be a number");
+    expect(() => parseList('"1.0"', { name: "voltage", type: "float" })).toThrow("voltage must be a number");
+    expect(() => parseList("1.5", { name: "channel", type: "int" })).toThrow("channel must be a whole number");
+    expect(() => parseList("yes", { name: "state", type: "bool" })).toThrow("state must be true or false");
   });
 });

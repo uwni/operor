@@ -40,7 +40,7 @@
         ondragstart={(event) => step && ondragstart(event, step)}
         ondblclick={() => step && editor.appendStep(step)}
       >
-        {command.name}{#if command.read}<span class="muted"> → value</span>{/if}
+        <span class="cmd-name">{command.name}</span>{#if command.read}{" "}<span class="muted cmd-read">→ value</span>{/if}
       </div>
     {:else}
       <p class="muted">{editor.adapterDir === "" ? "No adapters yet." : `${instrument.adapter} has no commands here.`}</p>
@@ -79,8 +79,23 @@
   }
 
   .item.command {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
     font-family: var(--mono);
     font-size: 12px;
+  }
+
+  .cmd-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cmd-read {
+    flex: none;
+    white-space: nowrap;
   }
 
   .item:hover {

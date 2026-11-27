@@ -3,8 +3,10 @@
      iteration. Folded, it shows only that. -->
 <script lang="ts">
   import { Handle, Position, type Node, type NodeProps } from "@xyflow/svelte";
+  import { argText } from "../../lib/args";
   import { getEditor, variablesList } from "../../lib/recipe/context";
-  import type { GroupData } from "../../lib/recipe/layout";
+  import { sizes, type GroupData } from "../../lib/recipe/layout";
+  import CrossJoinAxisRow from "./CrossJoinAxisRow.svelte";
   import FoldedSteps from "./FoldedSteps.svelte";
 
   let { data }: NodeProps<Node<GroupData>> = $props();
@@ -13,7 +15,12 @@
   /** The middle of the header's first line. */
   const headerMiddle = 17;
   const iter = $derived(task === null ? null : (task.iter ?? data.defaultIter ?? data.outline?.iter ?? null));
-  /** E.g. "voltage (3) × channel (2): 6 runs", and each variable's values for its title. */
+  const runs = $derived(
+    data.outline?.cross_join ? `${data.outline.cross_join.combinations} run${data.outline.cross_join.combinations === 1 ? "" : "s"}` : null,
+  );
+  const hasBlankAxis = $derived((task?.crossJoin ?? []).some((axis) => axis.name === ""));
+  const axisTop = (index: number) => headerMiddle + (index + 2) * sizes.row;
+  /** E.g. "voltage (3) × channel (2): 6 runs", and each variable's values for its title when folded. */
   const crossJoin = $derived.by(() => {
     const axes = task?.crossJoin;
     if (!axes) return null;
@@ -21,10 +28,12 @@
     const summaryAxes = outline
       ? outline.axes.map((axis) => `${axis.name} (${axis.count})`).join(" × ")
       : axes.map((axis) => `${axis.name} (${axis.values.length})`).join(" × ");
-    const runs = outline ? `: ${outline.combinations} run${outline.combinations === 1 ? "" : "s"}` : "";
+    const suffix = runs ? `: ${runs}` : "";
+    const lines = axes.map((axis) => `${axis.name}: ${argText({ list: axis.values })}`);
+    if (task?.if) lines.push(`if: ${task.if}`);
     return {
-      summary: `${summaryAxes}${runs}`,
-      values: axes.map((axis) => `${axis.name}: ${axis.values.join(", ")}`).join("\n"),
+      summary: summaryAxes ? `${summaryAxes}${suffix}` : "no axes",
+      values: lines.join("\n"),
     };
   });
 </script>
@@ -44,7 +53,7 @@
   <!-- Tasks go from left to right; the arrows between them meet their headers. -->
   <Handle type="target" position={Position.Left} id="in" class="flow-order" style="top: {headerMiddle}px" isConnectable={false} />
   {#if task}
-    <div class="flow-group-header">
+    <div class="flow-group-header" class:flow-group-cross-join={task.crossJoin !== null && data.folded === null}>
       <div class="flow-line">
         {@render fold()}
         <span class="flow-kind">task</span>
@@ -59,30 +68,60 @@
           iteration
         </label>
       </div>
-      <div class="flow-line">
-        {#if crossJoin}
-          <!-- Edited in the YAML for now; a task with one has no while. -->
+      {#if crossJoin !== null && data.folded !== null}
+        <div class="flow-line">
           <span class="flow-kind" title="Runs the steps once for every combination of these values">cross join</span>
           <span class="flow-title flow-cross-join" title={crossJoin.values}>{crossJoin.summary}</span>
-        {:else}
-          <span class="flow-kind">while</span>
+        </div>
+      {:else}
+        <div class="flow-line">
+          <select
+            class="nodrag flow-input flow-mode"
+            aria-label="Task loop mode"
+            value={task.crossJoin !== null ? "cross_join" : "while"}
+            onchange={(event) => editor.setTaskMode(task.path, event.currentTarget.value === "cross_join" ? "cross_join" : "while")}
+          >
+            <option value="while">while</option>
+            <option value="cross_join">cross join</option>
+          </select>
+          {#if task.crossJoin === null}
+            <input
+              class="nodrag flow-input"
+              value={task.while ?? ""}
+              list={variablesList}
+              placeholder="once"
+              onchange={(event) => editor.setCondition([...task.path, "while"], event.currentTarget.value)}
+            />
+          {:else if runs !== null}
+            <span class="flow-badge" title="Total combinations">{runs}</span>
+          {/if}
+          <span class="flow-kind">if</span>
           <input
             class="nodrag flow-input"
-            value={task.while ?? ""}
+            value={task.if ?? ""}
             list={variablesList}
-            placeholder="once"
-            onchange={(event) => editor.setCondition([...task.path, "while"], event.currentTarget.value)}
+            placeholder="always"
+            onchange={(event) => editor.setCondition([...task.path, "if"], event.currentTarget.value)}
           />
+        </div>
+        {#if task.crossJoin !== null}
+          {#each task.crossJoin as axis, index (index)}
+            <CrossJoinAxisRow taskPath={task.path} {index} {axis} top={axisTop(index)} />
+          {/each}
+          <div class="flow-line">
+            <button
+              type="button"
+              class="nodrag flow-mini"
+              disabled={hasBlankAxis}
+              title={hasBlankAxis ? "Name the blank axis first" : "Add a variable axis to the cross join"}
+              onclick={() => editor.addCrossJoinAxis(task.path)}
+            >+ axis</button>
+            {#if task.crossJoin.length === 0}
+              <span class="muted">add a variable to sweep</span>
+            {/if}
+          </div>
         {/if}
-        <span class="flow-kind">if</span>
-        <input
-          class="nodrag flow-input"
-          value={task.if ?? ""}
-          list={variablesList}
-          placeholder="always"
-          onchange={(event) => editor.setCondition([...task.path, "if"], event.currentTarget.value)}
-        />
-      </div>
+      {/if}
     </div>
   {:else}
     <div class="flow-group-header">

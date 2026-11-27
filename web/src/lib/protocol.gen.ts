@@ -285,6 +285,7 @@ export interface CrossJoinOutline {
 export interface CrossJoinAxisOutline {
   name: string;
   count: number;
+  reference: string;
 }
 
 export interface StepOutline {

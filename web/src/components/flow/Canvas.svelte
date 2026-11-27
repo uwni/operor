@@ -107,16 +107,16 @@
     if (!editor.moveNode(targetNode.id, middle)) putBack();
   }
 
-  /** From a result, or a field of one ("result:<field>"), to an argument of another step. */
+  /** From a step's result (`result`, `result:<field>`) or a task's cross-join axis (`axis:<name>`) to an argument of a step. */
   function isValidConnection(connection: Edge | Connection): boolean {
     const source = connection.sourceHandle ?? "";
-    return (source === "result" || source.startsWith("result:")) && (connection.targetHandle ?? "").startsWith("arg:") && connection.source !== connection.target;
+    const fromOutput = source === "result" || source.startsWith("result:") || source.startsWith("axis:");
+    return fromOutput && (connection.targetHandle ?? "").startsWith("arg:") && connection.source !== connection.target;
   }
 
   function onbeforeconnect(connection: Connection): false {
     if (!isValidConnection(connection)) return false;
-    const field = connection.sourceHandle!.startsWith("result:") ? connection.sourceHandle!.slice("result:".length) : null;
-    editor.connect(connection.source, connection.target, connection.targetHandle!.slice("arg:".length), field);
+    editor.connect(connection.source, connection.sourceHandle!, connection.target, connection.targetHandle!.slice("arg:".length));
     return false;
   }
 

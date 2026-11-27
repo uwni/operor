@@ -56,6 +56,8 @@ pub const CrossJoinOutline = struct {
 pub const CrossJoinAxisOutline = struct {
     name: []const u8,
     count: usize,
+    /// Expression referencing `name` (`${<name>}`).
+    reference: []const u8,
 };
 
 /// Where a step sits in the recipe, using the same 0-based indices as
@@ -139,7 +141,7 @@ test "recipe outline round-trips through JSON" {
             .iter = true,
             .allows_parallel = true,
             .cross_join = .{
-                .axes = &.{.{ .name = "v", .count = 2 }},
+                .axes = &.{.{ .name = "v", .count = 2, .reference = "${v}" }},
                 .combinations = 2,
             },
         }},

@@ -89,8 +89,10 @@ test "cross_join_sweep.yaml outline reports iter defaults, combinations and tear
     try std.testing.expectEqual(@as(usize, 2), cj.axes.len);
     try std.testing.expectEqualStrings("voltage", cj.axes[0].name);
     try std.testing.expectEqual(@as(usize, 3), cj.axes[0].count);
+    try std.testing.expectEqualStrings("${voltage}", cj.axes[0].reference);
     try std.testing.expectEqualStrings("current", cj.axes[1].name);
     try std.testing.expectEqual(@as(usize, 2), cj.axes[1].count);
+    try std.testing.expectEqualStrings("${current}", cj.axes[1].reference);
 
     // Last step is teardown.0 calling psu.set_output.
     const teardown_step = outline.steps[outline.steps.len - 1];

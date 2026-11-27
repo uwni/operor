@@ -5,7 +5,23 @@ import typedArgs from "../../../../src/executor/typed_args.json?raw";
 import example from "../../../../test-data/recipes/phase_power.yaml?raw";
 import { parseArg } from "../args";
 import type { ArgType, ArgValue, CommandInfo, ConnectOutline, Event, RecipeOutline } from "../protocol.gen";
-import { connectResult, conditionValue, insertStep, insertTask, moveStep, remove, setValue, valueNode } from "./edit";
+import {
+  addCrossJoinAxis,
+  conditionValue,
+  connectAxis,
+  connectResult,
+  insertStep,
+  insertTask,
+  moveStep,
+  nextCrossJoinAxis,
+  remove,
+  removeCrossJoinAxis,
+  renameCrossJoinAxis,
+  setCrossJoin,
+  setCrossJoinValues,
+  setValue,
+  valueNode,
+} from "./edit";
 import { layoutRecipe, sizes } from "./layout";
 import { allSteps, diagnosticNode, nodeId, parseRecipe, printRecipe, readRecipe } from "./model";
 
@@ -173,13 +189,57 @@ describe("the model", () => {
     ]);
   });
 
-  test("reads a task's cross join in its order", () => {
-    const recipe = readRecipe(parseRecipe("tasks:\n  - name: Sweep\n    cross_join:\n      voltage: [1.0, 2.5]\n      channel: [1, 2, 3]\n    steps: []\n"));
+  test("reads a task's cross join in its order with typed scalars", () => {
+    const recipe = readRecipe(
+      parseRecipe("tasks:\n  - name: Sweep\n    cross_join:\n      voltage: [1.0, 2.5]\n      channel: [1, 2, 3]\n    steps: []\n"),
+    );
     expect(recipe.tasks[0]!.crossJoin).toEqual([
-      { name: "voltage", values: [1, 2.5] },
-      { name: "channel", values: [1, 2, 3] },
+      { name: "voltage", values: [{ float: 1 }, { float: 2.5 }] },
+      { name: "channel", values: [{ int: 1 }, { int: 2 }, { int: 3 }] },
     ]);
     expect(readRecipe(parseRecipe(commented)).tasks[0]!.crossJoin).toBeNull();
+  });
+
+  test("switches task loop mode and edits cross-join axes while keeping order, types and comments", () => {
+    const doc = parseRecipe(commented);
+    // Switch Loop from while to cross_join: removes while and writes typed flow list before steps.
+    setCrossJoin(doc, ["tasks", 1], true, { name: "v", values: [{ float: 0 }] });
+    expect(readRecipe(doc).tasks[1]!.while).toBeNull();
+    expect(readRecipe(doc).tasks[1]!.crossJoin).toEqual([{ name: "v", values: [{ float: 0 }] }]);
+    expect(printRecipe(doc)).toContain("  - name: Loop\n    cross_join:\n      v: [0.0]\n    steps:\n");
+    expect(printRecipe(doc)).toContain("# Sweeps the supply.\n");
+
+    // Add a second axis, reject duplicates, rename in place keeping order and values, update values.
+    expect(addCrossJoinAxis(doc, ["tasks", 1], "v", [{ int: 1 }])).toBe(false);
+    expect(addCrossJoinAxis(doc, ["tasks", 1], "", [])).toBe(true);
+    expect(renameCrossJoinAxis(doc, ["tasks", 1], 1, "v")).toBe(false);
+    expect(renameCrossJoinAxis(doc, ["tasks", 1], 1, "ch")).toBe(true);
+    expect(renameCrossJoinAxis(doc, ["tasks", 1], 0, "voltage")).toBe(true);
+    setCrossJoinValues(doc, ["tasks", 1], 0, [{ float: 1 }, { float: 2 }]);
+    setCrossJoinValues(doc, ["tasks", 1], 1, [{ int: 1 }, { int: 2 }]);
+    expect(readRecipe(doc).tasks[1]!.crossJoin).toEqual([
+      { name: "voltage", values: [{ float: 1 }, { float: 2 }] },
+      { name: "ch", values: [{ int: 1 }, { int: 2 }] },
+    ]);
+    expect(printRecipe(doc)).toContain("    cross_join:\n      voltage: [1.0, 2.0]\n      ch: [1, 2]\n");
+
+    // Connect an axis handle to a call step's argument.
+    connectAxis(doc, { name: "voltage", count: 2, reference: "${voltage}" }, ["tasks", 0, "steps", 0], "voltage");
+    expect(printRecipe(doc)).toContain('          voltage: "${voltage}"\n');
+
+    // Removing every axis keeps cross_join in place; switching back to while deletes cross_join.
+    removeCrossJoinAxis(doc, ["tasks", 1], 1);
+    removeCrossJoinAxis(doc, ["tasks", 1], 0);
+    expect(readRecipe(doc).tasks[1]!.crossJoin).toEqual([]);
+    setCrossJoin(doc, ["tasks", 1], false);
+    expect(readRecipe(doc).tasks[1]!.crossJoin).toBeNull();
+    expect(printRecipe(doc)).not.toContain("cross_join:");
+
+    // nextCrossJoinAxis skips list variables and already-used axes.
+    const varsDoc = parseRecipe("vars:\n  xs: [1, 2]\n  v: 0.0\n  ch: 1\ntasks:\n  - name: Sweep\n    cross_join:\n      v: [1.0]\n    steps: []\n");
+    expect(nextCrossJoinAxis(readRecipe(varsDoc), ["tasks", 0])).toEqual({ name: "ch", values: [{ int: 1 }] });
+    addCrossJoinAxis(varsDoc, ["tasks", 0], "ch", [{ int: 1 }]);
+    expect(nextCrossJoinAxis(readRecipe(varsDoc), ["tasks", 0])).toBeNull();
   });
 
   test("conditions", () => {

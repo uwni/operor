@@ -47,8 +47,8 @@
             "allows_parallel": true,
             "cross_join": {
               "axes": [
-                { "name": "voltage", "count": 3 },
-                { "name": "channel", "count": 2 }
+                { "name": "voltage", "count": 3, "reference": "${voltage}" },
+                { "name": "channel", "count": 2, "reference": "${channel}" }
               ],
               "combinations": 6
             }

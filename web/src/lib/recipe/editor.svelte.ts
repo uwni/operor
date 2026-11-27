@@ -8,12 +8,13 @@ import { parseValue } from "../args";
 import { messageText } from "../events";
 import { dirName, joinPath, ordinal } from "../format";
 import { readFile, writeFile } from "../gateway";
-import type { AdapterInfo, ArgValue, CommandInfo, Event, RecipeOutline, StepOutline } from "../protocol.gen";
+import type { AdapterInfo, ArgScalar, ArgValue, CommandInfo, Event, RecipeOutline, StepOutline, TaskOutline } from "../protocol.gen";
 import { RpcFailure, errorText } from "../rpc";
 import { href } from "../route.svelte";
-import { conditionValue, connectResult, insertStep, insertTask, moveStep, moveTask, remove, setValue, uniqueName, valueNode, type NewStep } from "./edit";
+import * as edit from "./edit";
+import type { NewStep } from "./edit";
 import { dropTarget, layoutRecipe, taskIndexAt } from "./layout";
-import { allSteps, diagnosticNode, nodeId, parseRecipe, printRecipe, readRecipe, type Path } from "./model";
+import { allSteps, comparePaths, diagnosticNode, nodeId, parseRecipe, pathOf, printRecipe, readRecipe, type Path } from "./model";
 
 /** Coalesces synchronous edits within one tick before asking operord to check and outline the recipe. */
 const checkDelay = 0;
@@ -71,6 +72,8 @@ export class RecipeEditor {
   valid = $derived(this.checkProblem === null && !this.events.some(isFatal));
   /** The names an expression can use, for hints, straight from precompile's outline. */
   variables = $derived(this.outline?.variables ?? []);
+  /** Scalar variables declared in `vars`, which may be axes of a `cross_join`. */
+  scalarVars = $derived((this.recipe?.vars ?? []).filter((entry) => "scalar" in entry.value));
 
   constructor(path: string) {
     this.path = path;
@@ -155,6 +158,11 @@ export class RecipeEditor {
     return this.outline?.steps.find((step) => diagnosticNode(step.path) === id) ?? null;
   }
 
+  /** Precompile's outline for the task at node `id`. */
+  taskOutline(id: string): TaskOutline | null {
+    return this.outline?.tasks.find((task) => nodeId(["tasks", task.index]) === id) ?? null;
+  }
+
   /** The commands of the recipe's instrument `name`. */
   commands(name: string): CommandInfo[] {
     const instrument = this.recipe?.instruments.find((candidate) => candidate.name === name);
@@ -219,17 +227,17 @@ export class RecipeEditor {
 
   /** Sets the value at `path`, or removes it when `value` is null or "". */
   set(path: Path, value: unknown): void {
-    this.change((doc) => setValue(doc, path, value));
+    this.change((doc) => edit.setValue(doc, path, value));
   }
 
   /** Sets argument `arg` of the step at `step` to `value`, as `parseArg` reads it from what the user typed; null removes it. */
   setArg(step: Path, arg: string, value: ArgValue | null): void {
-    this.change((doc) => setValue(doc, [...step, "args", arg], value && valueNode(doc, value)));
+    this.change((doc) => edit.setValue(doc, [...step, "args", arg], value && edit.valueNode(doc, value)));
   }
 
   /** Sets a guard or loop condition from what the user typed; empty removes it. */
   setCondition(path: Path, input: string): void {
-    this.set(path, input.trim() === "" ? null : conditionValue(input));
+    this.set(path, input.trim() === "" ? null : edit.conditionValue(input));
   }
 
   /** Sets a whole number from what the user typed; empty removes it. */
@@ -245,13 +253,13 @@ export class RecipeEditor {
    */
   setNamed(section: "vars" | "consts", name: string, input: string, list: boolean): void {
     const value = parseValue(input, list || input.includes(",")) ?? (list ? { list: [] } : { scalar: { int: 0 } });
-    this.change((doc) => setValue(doc, [section, name], valueNode(doc, value)));
+    this.change((doc) => edit.setValue(doc, [section, name], edit.valueNode(doc, value)));
   }
 
   /** Declares a new constant or variable. */
   addNamed(section: "vars" | "consts"): void {
     if (!this.recipe) return;
-    const name = uniqueName(this.recipe, section === "vars" ? "value" : "constant");
+    const name = edit.uniqueName(this.recipe, section === "vars" ? "value" : "constant");
     this.set([section, name], 0);
   }
 
@@ -268,7 +276,7 @@ export class RecipeEditor {
     const target = this.layout ? dropTarget(this.layout, point) : null;
     if (target) {
       if (step.kind === "parallel" && !target.allowsParallel) return;
-      this.change((doc) => insertStep(doc, target.list, target.index, step));
+      this.change((doc) => edit.insertStep(doc, target.list, target.index, step));
       return;
     }
     this.#addTaskWith(step);
@@ -278,7 +286,7 @@ export class RecipeEditor {
   appendStep(step: NewStep): void {
     const tasks = this.recipe?.tasks ?? [];
     const last = tasks.at(-1);
-    if (last) this.change((doc) => insertStep(doc, [...last.path, "steps"], last.steps.length, step));
+    if (last) this.change((doc) => edit.insertStep(doc, [...last.path, "steps"], last.steps.length, step));
     else this.#addTaskWith(step);
   }
 
@@ -290,8 +298,8 @@ export class RecipeEditor {
   #addTaskWith(step: NewStep | null): void {
     const tasks = this.recipe?.tasks.length ?? 0;
     this.change((doc) => {
-      insertTask(doc, tasks, `Task ${ordinal(tasks)}`);
-      if (step) insertStep(doc, ["tasks", tasks, "steps"], 0, step);
+      edit.insertTask(doc, tasks, `Task ${ordinal(tasks)}`);
+      if (step) edit.insertStep(doc, ["tasks", tasks, "steps"], 0, step);
     });
   }
 
@@ -308,7 +316,7 @@ export class RecipeEditor {
       const from = path[1] as number;
       const index = taskIndexAt(layout, id, point);
       if (index === from) return false;
-      this.change((doc) => moveTask(doc, from, index >= from ? index + 1 : index));
+      this.change((doc) => edit.moveTask(doc, from, index >= from ? index + 1 : index));
       return true;
     }
     const step = allSteps(this.recipe).find((candidate) => nodeId(candidate.path) === id);
@@ -320,7 +328,7 @@ export class RecipeEditor {
     const index = path.at(-1) as number;
     const same = list.length === target.list.length && list.every((key, i) => key === target.list[i]);
     if (same && (target.index === index || target.index === index + 1)) return false;
-    this.change((doc) => moveStep(doc, path, target.list, target.index));
+    this.change((doc) => edit.moveStep(doc, path, target.list, target.index));
     return true;
   }
 
@@ -328,21 +336,57 @@ export class RecipeEditor {
   removeNodes(ids: string[]): void {
     // Later items first, so that the earlier paths stay valid.
     const paths = ids.map(pathOf).sort(comparePaths).reverse();
-    if (paths.length > 0) this.change((doc) => paths.forEach((path) => remove(doc, path)));
+    if (paths.length > 0) this.change((doc) => paths.forEach((path) => edit.remove(doc, path)));
+  }
+
+  /** Switches a task between `while` and `cross_join` mode. */
+  setTaskMode(taskPath: Path, mode: "while" | "cross_join"): void {
+    const initial = mode === "cross_join" ? (edit.nextCrossJoinAxis(this.recipe, taskPath) ?? undefined) : undefined;
+    this.change((doc) => edit.setCrossJoin(doc, taskPath, mode === "cross_join", initial));
+  }
+
+  /** Adds a cross-join axis, pre-filled with the first unused scalar variable or blank. */
+  addCrossJoinAxis(taskPath: Path): void {
+    const next = edit.nextCrossJoinAxis(this.recipe, taskPath) ?? { name: "", values: [] };
+    this.change((doc) => edit.addCrossJoinAxis(doc, taskPath, next.name, next.values));
+  }
+
+  /** Renames a cross-join axis in place; returns false when another axis already has `name`. */
+  renameCrossJoinAxis(taskPath: Path, index: number, name: string): boolean {
+    if (this.#doc === null || !edit.renameCrossJoinAxis(this.#doc, taskPath, index, name)) return false;
+    this.change(() => {});
+    return true;
+  }
+
+  /** Replaces the values of a cross-join axis. */
+  setCrossJoinValues(taskPath: Path, index: number, values: ArgScalar[]): void {
+    this.change((doc) => edit.setCrossJoinValues(doc, taskPath, index, values));
+  }
+
+  /** Removes the cross-join axis at `index`. */
+  removeCrossJoinAxis(taskPath: Path, index: number): void {
+    this.change((doc) => edit.removeCrossJoinAxis(doc, taskPath, index));
   }
 
   /**
-   * Makes argument `arg` of node `target` refer to the result of node
-   * `source`, or to its `field` when the result is an object.
+   * Makes argument `arg` of node `target` refer to a step's result (`result`
+   * or `result:<field>`) or a task's cross-join axis (`axis:<name>`).
    */
-  connect(source: string, target: string, arg: string, field: string | null): void {
+  connect(source: string, sourceHandle: string, target: string, arg: string): void {
+    if (sourceHandle.startsWith("axis:")) {
+      const name = sourceHandle.slice("axis:".length);
+      const axis = this.taskOutline(source)?.cross_join?.axes.find((entry) => entry.name === name);
+      if (axis) this.change((doc) => edit.connectAxis(doc, axis, pathOf(target), arg));
+      return;
+    }
     const recipe = this.recipe;
     const step = recipe ? allSteps(recipe).find((candidate) => nodeId(candidate.path) === source) : undefined;
     const outline = this.stepOutline(source);
     if (!recipe || !step || !outline?.connect) return;
+    const field = sourceHandle.startsWith("result:") ? sourceHandle.slice("result:".length) : null;
     const read =
       step.kind === "call" && outline.instrument !== null && outline.command !== null ? (this.command(outline.instrument, outline.command)?.read ?? null) : null;
-    this.change((doc) => connectResult(doc, recipe, step, outline.connect, read, field, pathOf(target), arg));
+    this.change((doc) => edit.connectResult(doc, recipe, step, outline.connect, read, field, pathOf(target), arg));
   }
 
   async save(): Promise<boolean> {
@@ -377,22 +421,6 @@ export class RecipeEditor {
       this.busy = false;
     }
   }
-}
-
-/** The path of node `id`, e.g. "tasks.0.steps.2" → ["tasks", 0, "steps", 2]. */
-function pathOf(id: string): Path {
-  return id.split(".").map((key) => (/^\d+$/.test(key) ? Number(key) : key));
-}
-
-function comparePaths(a: Path, b: Path): number {
-  for (let i = 0; i < Math.min(a.length, b.length); i++) {
-    const x = a[i]!;
-    const y = b[i]!;
-    if (x === y) continue;
-    if (typeof x === "number" && typeof y === "number") return x - y;
-    return String(x) < String(y) ? -1 : 1;
-  }
-  return a.length - b.length;
 }
 
 function isFatal(event: Event): boolean {
