@@ -93,6 +93,23 @@ pub fn levelAttr(level: messages.LineLevel) Attr {
     };
 }
 
+/// Writes `text` with ANSI SGR escape sequences (`\x1b[...m`) stripped.
+pub fn writeWithoutStyles(writer: *std.Io.Writer, text: []const u8) std.Io.Writer.Error!void {
+    var rest = text;
+    while (std.mem.findScalar(u8, rest, 0x1b)) |start| {
+        try writer.writeAll(rest[0..start]);
+        if (start + 1 < rest.len and rest[start + 1] == '[') {
+            if (std.mem.findScalarPos(u8, rest, start + 2, 'm')) |end| {
+                rest = rest[end + 1 ..];
+                continue;
+            }
+        }
+        try writer.writeByte(0x1b);
+        rest = rest[start + 1 ..];
+    }
+    try writer.writeAll(rest);
+}
+
 /// `text` with its leading tag or severity prefix (`[WARN]`, `[ERROR]`,
 /// `[dry-run]`, `[PLAN]`, `error: `, `warning: `, ...) colored by
 /// `messages.lineLevel`.

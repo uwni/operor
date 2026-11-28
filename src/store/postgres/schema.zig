@@ -1,6 +1,6 @@
 //! Pure SQL builders and SHA-256 content-addressing helpers for the
 //! dual-schema PostgreSQL storage layout:
-//! - `<meta_schema>`: `recipes`, `adapters`, `runs`, `run_adapters`
+//! - `<meta_schema>`: `recipes`, `adapters`, `runs`, `run_adapters`, `run_events`
 //! - `<data_schema>`: one unquoted-accessible table per run
 //!   (`seq bigint primary key, recorded_at timestamptz not null, <vars...>`)
 const std = @import("std");
@@ -15,6 +15,8 @@ pub const sqlType = recipe_db.sqlType;
 /// Maximum rows inserted per multi-row `INSERT` statement. PostgreSQL permits
 /// at most 65,535 bind parameters per statement.
 pub const max_batch_rows: usize = 256;
+/// Maximum `run_events` rows inserted per multi-row `INSERT` statement.
+pub const event_batch_rows: usize = 64;
 
 /// Lowercase 64-character SHA-256 hex digest of `bytes`.
 pub fn sha256Hex(bytes: []const u8) [64]u8 {
@@ -102,6 +104,17 @@ pub fn writeCreateRunAdaptersTable(w: *std.Io.Writer, meta_schema: []const u8) s
     try w.writeAll("(run_id) on delete cascade, adapter_name text not null, adapter_sha256 text not null references ");
     try writeTableRef(w, meta_schema, "adapters");
     try w.writeAll("(sha256), primary key (run_id, adapter_name))");
+}
+
+pub fn writeCreateRunEventsTable(w: *std.Io.Writer, meta_schema: []const u8) std.Io.Writer.Error!void {
+    try w.writeAll("create table if not exists ");
+    try writeTableRef(w, meta_schema, "run_events");
+    try w.writeAll(" (run_id text not null references ");
+    try writeTableRef(w, meta_schema, "runs");
+    try w.writeAll(
+        "(run_id) on delete cascade, seq bigint not null, created_at timestamp with time zone not null, " ++
+            "level text not null, kind text not null, message text not null, payload jsonb not null, primary key (run_id, seq))",
+    );
 }
 
 pub fn writeUpsertRecipe(w: *std.Io.Writer, meta_schema: []const u8) std.Io.Writer.Error!void {
@@ -196,6 +209,21 @@ pub fn writeInsertFrames(
     }
 }
 
+/// Multi-row idempotent `INSERT` for `rows` archived run events into `sql_table`
+/// (already formatted via `writeTableRef`).
+pub fn writeInsertRunEvents(w: *std.Io.Writer, sql_table: []const u8, rows: usize) std.Io.Writer.Error!void {
+    try w.print("insert into {s} (run_id, seq, created_at, level, kind, message, payload) values ", .{sql_table});
+    const per_row = 7;
+    for (0..rows) |row| {
+        const base = row * per_row;
+        try w.print(
+            "{s}(${d}, ${d}, ${d}, ${d}, ${d}, ${d}, ${d}::jsonb)",
+            .{ if (row > 0) ", " else "", base + 1, base + 2, base + 3, base + 4, base + 5, base + 6, base + 7 },
+        );
+    }
+    try w.writeAll(" on conflict (run_id, seq) do nothing");
+}
+
 test "sha256Hex computes standard SHA-256 digest" {
     const empty = sha256Hex("");
     try std.testing.expectEqualStrings("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", &empty);
@@ -243,6 +271,20 @@ test "comment escaping handles single quotes and metadata upserts use ON CONFLIC
     try writeUpsertRecipe(&out.writer, "operor");
     try std.testing.expectEqualStrings(
         "insert into \"operor\".\"recipes\" (sha256, name, source) values ($1, $2, $3) on conflict (sha256) do nothing",
+        out.written(),
+    );
+
+    out.clearRetainingCapacity();
+    try writeCreateRunEventsTable(&out.writer, "operor");
+    try std.testing.expect(std.mem.find(u8, out.written(), "\"operor\".\"run_events\"") != null);
+    try std.testing.expect(std.mem.find(u8, out.written(), "payload jsonb not null, primary key (run_id, seq)") != null);
+
+    out.clearRetainingCapacity();
+    try writeInsertRunEvents(&out.writer, "\"operor\".\"run_events\"", 2);
+    try std.testing.expectEqualStrings(
+        "insert into \"operor\".\"run_events\" (run_id, seq, created_at, level, kind, message, payload) values " ++
+            "($1, $2, $3, $4, $5, $6, $7::jsonb), ($8, $9, $10, $11, $12, $13, $14::jsonb) " ++
+            "on conflict (run_id, seq) do nothing",
         out.written(),
     );
 }

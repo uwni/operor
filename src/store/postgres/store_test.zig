@@ -198,4 +198,18 @@ test "live PostgreSQL dual-schema storage round-trip" {
     try std.testing.expectEqualStrings("1", page.rows[0][0].?);
     try std.testing.expectEqualStrings("3", page.rows[1][0].?);
     try std.testing.expectEqualStrings("4", page.rows[1][2].?);
+
+    // 5. Archived run events were written asynchronously to <meta_schema>.run_events.
+    const event_count = blk: {
+        const eq = try arena.print(
+            "select count(*) from \"{s}\".run_events where run_id = '20261127_032055_001_aaaa' and kind in ('plan', 'task', 'summary', 'state') and jsonb_typeof(payload) = 'object'",
+            .{meta_schema},
+        );
+        var eres = try conn.query(eq, .{});
+        defer eres.deinit();
+        const n = try (try eres.next()).?.get(i64, 0);
+        try eres.drain();
+        break :blk n;
+    };
+    try std.testing.expect(event_count >= 4);
 }

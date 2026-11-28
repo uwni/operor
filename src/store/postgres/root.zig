@@ -10,6 +10,7 @@ const operor = @import("operor");
 pub const Database = @import("Database.zig");
 pub const schema = @import("schema.zig");
 pub const FrameSink = @import("FrameSink.zig");
+pub const EventSink = @import("EventSink.zig");
 pub const read = @import("read.zig");
 pub const Store = @import("Store.zig");
 

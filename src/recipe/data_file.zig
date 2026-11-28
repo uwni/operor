@@ -61,6 +61,19 @@ pub fn expand(allocator: std.mem.Allocator, path: []const u8, values: Values) ![
     return out.toOwnedSlice(allocator);
 }
 
+/// Expands placeholders in `configured` using `run_id` and `recipe_path`'s
+/// stem, and resolves relative paths against `recipe_path`'s directory.
+pub fn resolvePath(allocator: std.mem.Allocator, run_id: []const u8, recipe_path: []const u8, configured: []const u8) ![]u8 {
+    const expanded = try expand(allocator, configured, .{
+        .run = run_id,
+        .recipe = std.Io.Dir.path.stem(recipe_path),
+    });
+    defer allocator.free(expanded);
+    if (std.Io.Dir.path.isAbsolute(expanded)) return allocator.dupe(u8, expanded);
+    const recipe_dir = std.Io.Dir.path.dirname(recipe_path) orelse ".";
+    return std.Io.Dir.path.join(allocator, &.{ recipe_dir, expanded });
+}
+
 test "a run's ID and the recipe's name replace their placeholders" {
     const gpa = std.testing.allocator;
     const path = try expand(gpa, "data/{recipe}/{run}-{recipe}.csv", .{ .run = "20261125-093000-3", .recipe = "sweep" });

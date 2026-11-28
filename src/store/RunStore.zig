@@ -12,6 +12,7 @@ const recipe_compiled = @import("../recipe/compiled.zig");
 const pipeline_mod = @import("../executor/pipeline/root.zig");
 
 pub const FrameSink = pipeline_mod.FrameSink;
+pub const EventArchive = @import("EventArchive.zig");
 pub const ColumnType = recipe_compiled.ColumnType;
 pub const Status = protocol.event.Status;
 
@@ -51,6 +52,8 @@ pub const PreparedRun = struct {
     table_name: []u8,
     /// Frame sink handed to `pipeline.Runtime` (which calls `destroy`).
     sink: FrameSink,
+    /// Optional asynchronous run-event archive owned by `Run`.
+    events: ?EventArchive = null,
 };
 
 /// Final state recorded when a prepared run finishes, fails, or is cancelled.
@@ -164,5 +167,6 @@ pub fn deinit(self: RunStore) void {
 }
 
 test {
+    _ = @import("EventArchive.zig");
     _ = @import("store_test.zig");
 }

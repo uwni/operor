@@ -1,6 +1,6 @@
 //! PostgreSQL `RunStore` implementation with dual-schema storage:
 //! - `<meta_schema>`: content-addressed `recipes` & `adapters` (SHA-256 PK),
-//!   `runs` catalog, and `run_adapters` links.
+//!   `runs` catalog, `run_adapters` links, and `run_events` archival log.
 //! - `<data_schema>`: dedicated unquoted timestamped measurement table per run.
 //!
 //! `prepareRun` runs schema setup, snapshot upserts, run registration, data
@@ -12,6 +12,7 @@ const pg = @import("pg");
 const protocol = @import("protocol");
 const operor = @import("operor");
 const Database = @import("Database.zig");
+const PgEventSink = @import("EventSink.zig");
 const PgFrameSink = @import("FrameSink.zig");
 const read = @import("read.zig");
 const schema = @import("schema.zig");
@@ -103,9 +104,19 @@ fn prepareRunFn(
         meta.column_types,
         meta.buffer_size,
     );
+    errdefer sink.asFrameSink().destroy();
+
+    const event_sink = try PgEventSink.create(
+        allocator,
+        self.db.io,
+        &self.db,
+        meta.run_id,
+        self.db.meta_schema,
+    );
     return .{
         .table_name = display_name,
         .sink = sink.asFrameSink(),
+        .events = event_sink.asEventArchive(),
     };
 }
 
@@ -199,6 +210,7 @@ fn prepareTransaction(
     try execSql(&sql, conn, schema.writeCreateAdaptersTable, .{meta_schema});
     try execSql(&sql, conn, schema.writeCreateRunsTable, .{meta_schema});
     try execSql(&sql, conn, schema.writeCreateRunAdaptersTable, .{meta_schema});
+    try execSql(&sql, conn, schema.writeCreateRunEventsTable, .{meta_schema});
 
     const recipe_hash = schema.sha256Hex(meta.recipe_source);
     sql.clearRetainingCapacity();

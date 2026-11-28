@@ -19,7 +19,7 @@ pub const Status = event.Status;
 
 allocator: std.mem.Allocator,
 env: *Env,
-sink: event.EventSink,
+sink: RunStore.EventArchive.TeeSink,
 /// Unique ID of this run (from `spec.id` or generated UTC timestamped ID). Owned.
 id: []u8,
 compiled: recipe_mod.PrecompiledRecipe,
@@ -67,7 +67,7 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
     run.* = .{
         .allocator = allocator,
         .env = env,
-        .sink = sink,
+        .sink = .{ .primary = sink },
         .id = run_id,
         .compiled = undefined,
         .instruments = &.{},
@@ -103,7 +103,7 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
     var config = pipeline_mod.resolveConfig(&run.compiled.pipeline, &spec);
     config.api_host = env.api_host;
     if (!spec.dry_run) if (config.file_path) |configured| {
-        run.file_path = try dataFilePath(allocator, run.id, spec.recipe_path, configured);
+        run.file_path = try recipe_mod.data_file.resolvePath(allocator, run.id, spec.recipe_path, configured);
     };
     errdefer if (run.file_path) |path| allocator.free(path);
     config.file_path = run.file_path;
@@ -111,6 +111,7 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
     var prepared_sink: ?pipeline_mod.FrameSink = null;
     errdefer {
         if (prepared_sink) |extra| extra.destroy();
+        run.sink.destroyArchive();
         if (run.database_table) |table| {
             run.finishStore(.failed, "SetupFailed");
             allocator.free(table);
@@ -121,9 +122,10 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
         run.database_table = prepared.table_name;
         prepared_sink = prepared.sink;
         config.extra_sink = prepared.sink;
+        if (prepared.events) |events| try run.sink.attach(events);
     }
 
-    run.pipeline = try .init(allocator, env.io, config, run.frameColumns(), sink);
+    run.pipeline = try .init(allocator, env.io, config, run.frameColumns(), run.sink.sink());
     // Ownership of `prepared_sink` has transferred to `run.pipeline`.
     prepared_sink = null;
     run.sampler = .{
@@ -134,12 +136,12 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
         .pipeline_runtime = &run.pipeline,
         .dry_run = spec.dry_run,
     };
-    sink.emit(&.{ .plan = .{
+    run.sink.emit(&.{ .plan = .{
         .expected_iterations = run.compiled.expected_iterations,
         .data_file = run.file_path,
         .database_table = run.database_table,
     } });
-    pipeline_mod.emitBufferSizeNotice(sink, &run.compiled.pipeline, &spec, config.buffer_size);
+    pipeline_mod.emitBufferSizeNotice(run.sink.sink(), &run.compiled.pipeline, &spec, config.buffer_size);
     return run;
 }
 
@@ -151,6 +153,7 @@ pub fn deinit(run: *Run) void {
     }
     std.debug.assert(run.sampler_thread == null);
     run.pipeline.deinit();
+    run.sink.destroyArchive();
     run.finishStore(.cancelled, null);
     run.ctx.deinit();
     run.closeInstruments();
@@ -288,6 +291,7 @@ fn finish(run: *Run, monitor: *pipeline_mod.MonitorState, start_err: ?anyerror) 
         .status = final_status,
         .err = err_name,
     } });
+    run.sink.finishArchive();
     run.done.set(run.env.io);
 }
 
@@ -472,25 +476,4 @@ fn closeInstruments(run: *Run) void {
     for (run.claims) |name| run.allocator.free(name);
     run.allocator.free(run.claims);
     run.claims = &.{};
-}
-
-/// `configured`, the recipe's `pipeline.file_path`, with `run_id` and
-/// `recipe_path`'s stem in place of `{run}` and `{recipe}`, resolved against
-/// the recipe's directory.
-fn dataFilePath(allocator: std.mem.Allocator, run_id: []const u8, recipe_path: []const u8, configured: []const u8) ![]u8 {
-    const expanded = try recipe_mod.data_file.expand(allocator, configured, .{
-        .run = run_id,
-        .recipe = std.Io.Dir.path.stem(recipe_path),
-    });
-    defer allocator.free(expanded);
-    return resolveConfiguredPath(allocator, recipe_path, expanded);
-}
-
-fn resolveConfiguredPath(allocator: std.mem.Allocator, recipe_path: []const u8, configured_path: []const u8) ![]u8 {
-    if (std.Io.Dir.path.isAbsolute(configured_path)) {
-        return allocator.dupe(u8, configured_path);
-    }
-
-    const recipe_dir = std.Io.Dir.path.dirname(recipe_path) orelse ".";
-    return std.Io.Dir.path.join(allocator, &.{ recipe_dir, configured_path });
 }

@@ -6,6 +6,7 @@ const pipeline_mod = @import("../executor/pipeline/root.zig");
 const recipe_db = @import("../recipe/database.zig");
 
 const FrameSink = RunStore.FrameSink;
+const EventArchive = RunStore.EventArchive;
 const RunMeta = RunStore.RunMeta;
 const PreparedRun = RunStore.PreparedRun;
 const FinishInfo = RunStore.FinishInfo;
@@ -72,6 +73,48 @@ const MockSink = struct {
     }
 };
 
+const MockEventArchive = struct {
+    allocator: std.mem.Allocator,
+    store: *MockStore,
+    next_seq: i64 = 1,
+
+    fn asEventArchive(self: *MockEventArchive) EventArchive {
+        return .{
+            .ptr = self,
+            .vtable = &.{
+                .start = startFn,
+                .push = pushFn,
+                .finish = finishFn,
+                .destroy = destroyFn,
+            },
+        };
+    }
+
+    fn startFn(ptr: *anyopaque) anyerror!void {
+        const self: *MockEventArchive = @ptrCast(@alignCast(ptr));
+        self.store.events_started = true;
+    }
+
+    fn pushFn(ptr: *anyopaque, ev: *const EventArchive.Event) void {
+        const self: *MockEventArchive = @ptrCast(@alignCast(ptr));
+        const seq = self.next_seq;
+        self.next_seq += 1;
+        var rec = (EventArchive.Record.fromEvent(self.store.allocator, ev, seq, seq * 1000) catch return) orelse return;
+        self.store.archived_events.append(self.store.allocator, rec) catch rec.deinit(self.store.allocator);
+    }
+
+    fn finishFn(ptr: *anyopaque) void {
+        const self: *MockEventArchive = @ptrCast(@alignCast(ptr));
+        self.store.events_finished = true;
+    }
+
+    fn destroyFn(ptr: *anyopaque) void {
+        const self: *MockEventArchive = @ptrCast(@alignCast(ptr));
+        self.store.events_destroyed = true;
+        self.allocator.destroy(self);
+    }
+};
+
 pub const MockStore = struct {
     allocator: std.mem.Allocator,
     fail_prepare: bool = false,
@@ -80,6 +123,9 @@ pub const MockStore = struct {
     prepare_calls: usize = 0,
     finish_calls: usize = 0,
     sink_destroyed: bool = false,
+    events_started: bool = false,
+    events_finished: bool = false,
+    events_destroyed: bool = false,
     last_run_id: ?[]u8 = null,
     last_table_name: ?[]u8 = null,
     last_owner: ?[]u8 = null,
@@ -91,6 +137,7 @@ pub const MockStore = struct {
     last_status: ?Status = null,
     columns: std.ArrayList([]u8) = .empty,
     frames: std.ArrayList(pipeline_mod.Frame) = .empty,
+    archived_events: std.ArrayList(EventArchive.Record) = .empty,
 
     pub fn asRunStore(self: *MockStore) RunStore {
         return .{
@@ -118,6 +165,8 @@ pub const MockStore = struct {
         self.columns.deinit(self.allocator);
         for (self.frames.items) |*f| f.deinit(self.allocator);
         self.frames.deinit(self.allocator);
+        for (self.archived_events.items) |*ev| ev.deinit(self.allocator);
+        self.archived_events.deinit(self.allocator);
     }
 
     fn nameFn(_: *const anyopaque) []const u8 {
@@ -162,12 +211,18 @@ pub const MockStore = struct {
         replaceOwned(self.allocator, &self.last_table_name, try self.allocator.dupe(u8, fq));
 
         const mock_sink = try allocator.create(MockSink);
+        errdefer allocator.destroy(mock_sink);
         mock_sink.* = .{
             .allocator = allocator,
             .store = self,
             .fail_on_finish = self.fail_on_finish,
         };
-        return .{ .table_name = fq, .sink = mock_sink.asFrameSink() };
+        const mock_events = try allocator.create(MockEventArchive);
+        mock_events.* = .{
+            .allocator = allocator,
+            .store = self,
+        };
+        return .{ .table_name = fq, .sink = mock_sink.asFrameSink(), .events = mock_events.asEventArchive() };
     }
 
     fn finishRunFn(ptr: *anyopaque, info: *const FinishInfo) void {
@@ -331,6 +386,19 @@ test "Run with pipeline.database streams typed frames through RunStore and reads
     try std.testing.expectEqual(@as(usize, 1), mock.finish_calls);
     try std.testing.expectEqual(Status.finished, mock.last_status.?);
     try std.testing.expectEqual(@as(usize, 5), mock.frames.items.len);
+    try std.testing.expect(mock.events_started);
+    try std.testing.expect(mock.events_finished);
+    var saw_plan = false;
+    var saw_task = false;
+    var saw_summary = false;
+    var saw_finished_state = false;
+    for (mock.archived_events.items) |ev| {
+        if (std.mem.eql(u8, ev.kind, "plan")) saw_plan = true;
+        if (std.mem.eql(u8, ev.kind, "task")) saw_task = true;
+        if (std.mem.eql(u8, ev.kind, "summary")) saw_summary = true;
+        if (std.mem.eql(u8, ev.kind, "state") and std.mem.eql(u8, ev.message, "state: finished")) saw_finished_state = true;
+    }
+    try std.testing.expect(saw_plan and saw_task and saw_summary and saw_finished_state);
 
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
