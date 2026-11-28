@@ -212,6 +212,10 @@ pub fn install(ctx: *const Context) !void {
         .environment = try environment(arena, environ),
     };
 
+    if (comptime builtin.os.tag == .linux) {
+        try @import("service/linux_priority.zig").configure(arena, io, definition.program);
+    }
+
     try stopRunning(gpa, io, location);
     unload(gpa, io);
 

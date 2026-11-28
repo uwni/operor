@@ -74,20 +74,20 @@ It serves a page on `127.0.0.1`, opens it in your default browser, and keeps run
 During non-dry-run execution, `operor` and `operord` elevate the sampler thread's scheduling priority (leaving CSV/database sinks, logging, and RPC threads at normal priority) and prevent idle system sleep where supported:
 
 - **macOS**: The sampler thread uses `QOS_CLASS_USER_INTERACTIVE`, the launch agent installed by `operor daemon install` sets `ProcessType = Interactive`, and an IOKit `PreventUserIdleSystemSleep` assertion is held while a run is active. Closing a laptop lid, low battery, or manual sleep can still sleep the machine.
-- **Windows**: The sampler thread uses `THREAD_PRIORITY_HIGHEST`, the process priority class is raised to `HIGH_PRIORITY_CLASS` while runs are active, `timeBeginPeriod(1)` improves short `sleep_ms` accuracy, and `SetThreadExecutionState` prevents idle system sleep. All three revert automatically when runs finish.
-- **Linux**: The sampler thread requests `nice -10` via `setpriority`. Without permission, the run still proceeds at normal priority and logs:
+- **Windows**: The sampler thread uses `THREAD_PRIORITY_HIGHEST`, the process priority class is raised to `HIGH_PRIORITY_CLASS` and Windows 11 EcoQoS power throttling is disabled (`SetProcessInformation` / `ProcessPowerThrottling`) while runs are active, `timeBeginPeriod(1)` improves short `sleep_ms` accuracy, and `SetThreadExecutionState` prevents idle system sleep. All revert automatically when runs finish.
+- **Linux**: The sampler thread requests `nice -10` via `setpriority`. Without permission for negative nice values, the run still proceeds at normal priority and logs:
 
   ```text
   [WARN] could not raise sampler thread priority (permission denied); sampling timing may jitter under system load
   ```
 
-  To allow priority elevation without running as root, grant `CAP_SYS_NICE` to the binaries:
+  On Linux, `operor daemon install` uses `sudo` once (skipped if the session already allows `nice -10` or runs as root) to both grant `CAP_SYS_NICE` to the binaries for immediate effect and write `/etc/security/limits.d/operor-<user>.conf` so priority elevation persists across binary upgrades after the next login; if `sudo` fails or cannot prompt in a non-interactive terminal, `daemon install` fails with an error. You can also apply either step manually:
 
   ```sh
   sudo setcap cap_sys_nice+ep "$(which operor)" "$(which operord)"
   ```
 
-  Or allow negative nice values for your user in `/etc/security/limits.d/operor.conf` (takes effect on the next login):
+  or in `/etc/security/limits.d/operor-<user>.conf` (takes effect on the next login):
 
   ```text
   <user> soft nice -10
