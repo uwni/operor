@@ -2,10 +2,10 @@ const std = @import("std");
 const build_root = @import("../build.zig");
 
 /// The files Vite writes for the page. web/vite.config.ts keeps their names fixed.
-const web_files = [_]struct { []const u8, []const u8 }{
-    .{ "index.html", "text/html; charset=utf-8" },
-    .{ "assets/index.js", "text/javascript; charset=utf-8" },
-    .{ "assets/index.css", "text/css; charset=utf-8" },
+const web_files = [_][]const u8{
+    "index.html",
+    "assets/index.js",
+    "assets/index.css",
 };
 
 /// Generates web/src/lib/protocol.gen.ts and gateway.gen.ts from Zig sources
@@ -76,32 +76,21 @@ pub fn buildUi(b: *std.Build, web_types: *std.Build.Step) std.Build.LazyPath {
     return dist;
 }
 
-/// The `web_assets` module: the page from `dist`, or, without one, a page
-/// that says the web UI was left out.
+/// The `web_assets` module: embeds `dist` via anonymous imports, or falls back
+/// to the stub page in src/web/assets.zig when built without the web UI.
 pub fn assets(b: *std.Build, operor_mod: *std.Build.Module, dist: ?std.Build.LazyPath) *std.Build.Module {
-    const files = b.addWriteFiles();
-    var text: []const u8 = "//! The files of the web UI that `operor web` serves.\nconst Asset = @import(\"operor\").web.Gateway.Asset;\n\n";
-    if (dist) |dir| {
-        _ = files.addCopyDirectory(dir, "", .{});
-        text = b.fmt("{s}/// False when operor was built without the web UI.\npub const complete = true;\n\npub const assets = [_]Asset{{\n", .{text});
-        for (web_files) |file| {
-            text = b.fmt("{s}    .{{ .path = \"{s}\", .content_type = \"{s}\", .data = @embedFile(\"{s}\") }},\n", .{ text, file[0], file[1], file[0] });
-        }
-        text = b.fmt("{s}}};\n", .{text});
-    } else {
-        _ = files.add("index.html",
-            \\<!doctype html>
-            \\<meta charset="utf-8">
-            \\<title>operor web</title>
-            \\<p>This operor was built without the web UI (zig build -Dweb=false).</p>
-            \\
-        );
-        text = b.fmt("{s}/// False when operor was built without the web UI.\npub const complete = false;\n\npub const assets = [_]Asset{{\n" ++
-            "    .{{ .path = \"index.html\", .content_type = \"text/html; charset=utf-8\", .data = @embedFile(\"index.html\") }},\n}};\n", .{text});
-    }
-    const root = files.add("assets.zig", text);
-    return b.createModule(.{
-        .root_source_file = root,
+    const options = b.addOptions();
+    options.addOption(bool, "complete", dist != null);
+
+    const mod = b.createModule(.{
+        .root_source_file = b.path("src/web/assets.zig"),
         .imports = &.{.{ .name = "operor", .module = operor_mod }},
     });
+    mod.addOptions("options", options);
+    if (dist) |dir| {
+        for (web_files) |path| {
+            mod.addAnonymousImport(path, .{ .root_source_file = dir.path(b, path) });
+        }
+    }
+    return mod;
 }
