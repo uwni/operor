@@ -152,7 +152,7 @@ pub fn editLine(self: *LineEditor, prompt: []const u8) !?[]const u8 {
 
 fn nextKey(self: *LineEditor) !?tty.Event {
     return switch (self.keys) {
-        .terminal => |terminal| if (builtin.os.tag == .windows) tty.readConsoleKey(terminal.file) else tty.readKey(terminal.reader),
+        .terminal => |terminal| tty.readTerminalKey(terminal.file, terminal.reader),
         .stream => |reader| tty.readKey(reader),
     };
 }

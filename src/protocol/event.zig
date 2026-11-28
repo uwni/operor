@@ -114,6 +114,10 @@ pub const Warning = union(enum) {
     database_reachable,
     /// The database frame buffer filled up, so the run stops scheduling new work.
     database_buffer_full,
+    /// The OS denied raising the sampler thread's scheduling priority.
+    sampler_priority_denied,
+    /// The requested `pipeline.buffer_size` was rounded up to a power of two (at least 64).
+    buffer_size_adjusted: struct { requested: usize, actual: usize },
 
     pub const serde = .{ .tag = .internal, .tag_field = "kind" };
 };

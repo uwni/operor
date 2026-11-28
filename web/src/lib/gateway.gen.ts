@@ -37,6 +37,8 @@ export const messageLevels: Record<RunMessageKey, LineLevel> = {
   database_unreachable: "warning",
   database_reachable: "info",
   database_buffer_full: "warning",
+  sampler_priority_denied: "warning",
+  buffer_size_adjusted: "info",
   buffer_hint: "info",
   adapter_dir: "error",
   visa_library_missing: "error",
@@ -93,7 +95,7 @@ export type DiagnosticSeverity = "warning" | "fatal";
 
 export type LineLevel = "info" | "dry_run" | "warning" | "error";
 
-export type RunMessageKey = "plan" | "plan_unbounded" | "plan_data_file" | "plan_database_table" | "task" | "dry_run" | "buffer_usage_high" | "frame_buffer_overflows" | "frame_buffer_full" | "dropped_events" | "database_unreachable" | "database_reachable" | "database_buffer_full" | "buffer_hint" | "adapter_dir" | "visa_library_missing" | "visa_library_not_at" | "visa_symbol_missing" | "instrument_in_use" | "instrument_open" | "data_file_exists" | "data_file" | "database_not_configured" | "database" | "file_sink_write_failed" | "database_write_failed" | "teardown_step_failed" | "teardown_timed_out" | "teardown" | "summary_strategy" | "summary_capacity" | "summary_max_usage" | "summary_current_usage" | "summary_overflows" | "run_failed" | "run_failed_unknown";
+export type RunMessageKey = "plan" | "plan_unbounded" | "plan_data_file" | "plan_database_table" | "task" | "dry_run" | "buffer_usage_high" | "frame_buffer_overflows" | "frame_buffer_full" | "dropped_events" | "database_unreachable" | "database_reachable" | "database_buffer_full" | "sampler_priority_denied" | "buffer_size_adjusted" | "buffer_hint" | "adapter_dir" | "visa_library_missing" | "visa_library_not_at" | "visa_symbol_missing" | "instrument_in_use" | "instrument_open" | "data_file_exists" | "data_file" | "database_not_configured" | "database" | "file_sink_write_failed" | "database_write_failed" | "teardown_step_failed" | "teardown_timed_out" | "teardown" | "summary_strategy" | "summary_capacity" | "summary_max_usage" | "summary_current_usage" | "summary_overflows" | "run_failed" | "run_failed_unknown";
 
 export interface Listing {
   dir: string;

@@ -1,4 +1,3 @@
-const recipe_compiled = @import("../recipe/compiled.zig");
 const visa = @import("../visa/root.zig");
 pub const Context = @import("Context.zig");
 
@@ -20,8 +19,6 @@ pub const RunSpec = struct {
     dry_run: bool = true,
     /// Optional runtime override for the ring buffer size.
     pipeline_buffer_size: ?usize = null,
-    /// Optional runtime override for the pipeline mode preset.
-    pipeline_mode: ?recipe_compiled.PipelineMode = null,
     /// Optional runtime override for the buffer usage warning threshold.
     pipeline_warn_usage_percent: ?u8 = null,
     /// Allow `Run.subscribeFrames`. Recipes with `pipeline.api_port` always allow it.

@@ -145,7 +145,7 @@ pub fn resolveColumnSource(
 pub fn validatePipelineConfig(cfg: *const recipe_ir.PipelineConfig, diag: diagnostic.Reporter) !void {
     var has_error = false;
     if (cfg.buffer_size) |size| {
-        if (size == 0) has_error = true;
+        if (size == 0 or size > recipe_ir.PipelineConfig.max_buffer_size) has_error = true;
     }
     if (cfg.warn_usage_percent) |percent| {
         if (percent == 0 or percent > 100) has_error = true;

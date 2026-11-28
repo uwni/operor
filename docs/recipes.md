@@ -29,7 +29,6 @@ vars:
   measured_voltage: 0
   delta: 0
 pipeline:
-  mode: realtime
   record: [measured_voltage, delta]
   file_path: "data/{recipe}-{run}.csv"
 tasks:
@@ -210,7 +209,6 @@ Pipeline fields:
 
 ```yaml
 pipeline:
-  mode: realtime
   buffer_size: 8192
   warn_usage_percent: 90
   file_path: "data/{recipe}-{run}.csv"
@@ -221,8 +219,7 @@ pipeline:
 
 Notes:
 
-- `mode` currently selects default behavior such as conservative versus throughput-oriented buffer sizing.
-- `buffer_size` is normalized internally to a power of two.
+- `buffer_size` defaults to `4096` and must be between `1` and `1048576` (`2^20`). Values below `64` or not already a power of two are rounded up to the next power of two (at least `64`) with an `[INFO]` notice when the run starts.
 - `warn_usage_percent` must be between 1 and 100.
 - `file_path` writes CSV rows using recorded `assign` values, see [The data file](#the-data-file).
 - `database` writes frames to a dedicated PostgreSQL table and records content-addressed recipe/adapter metadata, see [Database storage](#database-storage).

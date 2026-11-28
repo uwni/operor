@@ -8,6 +8,7 @@ const hub = @import("hub.zig");
 pub const FrameSink = @import("FrameSink.zig");
 pub const EventQueue = sinks.EventQueue;
 pub const resolveConfig = config.resolveConfig;
+pub const emitBufferSizeNotice = config.emitBufferSizeNotice;
 
 pub const monitor_interval_ns = runtime.monitor_interval_ns;
 pub const MonitorState = runtime.MonitorState;

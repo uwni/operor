@@ -88,6 +88,8 @@ function warningLines(warning: Warning, line: Line): LogLine[] {
     case "database_unreachable":
     case "database_reachable":
     case "database_buffer_full":
+    case "sampler_priority_denied":
+    case "buffer_size_adjusted":
       return [line(warning.kind, warning)];
     default:
       return unknownEvent(warning);

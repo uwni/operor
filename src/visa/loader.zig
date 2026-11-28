@@ -1,7 +1,11 @@
 const std = @import("std");
-const windows = std.os.windows;
 const builtin = @import("builtin");
 const c = @import("bindings.zig").c;
+
+const platform = if (builtin.os.tag == .windows)
+    @import("loader/windows.zig")
+else
+    @import("loader/posix.zig");
 
 // ---------------------------------------------------------------------------
 // Vtable — resolved by `load()` at run time; `Env` does so on first use.
@@ -40,7 +44,7 @@ pub const LoadDiagnostic = struct {
 };
 
 /// Platform-specific VISA shared library names tried in order when no explicit path is given.
-pub const default_lib_names: []const []const u8 = switch (builtin.target.os.tag) {
+pub const default_lib_names: []const []const u8 = switch (builtin.os.tag) {
     .macos => &.{
         "/Library/Frameworks/VISA.framework/VISA",
         "/Library/Frameworks/VISA.framework/Versions/Current/VISA",
@@ -62,77 +66,21 @@ pub const default_lib_names: []const []const u8 = switch (builtin.target.os.tag)
 /// for the entire process lifetime because the returned function pointers
 /// become invalid after dlclose.
 pub fn load(path: ?[]const u8, diag: ?*LoadDiagnostic) Error!Vtable {
-    if (builtin.target.os.tag == .windows) {
-        return loadWindows(path, diag);
-    } else {
-        return loadPosix(path, diag);
-    }
-}
-
-fn loadPosix(path: ?[]const u8, diag: ?*LoadDiagnostic) Error!Vtable {
-    var lib = if (path) |p| blk: {
-        break :blk std.DynLib.open(p) catch {
-            if (diag) |d| d.* = .{ .path = p };
-            return error.VisaLibraryNotFound;
-        };
-    } else for (default_lib_names) |name| {
-        break std.DynLib.open(name) catch continue;
-    } else {
-        if (diag) |d| d.* = .{};
+    var handle = platform.open(path, default_lib_names) orelse {
+        if (diag) |d| d.* = .{ .path = path };
         return error.VisaLibraryNotFound;
     };
-
-    return resolveVtable(&lib, diag);
+    return resolveVtable(&handle, diag);
 }
 
-fn loadDll(name: []const u8) ?windows.HMODULE {
-    var wide_buf: [std.fs.max_path_bytes]u16 = undefined;
-    const wide_len = std.unicode.utf8ToUtf16Le(&wide_buf, name) catch return null;
-    if (wide_len >= wide_buf.len) return null;
-    wide_buf[wide_len] = 0;
-    return LoadLibraryExW(wide_buf[0..wide_len :0], null, 0);
-}
-
-fn loadWindows(path: ?[]const u8, diag: ?*LoadDiagnostic) Error!Vtable {
-    const handle: windows.HMODULE = if (path) |p|
-        loadDll(p) orelse {
-            if (diag) |d| d.* = .{ .path = p };
-            return error.VisaLibraryNotFound;
-        }
-    else for (default_lib_names) |name| {
-        if (loadDll(name)) |h| break h;
-    } else {
-        if (diag) |d| d.* = .{};
-        return error.VisaLibraryNotFound;
-    };
-
-    return resolveVtable(handle, diag);
-}
-
-fn resolveVtable(handle: anytype, diag: ?*LoadDiagnostic) Error!Vtable {
+fn resolveVtable(handle: *platform.Handle, diag: ?*LoadDiagnostic) Error!Vtable {
     var vtable: Vtable = undefined;
     const info = @typeInfo(Vtable).@"struct";
     inline for (info.field_names, info.field_types) |name, T| {
-        const ptr: ?T = switch (@TypeOf(handle)) {
-            *std.DynLib => handle.lookup(T, name),
-            windows.HMODULE => if (GetProcAddress(handle, name)) |raw| @ptrCast(@alignCast(raw)) else null,
-            else => unreachable,
-        };
-        @field(vtable, name) = ptr orelse {
+        @field(vtable, name) = platform.lookup(handle, T, name) orelse {
             if (diag) |d| d.* = .{ .symbol = name };
             return error.VisaSymbolMissing;
         };
     }
     return vtable;
 }
-
-pub extern "kernel32" fn LoadLibraryExW(
-    lpLibFileName: windows.LPCWSTR,
-    hFile: ?windows.HANDLE,
-    dwFlags: windows.DWORD,
-) callconv(.winapi) ?windows.HMODULE;
-
-pub extern "kernel32" fn GetProcAddress(
-    hModule: windows.HMODULE,
-    lpProcName: windows.LPCSTR,
-) callconv(.winapi) ?windows.FARPROC;

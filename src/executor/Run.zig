@@ -139,6 +139,7 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
         .data_file = run.file_path,
         .database_table = run.database_table,
     } });
+    pipeline_mod.emitBufferSizeNotice(sink, &run.compiled.pipeline, &spec, config.buffer_size);
     return run;
 }
 

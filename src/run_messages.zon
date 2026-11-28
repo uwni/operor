@@ -16,6 +16,8 @@
     .database_unreachable = "[WARN] database unreachable ({[err]s}); buffering frames until it returns",
     .database_reachable = "[INFO] database reachable again; writing buffered frames",
     .database_buffer_full = "[WARN] database buffer full; stopping run",
+    .sampler_priority_denied = "[WARN] could not raise sampler thread priority (permission denied); sampling timing may jitter under system load",
+    .buffer_size_adjusted = "[INFO] pipeline buffer_size rounded up from {[requested]d} to {[actual]d} (power of two)",
     .buffer_hint = "[HINT] increase buffer size or reduce sampling rate",
     .adapter_dir = "error: cannot open adapter directory '{[path]s}': {[err]s}",
     .visa_library_missing = "error: VISA library not found. Install a VISA implementation (e.g. NI-VISA, Keysight IO Libraries) or specify the path with --visa-lib.",

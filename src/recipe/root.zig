@@ -78,8 +78,7 @@ pub fn writePreview(compiled: *const PrecompiledRecipe, log: *std.Io.Writer) !vo
     if (compiled.stop_when != null) {
         try log.print("Stop: expression-based\n", .{});
     }
-    if (compiled.pipeline.mode != null or
-        compiled.pipeline.buffer_size != null or
+    if (compiled.pipeline.buffer_size != null or
         compiled.pipeline.warn_usage_percent != null or
         compiled.pipeline.file_path != null or
         compiled.pipeline.database != null or
@@ -88,8 +87,8 @@ pub fn writePreview(compiled: *const PrecompiledRecipe, log: *std.Io.Writer) !vo
         // What a run uses, so the preview shows the defaults and the rounding.
         const resolved = compiled.pipeline.resolve(.{});
         try log.print(
-            "Pipeline: mode={s} buffer_size={d} warn_usage_percent={d}\n",
-            .{ @tagName(resolved.mode), resolved.buffer_size, resolved.warn_usage_percent },
+            "Pipeline: buffer_size={d} warn_usage_percent={d}\n",
+            .{ resolved.buffer_size, resolved.warn_usage_percent },
         );
         if (compiled.pipeline.file_path) |path| {
             try log.print("  file={s}\n", .{path});

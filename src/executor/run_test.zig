@@ -141,6 +141,44 @@ test "a dry run sets its pipeline up as the recipe says" {
     try std.testing.expectEqual(@as(u64, 0), summary.frame_buffer_overflows);
 }
 
+test "a non-power-of-two buffer_size rounds up and emits an info notice" {
+    const gpa = std.testing.allocator;
+    var workspace: testing.TestWorkspace = .init(gpa);
+    defer workspace.deinit();
+    try workspace.makePath("adapters");
+    try workspace.writeFile("recipes/r.yaml",
+        \\instruments: {}
+        \\pipeline:
+        \\  buffer_size: 100
+        \\  record: all
+        \\tasks:
+        \\  - name: once
+        \\    steps:
+        \\      - sleep_ms: 1
+    );
+    const adapter_dir = try workspace.realpathAlloc("adapters");
+    defer gpa.free(adapter_dir);
+    const recipe_path = try workspace.realpathAlloc("recipes/r.yaml");
+    defer gpa.free(recipe_path);
+
+    var env: Env = try .init(std.testing.allocator, std.testing.io, .{ .visa = .{ .library = null } });
+    defer env.deinit();
+    var recording: RecordingSink = .{ .allocator = gpa };
+    defer recording.deinit();
+
+    const run = try Run.init(gpa, &env, .{ .adapter_dir = adapter_dir, .recipe_path = recipe_path }, recording.sink());
+    defer run.deinit();
+    try run.start();
+    try run.wait();
+
+    var buffer: [16]RecordingSink.Kind = undefined;
+    try std.testing.expectEqualSlices(RecordingSink.Kind, &.{ .plan, .warning, .state, .task, .summary, .state }, recording.kinds(&buffer));
+    const adjusted = recording.events.items[1].warning.buffer_size_adjusted;
+    try std.testing.expectEqual(@as(usize, 100), adjusted.requested);
+    try std.testing.expectEqual(@as(usize, 128), adjusted.actual);
+    try std.testing.expectEqual(@as(usize, 128), recording.events.items[4].summary.buffer_capacity);
+}
+
 /// Writes a dry-run adapter and a recipe, and returns their absolute paths.
 fn writeTeardownRecipe(workspace: *testing.TestWorkspace, recipe: []const u8) !struct { adapter_dir: [:0]u8, recipe_path: [:0]u8 } {
     try workspace.writeFile("adapters/psu.yaml",

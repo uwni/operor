@@ -25,7 +25,7 @@ operord 从不自己转入后台：不 fork、不 setsid，也不改工作目录
 operord 由平台的服务管理器在第一个客户端连接时启动（socket activation），客户端只管连接：
 
 - Linux：systemd 用户实例里的 `operord.socket` 和 `operord.service`（`~/.config/systemd/user/`）。socket 单元监听 `$XDG_RUNTIME_DIR/operor/operord.sock`（`SocketMode=0600`、`DirectoryMode=0700`），有连接进来时启动 service 单元里的 operord，并把 socket 交给它。
-- macOS：launchd 的 launch agent（`~/Library/LaunchAgents/io.github.uwni.operord.plist`），在 `Sockets` 里定义同一个 socket（权限 0600）。
+- macOS：launchd 的 launch agent（`~/Library/LaunchAgents/io.github.uwni.operord.plist`），在 `Sockets` 里定义同一个 socket（权限 0600），并设置 `ProcessType = Interactive`，避免系统把正在采样的守护进程当作低优先后台任务限流。
 
 后台运行的一切由服务管理器负责：operord 没有终端，标准输出接到 journal（systemd）或丢弃（launchd），在服务管理器给的 cgroup 和工作目录里运行；用户注销时它被停止，`stop` 时收到 SIGTERM。operord 空闲退出（6.3）后，服务管理器继续监听，下一个连接再拉起一个。所以不需要传统的双重 fork：那是没有服务管理器的 SysV 时代，程序只能自己把自己变成后台进程的做法。在 systemd 下这样做反而会让 systemd 失去对进程的管理，而且也逃不出登录会话的 cgroup。
 

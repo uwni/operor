@@ -1,10 +1,10 @@
 const session = @import("../session.zig");
+const event = @import("../event.zig");
 const recipe_compiled = @import("../../recipe/compiled.zig");
 const FrameSink = @import("FrameSink.zig");
 
 /// Fully resolved runtime configuration for the sampling pipeline.
 pub const ResolvedConfig = struct {
-    mode: recipe_compiled.PipelineMode,
     buffer_size: usize,
     warn_usage_percent: u8,
     file_path: ?[]const u8 = null,
@@ -19,16 +19,30 @@ pub const ResolvedConfig = struct {
 
 pub fn resolveConfig(recipe_pipeline: *const recipe_compiled.PipelineConfig, opts: *const session.RunSpec) ResolvedConfig {
     const resolved = recipe_pipeline.resolve(.{
-        .mode = opts.pipeline_mode,
         .buffer_size = opts.pipeline_buffer_size,
         .warn_usage_percent = opts.pipeline_warn_usage_percent,
     });
     return .{
-        .mode = resolved.mode,
         .buffer_size = resolved.buffer_size,
         .warn_usage_percent = resolved.warn_usage_percent,
         .file_path = recipe_pipeline.file_path,
         .api_port = recipe_pipeline.api_port,
         .frame_subscriptions = opts.frame_subscriptions,
     };
+}
+
+/// Emits an informational notice when an explicitly requested `buffer_size` was
+/// rounded up to a power of two (at least `PipelineConfig.min_buffer_size`).
+pub fn emitBufferSizeNotice(
+    sink: event.EventSink,
+    recipe_pipeline: *const recipe_compiled.PipelineConfig,
+    opts: *const session.RunSpec,
+    actual: usize,
+) void {
+    const requested = opts.pipeline_buffer_size orelse recipe_pipeline.buffer_size orelse return;
+    if (actual == requested) return;
+    sink.emit(&.{ .warning = .{ .buffer_size_adjusted = .{
+        .requested = requested,
+        .actual = actual,
+    } } });
 }

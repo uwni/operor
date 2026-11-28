@@ -115,6 +115,8 @@ pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
             .database_unreachable => |w| try writer.print(line(messages.database_unreachable), .{ .err = w.err }),
             .database_reachable => try writer.print(line(messages.database_reachable), .{}),
             .database_buffer_full => try writer.print(line(messages.database_buffer_full), .{}),
+            .sampler_priority_denied => try writer.print(line(messages.sampler_priority_denied), .{}),
+            .buffer_size_adjusted => |w| try writer.print(line(messages.buffer_size_adjusted), .{ .requested = w.requested, .actual = w.actual }),
         },
         .setup_error => |setup_error| switch (setup_error) {
             .adapter_dir => |e| try writer.print(line(messages.adapter_dir), .{ .path = e.path, .err = e.err }),

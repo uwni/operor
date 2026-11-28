@@ -27,6 +27,8 @@
   { "event": { "type": "warning", "data": { "kind": "database_unreachable", "err": "ConnectionRefused" } }, "lines": ["[WARN] database unreachable (ConnectionRefused); buffering frames until it returns"], "levels": ["warning"] },
   { "event": { "type": "warning", "data": { "kind": "database_reachable" } }, "lines": ["[INFO] database reachable again; writing buffered frames"], "levels": ["info"] },
   { "event": { "type": "warning", "data": { "kind": "database_buffer_full" } }, "lines": ["[WARN] database buffer full; stopping run"], "levels": ["warning"] },
+  { "event": { "type": "warning", "data": { "kind": "sampler_priority_denied" } }, "lines": ["[WARN] could not raise sampler thread priority (permission denied); sampling timing may jitter under system load"], "levels": ["warning"] },
+  { "event": { "type": "warning", "data": { "kind": "buffer_size_adjusted", "requested": 5000, "actual": 8192 } }, "lines": ["[INFO] pipeline buffer_size rounded up from 5000 to 8192 (power of two)"], "levels": ["info"] },
   {
     "event": { "type": "setup_error", "data": { "kind": "adapter_dir", "path": "/a", "err": "FileNotFound" } },
     "lines": ["error: cannot open adapter directory '/a': FileNotFound"],

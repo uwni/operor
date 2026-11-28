@@ -8,7 +8,6 @@
   import { Input } from "$lib/components/ui/input";
   import { Separator } from "$lib/components/ui/separator";
   import { Switch } from "$lib/components/ui/switch";
-  import * as ToggleGroup from "$lib/components/ui/toggle-group";
   import OptionalInput from "../OptionalInput.svelte";
   import { argText } from "../../lib/args";
   import { getEditor, variablesList } from "../../lib/recipe/context";
@@ -17,7 +16,6 @@
 
   const editor = getEditor();
   const recipe = $derived(editor.recipe);
-  const defaultMode = "__default__";
 
   const record = $derived(formatColumnList(recipe?.pipeline.record));
   const echo = $derived(formatColumnList(recipe?.pipeline.echo));
@@ -34,7 +32,6 @@
 </script>
 
 {#if recipe}
-  {@const modeValue = recipe.pipeline.mode ? String(recipe.pipeline.mode) : defaultMode}
   <Accordion.Root type="multiple" value={["vars", "pipeline", "run"]}>
     <Accordion.Item value="vars">
       <Accordion.Trigger>
@@ -154,24 +151,6 @@
             {/if}
           </Field.Field>
 
-          <Field.Field>
-            <Field.FieldTitle class="text-xs">Mode</Field.FieldTitle>
-            <ToggleGroup.Root
-              type="single"
-              variant="outline"
-              size="sm"
-              class="w-full"
-              value={modeValue}
-              onValueChange={(value) => {
-                if (value) editor.set(["pipeline", "mode"], value === defaultMode ? "" : value);
-              }}
-            >
-              <ToggleGroup.Item value={defaultMode} class="flex-1 text-xs">default</ToggleGroup.Item>
-              <ToggleGroup.Item value="safe" class="flex-1 font-mono text-xs">safe</ToggleGroup.Item>
-              <ToggleGroup.Item value="realtime" class="flex-1 font-mono text-xs">realtime</ToggleGroup.Item>
-            </ToggleGroup.Root>
-          </Field.Field>
-
           <div class="grid grid-cols-2 gap-2">
             <Field.Field>
               <Field.FieldLabel for="pipe-buf" class="text-xs">Buffer size</Field.FieldLabel>
@@ -179,7 +158,7 @@
                 id="pipe-buf"
                 value={String(recipe.pipeline.buffer_size ?? "")}
                 inputmode="numeric"
-                placeholder="default"
+                placeholder="4096"
                 clearLabel="Clear buffer size"
                 oncommit={(value) => editor.setNumber(["pipeline", "buffer_size"], value)}
               />

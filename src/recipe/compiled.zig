@@ -377,20 +377,16 @@ pub const CrossJoinTask = struct {
     }
 };
 
-/// Runtime mode presets for the sampling pipeline.
-pub const PipelineMode = enum {
-    safe,
-    realtime,
-};
-
 /// Optional pipeline configuration attached to a recipe.
 pub const PipelineConfig = struct {
+    pub const default_buffer_size: usize = 4096;
+    pub const min_buffer_size: usize = 64;
+    pub const max_buffer_size: usize = 1 << 20;
+
     /// Requested ring buffer size; `resolve` normalizes it to a power of two.
     buffer_size: ?usize = null,
     /// Warning threshold for current buffer usage.
     warn_usage_percent: ?u8 = null,
-    /// Optional preset that changes defaults such as buffer sizing and console logging.
-    mode: ?PipelineMode = null,
     /// Optional CSV file sink written by the consumer thread.
     file_path: ?[]const u8 = null,
     /// Optional PostgreSQL storage (`true`, `false`, or `{ schema, prefix }`).
@@ -405,7 +401,6 @@ pub const PipelineConfig = struct {
 
     /// Settings that take precedence over the recipe's.
     pub const Overrides = struct {
-        mode: ?PipelineMode = null,
         buffer_size: ?usize = null,
         warn_usage_percent: ?u8 = null,
     };
@@ -413,21 +408,20 @@ pub const PipelineConfig = struct {
     /// The settings a run uses: the overrides, else the recipe's, else the
     /// defaults, within their limits.
     pub const Resolved = struct {
-        mode: PipelineMode,
         buffer_size: usize,
         warn_usage_percent: u8,
     };
 
+    pub fn normalizeBufferSize(requested: usize) usize {
+        const clamped = std.math.clamp(requested, min_buffer_size, max_buffer_size);
+        return std.math.ceilPowerOfTwo(usize, clamped) catch max_buffer_size;
+    }
+
     pub fn resolve(cfg: *const PipelineConfig, overrides: Overrides) Resolved {
-        const mode = overrides.mode orelse cfg.mode orelse .safe;
-        const buffer_size: usize = overrides.buffer_size orelse cfg.buffer_size orelse switch (mode) {
-            .safe => 4096,
-            .realtime => 8192,
-        };
+        const buffer_size: usize = overrides.buffer_size orelse cfg.buffer_size orelse default_buffer_size;
         const warn_usage_percent = overrides.warn_usage_percent orelse cfg.warn_usage_percent orelse 85;
         return .{
-            .mode = mode,
-            .buffer_size = std.math.ceilPowerOfTwo(usize, @max(buffer_size, 64)) catch @max(buffer_size, 64),
+            .buffer_size = normalizeBufferSize(buffer_size),
             .warn_usage_percent = if (warn_usage_percent == 0) 85 else @min(warn_usage_percent, 100),
         };
     }
@@ -439,7 +433,6 @@ pub const PipelineConfig = struct {
         return .{
             .buffer_size = cfg.buffer_size,
             .warn_usage_percent = cfg.warn_usage_percent,
-            .mode = cfg.mode,
             .file_path = if (cfg.file_path) |path| try allocator.dupe(u8, path) else null,
             .database = if (cfg.database) |db| try db.clone(allocator) else null,
             .api_port = cfg.api_port,

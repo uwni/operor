@@ -117,7 +117,9 @@ export type Warning =
   | { kind: "dropped_events"; count: number }
   | { kind: "database_unreachable"; err: string }
   | { kind: "database_reachable" }
-  | { kind: "database_buffer_full" };
+  | { kind: "database_buffer_full" }
+  | { kind: "sampler_priority_denied" }
+  | { kind: "buffer_size_adjusted"; requested: number; actual: number };
 
 export type SetupError =
   | { kind: "adapter_dir"; path: string; err: string }

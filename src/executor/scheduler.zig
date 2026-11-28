@@ -5,6 +5,7 @@ const pipeline_mod = @import("pipeline/root.zig");
 const step_mod = @import("step.zig");
 const expr = @import("../expr.zig");
 const event = @import("event.zig");
+const thread_priority = @import("thread_priority.zig");
 
 /// Executes tasks sequentially in declaration order until they are done or
 /// `stop_requested` is set. Sets `stop_requested` itself when the frame
@@ -280,6 +281,13 @@ fn shouldStop(compiled_recipe: *const recipe_mod.PrecompiledRecipe, ctx: *sessio
 
 pub fn runTasksThread(state: *SamplerState) void {
     defer state.finished.set(state.ctx.io);
+    var sampler_scope: ?thread_priority.SamplerScope = if (!state.dry_run) .enter() else null;
+    defer if (sampler_scope) |*scope| scope.deinit();
+    if (sampler_scope) |scope| {
+        if (scope.priority == .denied) {
+            state.pipeline_runtime.emit(.{ .warning = .sampler_priority_denied });
+        }
+    }
     runTasks(
         state.allocator,
         state.compiled_recipe,

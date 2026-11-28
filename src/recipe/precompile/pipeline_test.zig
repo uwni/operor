@@ -427,3 +427,24 @@ test "precompile rejects reserved database columns and invalid database schema o
     var ok = try precompilePath(gpa, std.testing.io, no_db_path, dir, null);
     ok.deinit();
 }
+
+test "precompile rejects buffer_size above the maximum limit" {
+    const gpa = std.testing.allocator;
+    var workspace: testing.TestWorkspace = .init(gpa);
+    defer workspace.deinit();
+    try workspace.makePath("adapters");
+    try workspace.writeFile("recipes/huge_buf.yaml",
+        \\instruments: {}
+        \\pipeline:
+        \\  record: all
+        \\  buffer_size: 2000000
+        \\tasks: []
+    );
+    const adapter_dir = try workspace.realpathAlloc("adapters");
+    defer gpa.free(adapter_dir);
+    const recipe_path = try workspace.realpathAlloc("recipes/huge_buf.yaml");
+    defer gpa.free(recipe_path);
+    try expectPrecompileAnalysisFail(gpa, adapter_dir, recipe_path, &.{
+        "invalid pipeline configuration",
+    });
+}

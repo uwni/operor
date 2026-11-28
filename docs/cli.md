@@ -69,8 +69,32 @@ It serves a page on `127.0.0.1`, opens it in your default browser, and keeps run
 - Recipes can be edited as flowcharts: open Recipes in the page, choose or create one, and save, dry-run or run it from there ([the design](daemon/web-ui-pages.md), section 8.3.5). The page lists the recipes in YAML (`.yaml`, in any case); recipes in TOML run with `operor run` but are not listed, since the editor writes YAML. Single instruments can be controlled from panels: open Instruments, choose an adapter and an address, and open the panel, which has a control for each command that only writes and a reading for each command that reads, shown as digits, a seven-segment display, a gauge, a bar, a trend or a light. While a panel is open it holds its instrument, so runs cannot use it; Release lets it go. Edited layouts are kept next to the adapter in `<adapter>.panel.json`, for all instruments of that model (section 8.3.6).
 - The REPL page runs [`operor repl`](repl.md) in a terminal, with `operord` opening the instruments: the same commands, line editing and history. It keeps running, and keeps its instruments, while other pages show; `quit`, reloading or closing the page gives them back.
 
-> [!WARNING]
-> Prevent your device from sleeping during experiments while running a recipe. Unexpected sleep can interrupt a running workflow; for example, on macOS you can use `caffeinate` to keep the system awake.
+## Scheduling priority and sleep prevention
+
+During non-dry-run execution, `operor` and `operord` elevate the sampler thread's scheduling priority (leaving CSV/database sinks, logging, and RPC threads at normal priority) and prevent idle system sleep where supported:
+
+- **macOS**: The sampler thread uses `QOS_CLASS_USER_INTERACTIVE`, the launch agent installed by `operor daemon install` sets `ProcessType = Interactive`, and an IOKit `PreventUserIdleSystemSleep` assertion is held while a run is active. Closing a laptop lid, low battery, or manual sleep can still sleep the machine.
+- **Windows**: The sampler thread uses `THREAD_PRIORITY_HIGHEST`, the process priority class is raised to `HIGH_PRIORITY_CLASS` while runs are active, `timeBeginPeriod(1)` improves short `sleep_ms` accuracy, and `SetThreadExecutionState` prevents idle system sleep. All three revert automatically when runs finish.
+- **Linux**: The sampler thread requests `nice -10` via `setpriority`. Without permission, the run still proceeds at normal priority and logs:
+
+  ```text
+  [WARN] could not raise sampler thread priority (permission denied); sampling timing may jitter under system load
+  ```
+
+  To allow priority elevation without running as root, grant `CAP_SYS_NICE` to the binaries:
+
+  ```sh
+  sudo setcap cap_sys_nice+ep "$(which operor)" "$(which operord)"
+  ```
+
+  Or allow negative nice values for your user in `/etc/security/limits.d/operor.conf` (takes effect on the next login):
+
+  ```text
+  <user> soft nice -10
+  <user> hard nice -10
+  ```
+
+  On Linux desktops that sleep automatically while idle, wrap long foreground runs with `systemd-inhibit` (or disable idle suspend on the lab host).
 
 ## Instruments in use
 

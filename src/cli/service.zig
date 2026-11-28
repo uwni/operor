@@ -157,6 +157,8 @@ pub const launchd = struct {
             \\  <integer>
         ++ std.fmt.comptimePrint("{d}", .{exit_timeout_s}) ++
             \\</integer>
+            \\  <key>ProcessType</key>
+            \\  <string>Interactive</string>
             \\
         );
         if (definition.environment.len > 0) {
@@ -432,6 +434,7 @@ test "launch agents name the socket operord takes over" {
     try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, "<string>/Users/a&amp;b/bin/operord</string>"));
     try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, "<string>--config</string>\n    <string>/Users/a&amp;b/config.toml</string>"));
     try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, "<key>Listeners</key>"));
+    try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, "<key>ProcessType</key>\n  <string>Interactive</string>"));
     try std.testing.expect(std.mem.containsAtLeast(u8, text, 1, "<string>/Users/a&amp;b/Library/Application Support/operor/operord.sock</string>"));
     try std.testing.expect(!std.mem.containsAtLeast(u8, text, 1, "EnvironmentVariables"));
 }

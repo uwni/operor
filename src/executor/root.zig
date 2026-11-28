@@ -19,4 +19,5 @@ test {
     _ = @import("response.zig");
     _ = @import("scheduler.zig");
     _ = @import("step.zig");
+    _ = @import("thread_priority.zig");
 }

@@ -1,6 +1,7 @@
 const std = @import("std");
 const Translator = @import("translate_c").Translator;
 const pkg = @import("build.zig.zon");
+const zlinter = @import("zlinter");
 
 pub fn build(b: *std.Build) !void {
     var target_query = b.standardTargetOptionsQueryOnly(.{});
@@ -56,6 +57,10 @@ pub fn build(b: *std.Build) !void {
         },
     });
     operor_mod.addIncludePath(b.path("include/"));
+    if (target.result.os.tag == .macos) {
+        operor_mod.linkFramework("IOKit", .{});
+        operor_mod.linkFramework("CoreFoundation", .{});
+    }
 
     const translate_c = b.dependency("translate_c", .{});
     const visa_c: Translator = .init(translate_c, .{
@@ -246,6 +251,8 @@ pub fn build(b: *std.Build) !void {
         if (module == exe_test_module) addTreeInputs(b, run_tests, "src") catch |err| std.debug.panic("cannot list src: {t}", .{err});
         test_step.dependOn(&run_tests.step);
     }
+
+    addLint(b);
 }
 
 /// The `test_roots` module of src/reach_test.zig: `src_dir`, the path of
@@ -373,5 +380,47 @@ fn webAssets(b: *std.Build, operor_mod: *std.Build.Module, dist: ?std.Build.Lazy
     return b.createModule(.{
         .root_source_file = root,
         .imports = &.{.{ .name = "operor", .module = operor_mod }},
+    });
+}
+
+pub fn addLint(b: *std.Build) void {
+    const lint_cmd = b.step("lint", "Lint source code.");
+    lint_cmd.dependOn(step: {
+        var builder = zlinter.builder(b, .{});
+        builder.addPaths(.{
+            .include_files = &.{b.path("build.zig")},
+            .include_dirs = &.{b.path("src")},
+        });
+
+        builder.addRule(.{ .builtin = .field_naming }, .{
+            .error_field_min_len = .off,
+            .error_field_max_len = .off,
+            .enum_field_min_len = .off,
+            .enum_field_max_len = .off,
+            .struct_field_min_len = .off,
+            .struct_field_max_len = .off,
+            .union_field_min_len = .off,
+            .union_field_max_len = .off,
+        });
+        builder.addRule(.{ .builtin = .declaration_naming }, .{
+            .exclude_export = true,
+            // zlinter classifies fieldless structs (including zero-sized HashMap
+            // contexts and local callback helpers) as namespaces (#149), and
+            // falls back to const_decl whenever a cross-module, C, or comptime
+            // type/function cannot be resolved.
+            .const_decl = .off,
+            .decl_that_is_namespace = .off,
+            .decl_name_min_len = .off,
+            .decl_name_max_len = .off,
+        });
+        builder.addRule(.{ .builtin = .function_naming }, .{
+            .exclude_export = true,
+        });
+        builder.addRule(.{ .builtin = .file_naming }, .{});
+        builder.addRule(.{ .builtin = .switch_case_ordering }, .{});
+        builder.addRule(.{ .builtin = .no_unused }, .{});
+        builder.addRule(.{ .builtin = .no_deprecated }, .{});
+        builder.addRule(.{ .builtin = .no_orelse_unreachable }, .{});
+        break :step builder.build();
     });
 }
