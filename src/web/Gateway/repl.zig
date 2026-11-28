@@ -49,7 +49,7 @@ pub fn run(gateway: *Gateway, socket: *websocket.Socket, stream: std.Io.net.Stre
 }
 
 fn lostConnectionReason(buffer: *[123]u8, daemon_exe_name: []const u8) []const u8 {
-    return std.fmt.bufPrint(buffer, "lost the connection to {s}", .{daemon_exe_name}) catch buffer;
+    return std.mem.print(buffer, "lost the connection to {s}", .{daemon_exe_name}) catch buffer;
 }
 
 /// Says hello to operord, as the page does on its own connection. When

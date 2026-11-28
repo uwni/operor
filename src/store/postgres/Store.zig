@@ -16,7 +16,7 @@ const PgFrameSink = @import("FrameSink.zig");
 const read = @import("read.zig");
 const schema = @import("schema.zig");
 
-const RunStore = operor.store;
+const RunStore = operor.RunStore;
 
 /// Maximum time `prepareRun` waits (connecting + atomic DDL transaction).
 pub const setup_timeout: std.Io.Duration = .fromSeconds(10);
@@ -81,7 +81,7 @@ fn prepareRunFn(
     const data_table = try schema.formatTableName(allocator, meta.table_prefix, meta.run_id);
     defer allocator.free(data_table);
 
-    const display_name = try std.fmt.allocPrint(allocator, "{s}.{s}", .{ data_schema, data_table });
+    const display_name = try allocator.print("{s}.{s}", .{ data_schema, data_table });
     errdefer allocator.free(display_name);
 
     var sql_table_buf: std.Io.Writer.Allocating = .init(allocator);

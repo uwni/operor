@@ -195,10 +195,10 @@ pub const ResolvedValue = union(enum) {
 pub const ResolvedList = struct {
     len: usize,
     ctx: *const anyopaque,
-    at_fn: *const fn (ctx: *const anyopaque, index: usize) ?ResolvedValue,
+    atFn: *const fn (ctx: *const anyopaque, index: usize) ?ResolvedValue,
 
     pub fn at(self: ResolvedList, index: usize) ?ResolvedValue {
-        return self.at_fn(self.ctx, index);
+        return self.atFn(self.ctx, index);
     }
 };
 

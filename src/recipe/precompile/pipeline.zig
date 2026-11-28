@@ -182,7 +182,7 @@ fn resolveColumnConfig(
     switch (cfg) {
         .all => return resolveAllColumnSources(arena, slot_map),
         .explicit => |columns| {
-            var seen: std.StringArrayHashMapUnmanaged(void) = .empty;
+            var seen: std.array_hash_map.String(void) = .empty;
             defer seen.deinit(scratch_alloc);
             var unique_columns: std.ArrayList([]const u8) = .empty;
             var unique_bindings: std.ArrayList(expr.VariableBinding) = .empty;

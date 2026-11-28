@@ -307,8 +307,8 @@ test "terminations longer than a termination can be are reported, both of them" 
         \\commands: {}
     ));
     try std.testing.expectEqual(@as(usize, 2), diagnostics.count);
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), "adapter=<test>: \x1b[4mwrite_termination\x1b[0m has \x1b[4m5\x1b[0m bytes, but a termination has at most \x1b[4m4\x1b[0m\n") != null);
-    try std.testing.expect(std.mem.indexOf(u8, out.written(), "adapter=<test>: \x1b[4mread_termination\x1b[0m has \x1b[4m6\x1b[0m bytes, but a termination has at most \x1b[4m4\x1b[0m\n") != null);
+    try std.testing.expect(std.mem.find(u8, out.written(), "adapter=<test>: \x1b[4mwrite_termination\x1b[0m has \x1b[4m5\x1b[0m bytes, but a termination has at most \x1b[4m4\x1b[0m\n") != null);
+    try std.testing.expect(std.mem.find(u8, out.written(), "adapter=<test>: \x1b[4mread_termination\x1b[0m has \x1b[4m6\x1b[0m bytes, but a termination has at most \x1b[4m4\x1b[0m\n") != null);
 
     // As long as one can be is fine.
     var adapter = try parseTestYaml(gpa,

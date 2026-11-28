@@ -66,7 +66,7 @@ const CustomGateway = struct {
         var read_buffer: [4096]u8 = undefined;
         var reader = stream.reader(io, &read_buffer);
         const raw = try reader.interface.allocRemaining(arena, .limited(1 << 20));
-        const split = std.mem.indexOf(u8, raw, "\r\n\r\n") orelse return error.InvalidResponse;
+        const split = std.mem.find(u8, raw, "\r\n\r\n") orelse return error.InvalidResponse;
         try std.testing.expect(std.mem.startsWith(u8, raw, "HTTP/1.1 200"));
         return raw[split + 4 ..];
     }
@@ -88,7 +88,7 @@ test "/api/info carries configured program names, client name, version-mismatch 
 
     // Gateway.url uses api.token_fragment and api.token_len lowercase hex digits.
     const opened_url = try g.gateway.url(arena);
-    const frag_pos = std.mem.indexOf(u8, opened_url, api.token_fragment).?;
+    const frag_pos = std.mem.find(u8, opened_url, api.token_fragment).?;
     const token = opened_url[frag_pos + api.token_fragment.len ..];
     try std.testing.expectEqual(@as(usize, api.token_len), token.len);
     for (token) |c| try std.testing.expect((c >= '0' and c <= '9') or (c >= 'a' and c <= 'f'));
@@ -115,24 +115,24 @@ test "/api/info carries configured program names, client name, version-mismatch 
     // Every wording entry and its level are present and match `messages.lineLevel`.
     const run_msgs = root.get("messages").?.object;
     const run_lvls = root.get("message_levels").?.object;
-    inline for (comptime std.meta.fieldNames(messages.RunMessageKey)) |name| {
+    inline for (@typeInfo(messages.RunMessageKey).@"enum".field_names) |name| {
         const expected_text: []const u8 = @field(messages.run, name);
         try std.testing.expectEqualStrings(expected_text, run_msgs.get(name).?.string);
         try std.testing.expectEqualStrings(@tagName(messages.lineLevel(expected_text)), run_lvls.get(name).?.string);
     }
 
     const diag_msgs = root.get("diagnostics").?.object;
-    inline for (comptime std.meta.fieldNames(messages.DiagnosticMessageKey)) |name| {
+    inline for (@typeInfo(messages.DiagnosticMessageKey).@"enum".field_names) |name| {
         try std.testing.expectEqualStrings(@field(messages.diagnostics, name), diag_msgs.get(name).?.string);
     }
 
     const diag_line = root.get("diagnostic_line").?.object;
-    inline for (comptime std.meta.fieldNames(messages.DiagnosticLineKey)) |name| {
+    inline for (@typeInfo(messages.DiagnosticLineKey).@"enum".field_names) |name| {
         try std.testing.expectEqualStrings(@field(messages.diagnostic_line, name), diag_line.get(name).?.string);
     }
 
     const diag_lvls = root.get("diagnostic_levels").?.object;
-    inline for (comptime std.meta.fieldNames(messages.DiagnosticSeverity)) |name| {
+    inline for (@typeInfo(messages.DiagnosticSeverity).@"enum".field_names) |name| {
         const expected_level = messages.diagnostic_levels.get(@field(messages.DiagnosticSeverity, name));
         try std.testing.expectEqualStrings(@tagName(expected_level), diag_lvls.get(name).?.string);
     }
@@ -156,7 +156,7 @@ test "/api/files serializes as api.Listing" {
     try t.workspace.writeFile("dir/r.yaml", "tasks: []\n");
     try t.workspace.writeFile("dir/p" ++ api.panel_suffix, "{}\n");
     const dir_path = try t.path(arena, "dir");
-    const target = try std.fmt.allocPrint(arena, "{s}?{s}={s}", .{ api.paths.files, api.params.dir, dir_path });
+    const target = try arena.print("{s}?{s}={s}", .{ api.paths.files, api.params.dir, dir_path });
 
     const body = try g.get(arena, target);
     const listing = try serde.json.fromSlice(api.Listing, arena, body);
@@ -185,12 +185,12 @@ test "/repl identifies itself to operord using the gateway's configured executab
     defer g.stop();
 
     var headers_buf: [128]u8 = undefined;
-    const headers = try std.fmt.bufPrint(&headers_buf, "Host: {s}\r\nOrigin: http://{s}", .{ g.gateway.hosts[0], g.gateway.hosts[0] });
+    const headers = try std.mem.print(&headers_buf, "Host: {s}\r\nOrigin: http://{s}", .{ g.gateway.hosts[0], g.gateway.hosts[0] });
     var client: ws_client.Client = try .init(std.testing.io, std.testing.allocator, .{ .port = g.gateway.port(), .host = "127.0.0.1" });
     defer client.deinit();
     var path_buf: [128]u8 = undefined;
     try client.handshake(
-        try std.fmt.bufPrint(&path_buf, "{s}?{s}={s}", .{ api.paths.repl, api.params.token, &g.gateway.token }),
+        try std.mem.print(&path_buf, "{s}?{s}={s}", .{ api.paths.repl, api.params.token, &g.gateway.token }),
         .{ .timeout_ms = 5000, .headers = headers },
     );
     try client.readTimeout(5000);
@@ -208,7 +208,7 @@ test "/repl identifies itself to operord using the gateway's configured executab
     defer checker.deinit();
     const reply = try checker.call(arena, .@"session.open", .{ .resource = "TCPIP0::FAKE-PSU::INSTR" });
     try std.testing.expectEqual(protocol.rpc.Code.instrument_in_use, reply.failure.code);
-    try std.testing.expect(std.mem.indexOf(u8, reply.failure.message, "(mycli web REPL 9.8.7)") != null);
+    try std.testing.expect(std.mem.find(u8, reply.failure.message, "(mycli web REPL 9.8.7)") != null);
     client.close(.{}) catch {};
 }
 
@@ -251,8 +251,8 @@ fn httpRequest(
     var read_buffer: [4096]u8 = undefined;
     var reader = stream.reader(io, &read_buffer);
     const raw = try reader.interface.allocRemaining(arena, .limited(1 << 20));
-    const split = std.mem.indexOf(u8, raw, "\r\n\r\n") orelse return error.InvalidResponse;
-    const first_line_end = std.mem.indexOf(u8, raw, "\r\n") orelse return error.InvalidResponse;
+    const split = std.mem.find(u8, raw, "\r\n\r\n") orelse return error.InvalidResponse;
+    const first_line_end = std.mem.find(u8, raw, "\r\n") orelse return error.InvalidResponse;
     var parts = std.mem.splitScalar(u8, raw[0..first_line_end], ' ');
     _ = parts.next();
     const status = try std.fmt.parseInt(u16, parts.next() orelse return error.InvalidResponse, 10);
@@ -271,7 +271,7 @@ test "/api/settings reads, validates, writes structured and raw TOML, and restri
     defer t.stop() catch |err| std.debug.panic("server failed: {s}", .{@errorName(err)});
 
     const ws_root = try t.path(arena, ".");
-    const config_path = try std.fs.path.join(arena, &.{ ws_root, "nested", "config.toml" });
+    const config_path = try std.Io.Dir.path.join(arena, &.{ ws_root, "nested", "config.toml" });
     const users = [_]protocol.Config.WebUser{
         .{ .user = "alice", .token = "alice-admin-secret-token-2026", .role = .admin },
         .{ .user = "bob", .token = "bob-regular-secret-token-2026", .role = .user },
@@ -337,12 +337,12 @@ test "/api/settings reads, validates, writes structured and raw TOML, and restri
     try std.testing.expectEqual(@as(?u16, 7070), saved_res.config.?.web.port);
     try std.testing.expectEqualStrings("0.0.0.0", saved_res.config.?.api.host);
     try std.testing.expectEqualStrings("optical", saved_res.config.?.database.?.data_schema);
-    try std.testing.expect(std.mem.indexOf(u8, saved_res.raw, "adapter_dir = \"/lab/adapters\"") != null);
+    try std.testing.expect(std.mem.find(u8, saved_res.raw, "adapter_dir = \"/lab/adapters\"") != null);
 
     // Invalid PUT is rejected with 400 and leaves the file on disk untouched.
     const bad = try httpRequest(arena, gateway.port(), gateway.hosts[0], "PUT", api.paths.settings, users[0].token, "{\"raw\":\"[api]\\nhost = \\\"not-an-ip\\\"\\n\"}");
     try std.testing.expectEqual(@as(u16, 400), bad.status);
-    try std.testing.expect(std.mem.indexOf(u8, bad.body, "api.host") != null);
+    try std.testing.expect(std.mem.find(u8, bad.body, "api.host") != null);
 
     const after_bad = try httpRequest(arena, gateway.port(), gateway.hosts[0], "GET", api.paths.settings, users[0].token, "");
     const after_bad_res = try serde.json.fromSlice(api.SettingsResponse, arena, after_bad.body);

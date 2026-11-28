@@ -156,7 +156,7 @@ fn executeInstrumentCall(
         return;
     }
 
-    const instr = &(instrument.handle orelse unreachable);
+    const instr = &instrument.handle.?;
     if (step.command.response != null) {
         const response_bytes = try instr.queryToOwned(allocator, rendered.bytes);
         defer allocator.free(response_bytes);

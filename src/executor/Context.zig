@@ -197,7 +197,7 @@ pub const Resolver = struct {
                 break :blk .{ .list = .{
                     .len = slice.len,
                     .ctx = @ptrCast(slice.ptr),
-                    .at_fn = listAtFn,
+                    .atFn = listAtFn,
                 } };
             },
             else => val.toResolvedValue(),
@@ -321,7 +321,7 @@ test "Context exposes built-ins alongside stored values" {
     try testing.expectEqualDeep(Value{ .int = 2 }, ctx.resolveBinding(.{ .builtin = .task_idx }));
     try testing.expectEqualDeep(Value{ .float = 3.3 }, ctx.resolveBinding(.{ .slot = 0 }));
 
-    var empty_slots: std.StringArrayHashMapUnmanaged(void) = .empty;
+    var empty_slots: std.array_hash_map.String(void) = .empty;
     defer empty_slots.deinit(testing.allocator);
     var temp_arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer temp_arena.deinit();
@@ -370,7 +370,7 @@ test "Context list round-trip through setSlot and varResolver" {
     }
 
     // Index the list through the resolver.
-    var slots: std.StringArrayHashMapUnmanaged(void) = .empty;
+    var slots: std.array_hash_map.String(void) = .empty;
     defer slots.deinit(testing.allocator);
     try slots.put(testing.allocator, "arr", {});
     try slots.put(testing.allocator, "idx", {});

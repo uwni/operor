@@ -20,7 +20,7 @@ pub fn precompileTasks(
     recipe: *const config.RecipeConfig,
     slot_map: *SlotMap,
     loaded_adapters: *const std.StringHashMap(Adapter),
-    precompiled_instruments: *std.StringArrayHashMapUnmanaged(recipe_ir.PrecompiledInstrument),
+    precompiled_instruments: *std.array_hash_map.String(recipe_ir.PrecompiledInstrument),
     diag: diagnostic.Reporter,
 ) ![]recipe_ir.Task {
     var tasks: std.ArrayList(recipe_ir.Task) = .empty;
@@ -113,7 +113,7 @@ pub fn precompileSteps(
     step_cfgs: []config.StepConfig,
     slot_map: *SlotMap,
     loaded_adapters: *const std.StringHashMap(Adapter),
-    precompiled_instruments: *std.StringArrayHashMapUnmanaged(recipe_ir.PrecompiledInstrument),
+    precompiled_instruments: *std.array_hash_map.String(recipe_ir.PrecompiledInstrument),
     owner: DiagnosticContext,
     diag: diagnostic.Reporter,
 ) ![]recipe_ir.Step {
@@ -165,7 +165,7 @@ pub fn precompileCallStep(
     arena: std.mem.Allocator,
     slot_map: *SlotMap,
     loaded_adapters: *const std.StringHashMap(Adapter),
-    precompiled_instruments: *std.StringArrayHashMapUnmanaged(recipe_ir.PrecompiledInstrument),
+    precompiled_instruments: *std.array_hash_map.String(recipe_ir.PrecompiledInstrument),
     cfg: *const config.CallStepConfig,
     step_context: DiagnosticContext,
     diag: diagnostic.Reporter,
@@ -302,7 +302,7 @@ pub fn precompileParallelStep(
     arena: std.mem.Allocator,
     slot_map: *SlotMap,
     loaded_adapters: *const std.StringHashMap(Adapter),
-    precompiled_instruments: *std.StringArrayHashMapUnmanaged(recipe_ir.PrecompiledInstrument),
+    precompiled_instruments: *std.array_hash_map.String(recipe_ir.PrecompiledInstrument),
     cfg: *const config.ParallelStepConfig,
     step_context: DiagnosticContext,
     diag: diagnostic.Reporter,

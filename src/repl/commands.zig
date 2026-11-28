@@ -157,7 +157,7 @@ fn handleQuery(arena: std.mem.Allocator, repl: anytype, target: ?[]const u8, pay
 
 fn handleSet(arena: std.mem.Allocator, repl: anytype, target: ?[]const u8, payload: []const u8, out: *std.Io.Writer) !void {
     const index = try resolveTarget(repl, target, out) orelse return;
-    const space = std.mem.indexOfAny(u8, payload, repl_whitespace) orelse {
+    const space = std.mem.findAny(u8, payload, repl_whitespace) orelse {
         try out.writeAll(err_label ++ " usage: set <key> <value>\n");
         return;
     };
@@ -202,7 +202,7 @@ fn handleSet(arena: std.mem.Allocator, repl: anytype, target: ?[]const u8, paylo
 }
 
 fn enumChoices(comptime E: type) []const u8 {
-    const names = std.meta.fieldNames(E);
+    const names = @typeInfo(E).@"enum".field_names;
     comptime var out: []const u8 = "";
     inline for (names, 0..) |name, i| {
         if (i > 0) out = out ++ (if (i + 1 == names.len) ", or " else ", ");

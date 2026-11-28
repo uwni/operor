@@ -97,7 +97,7 @@ pub fn isValidSchema(schema_name: []const u8) bool {
 /// True when `raw` contains at least one ASCII letter or digit (and no NUL
 /// bytes) so that sanitizing it produces a non-empty table prefix.
 pub fn isValidPrefix(raw: []const u8) bool {
-    if (std.mem.indexOfScalar(u8, raw, 0) != null) return false;
+    if (std.mem.findScalar(u8, raw, 0) != null) return false;
     for (raw) |c| {
         if (std.ascii.isAlphanumeric(c)) return true;
     }
@@ -130,12 +130,12 @@ pub fn formatTableName(allocator: std.mem.Allocator, prefix: ?[]const u8, run_id
         if (clean_prefix.len == 0) return error.InvalidTableName;
 
         return if (needs_r)
-            std.fmt.allocPrint(allocator, "r_{s}_{s}", .{ clean_prefix, clean_id })
+            allocator.print("r_{s}_{s}", .{ clean_prefix, clean_id })
         else
-            std.fmt.allocPrint(allocator, "{s}_{s}", .{ clean_prefix, clean_id });
+            allocator.print("{s}_{s}", .{ clean_prefix, clean_id });
     }
 
-    return std.fmt.allocPrint(allocator, "r_{s}", .{clean_id});
+    return allocator.print("r_{s}", .{clean_id});
 }
 
 /// Lowercases ASCII alphanumerics into `out`, collapsing runs of any other

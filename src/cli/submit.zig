@@ -46,9 +46,9 @@ pub fn handle(ctx: *const Context, iter: *std.process.Args.Iterator) !void {
     // operord does not share our working directory.
     const cwd = try std.process.currentPathAlloc(io, gpa);
     defer gpa.free(cwd);
-    const adapter_dir_path = try std.fs.path.resolve(gpa, &.{ cwd, adapter_dir });
+    const adapter_dir_path = try std.Io.Dir.path.resolveAlloc(gpa, &.{ cwd, adapter_dir });
     defer gpa.free(adapter_dir_path);
-    const recipe_path = try std.fs.path.resolve(gpa, &.{ cwd, recipe });
+    const recipe_path = try std.Io.Dir.path.resolveAlloc(gpa, &.{ cwd, recipe });
     defer gpa.free(recipe_path);
 
     var client = try daemon_client.connect(ctx);

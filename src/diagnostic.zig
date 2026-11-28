@@ -7,8 +7,8 @@ const line_formats = messages.diagnostic_line;
 const ordinal = protocol.ordinal;
 
 comptime {
-    const proto_severities = std.meta.fieldNames(protocol.diagnostic.Severity);
-    const msg_severities = std.meta.fieldNames(messages.DiagnosticSeverity);
+    const proto_severities = @typeInfo(protocol.diagnostic.Severity).@"enum".field_names;
+    const msg_severities = @typeInfo(messages.DiagnosticSeverity).@"enum".field_names;
     if (proto_severities.len != msg_severities.len) @compileError("DiagnosticSeverity drifted from protocol.diagnostic.Severity");
     for (proto_severities, msg_severities) |a, b| {
         if (!std.mem.eql(u8, a, b)) @compileError("DiagnosticSeverity drifted from protocol.diagnostic.Severity");

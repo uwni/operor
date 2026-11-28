@@ -132,7 +132,7 @@ fn run(init: std.process.Init) !void {
     file.echo = true;
     log_file = &file;
     defer log_file = null;
-    const log_path = try std.fs.path.join(gpa, &.{ log_dir, paths.log_name });
+    const log_path = try std.Io.Dir.path.join(gpa, &.{ log_dir, paths.log_name });
     defer gpa.free(log_path);
 
     const runs_dir = paths.runsDir(io, gpa, init.environ_map, config) catch |err| return reportPathError(err, paths.state_dir_env);
@@ -175,7 +175,7 @@ fn run(init: std.process.Init) !void {
     std.log.info("{s} stopped", .{exe_name});
 }
 
-fn probeDatabase(io: std.Io, store: operor.store) void {
+fn probeDatabase(io: std.Io, store: operor.RunStore) void {
     var buffer: [256]u8 = undefined;
     var stderr = std.Io.File.stderr().writerStreaming(io, &buffer);
     store.logReachability(io, &stderr.interface);
@@ -187,14 +187,14 @@ fn reportOpenError(err: anyerror, dir_path: []const u8) anyerror {
         error.AlreadyRunning => std.debug.print(prefix ++ "{s} is already running (it holds '{s}{c}{s}')\n", .{
             exe_name,
             dir_path,
-            std.fs.path.sep,
+            std.Io.Dir.path.sep,
             paths.lock_name,
         }),
         error.NotOwner => std.debug.print(prefix ++ "'{s}' belongs to another user\n", .{dir_path}),
         error.NameTooLong => std.debug.print(prefix ++ paths.socket_path_too_long_message ++ "\n", .{dir_path}),
         error.SocketInUse => std.debug.print(prefix ++ "something already accepts connections on '{s}{c}{s}': another {s}, or the service manager ('operor daemon uninstall' removes that)\n", .{
             dir_path,
-            std.fs.path.sep,
+            std.Io.Dir.path.sep,
             paths.socket_name,
             exe_name,
         }),

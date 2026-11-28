@@ -29,7 +29,7 @@ pub fn lookup(handle: *Handle, comptime T: type, comptime name: [:0]const u8) ?T
 }
 
 fn loadDll(name: []const u8) ?Handle {
-    var wide_buf: [std.fs.max_path_bytes]u16 = undefined;
+    var wide_buf: [std.Io.Dir.max_path_bytes]u16 = undefined;
     const wide_len = std.unicode.utf8ToUtf16Le(&wide_buf, name) catch return null;
     if (wide_len >= wide_buf.len) return null;
     wide_buf[wide_len] = 0;

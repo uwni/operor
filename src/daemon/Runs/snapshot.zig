@@ -35,7 +35,7 @@ fn keep(
     path: []const u8,
     source: []const u8,
 ) !void {
-    const name = try std.mem.concat(arena, u8, &.{ folder, "/", std.fs.path.basename(path) });
+    const name = try std.mem.concat(arena, u8, &.{ folder, "/", std.Io.Dir.path.basename(path) });
     for (names.items) |kept| {
         if (std.mem.eql(u8, kept, name)) return;
     }

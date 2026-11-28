@@ -131,7 +131,7 @@ fn upgradeLine(arena: std.mem.Allocator, line: []const u8) !?[]const u8 {
 /// serde writes it, which the escaped quotes in a string cannot imitate.
 fn mayLackFields(line: []const u8) bool {
     inline for (filled_events) |tag| {
-        if (std.mem.indexOf(u8, line, "\"type\":\"" ++ @tagName(tag) ++ "\"") != null) return true;
+        if (std.mem.find(u8, line, "\"type\":\"" ++ @tagName(tag) ++ "\"") != null) return true;
     }
     return false;
 }

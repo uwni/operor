@@ -138,7 +138,7 @@ fn parseTemplateInner(
                         .end = source_offset + close_idx,
                     }, .empty_argument);
                 }
-                const colon_idx = std.mem.indexOfScalar(u8, inner, ':') orelse {
+                const colon_idx = std.mem.findScalar(u8, inner, ':') orelse {
                     return reporter.fail(.{
                         .start = source_offset + i + 1,
                         .end = source_offset + close_idx,

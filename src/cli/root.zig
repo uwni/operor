@@ -34,7 +34,7 @@ pub fn main(init: std.process.Init) !void {
 /// `err` as a mistake in the command line that `CliDiagnostic` explains.
 fn usageError(err: anyerror) ?args_mod.CliDiagnostic.Error {
     const Error = args_mod.CliDiagnostic.Error;
-    inline for (comptime std.meta.fieldNames(Error)) |name| {
+    inline for (@typeInfo(Error).error_set.error_names.?) |name| {
         if (err == @field(Error, name)) return @field(Error, name);
     }
     return null;

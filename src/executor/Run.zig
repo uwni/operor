@@ -309,7 +309,7 @@ fn prepareStore(
     }
     const meta: RunStore.RunMeta = .{
         .run_id = run.id,
-        .recipe_name = std.fs.path.basename(spec.recipe_path),
+        .recipe_name = std.Io.Dir.path.basename(spec.recipe_path),
         .recipe_path = spec.recipe_path,
         .recipe_source = run.compiled.source,
         .adapters = adapters,
@@ -480,17 +480,17 @@ fn closeInstruments(run: *Run) void {
 fn dataFilePath(allocator: std.mem.Allocator, run_id: []const u8, recipe_path: []const u8, configured: []const u8) ![]u8 {
     const expanded = try recipe_mod.data_file.expand(allocator, configured, .{
         .run = run_id,
-        .recipe = std.fs.path.stem(recipe_path),
+        .recipe = std.Io.Dir.path.stem(recipe_path),
     });
     defer allocator.free(expanded);
     return resolveConfiguredPath(allocator, recipe_path, expanded);
 }
 
 fn resolveConfiguredPath(allocator: std.mem.Allocator, recipe_path: []const u8, configured_path: []const u8) ![]u8 {
-    if (std.fs.path.isAbsolute(configured_path)) {
+    if (std.Io.Dir.path.isAbsolute(configured_path)) {
         return allocator.dupe(u8, configured_path);
     }
 
-    const recipe_dir = std.fs.path.dirname(recipe_path) orelse ".";
-    return std.fs.path.join(allocator, &.{ recipe_dir, configured_path });
+    const recipe_dir = std.Io.Dir.path.dirname(recipe_path) orelse ".";
+    return std.Io.Dir.path.join(allocator, &.{ recipe_dir, configured_path });
 }

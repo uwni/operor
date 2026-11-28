@@ -93,7 +93,7 @@ pub fn queryParam(query: []const u8, name: []const u8) ?[]const u8 {
     if (query.len == 0) return null;
     var it = std.mem.splitScalar(u8, query[1..], '&');
     while (it.next()) |pair| {
-        const eq = std.mem.indexOfScalar(u8, pair, '=') orelse continue;
+        const eq = std.mem.findScalar(u8, pair, '=') orelse continue;
         if (std.mem.eql(u8, pair[0..eq], name)) return pair[eq + 1 ..];
     }
     return null;

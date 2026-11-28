@@ -99,7 +99,7 @@ pub const SerialSpec = struct {
 
         if (spec.baud_rate) |raw| {
             if (raw <= 0 or raw > std.math.maxInt(u32)) {
-                const text = std.fmt.bufPrint(&buf, "{d}", .{raw}) catch "overflow";
+                const text = std.mem.print(&buf, "{d}", .{raw}) catch "overflow";
                 try reporter.add(.fatal, null, .{ .invalid_serial_setting = .{
                     .setting = "baud_rate",
                     .value = text,
@@ -112,7 +112,7 @@ pub const SerialSpec = struct {
         }
         if (spec.data_bits) |raw| {
             if (raw < 5 or raw > 8) {
-                const text = std.fmt.bufPrint(&buf, "{d}", .{raw}) catch "overflow";
+                const text = std.mem.print(&buf, "{d}", .{raw}) catch "overflow";
                 try reporter.add(.fatal, null, .{ .invalid_serial_setting = .{
                     .setting = "data_bits",
                     .value = text,
@@ -140,8 +140,8 @@ pub const SerialSpec = struct {
                 out.stop_bits = parsed;
             } else {
                 const text = switch (raw) {
-                    .int => |v| std.fmt.bufPrint(&buf, "{d}", .{v}) catch "overflow",
-                    .float => |v| std.fmt.bufPrint(&buf, "{d}", .{v}) catch "overflow",
+                    .int => |v| std.mem.print(&buf, "{d}", .{v}) catch "overflow",
+                    .float => |v| std.mem.print(&buf, "{d}", .{v}) catch "overflow",
                     .string => |s| s,
                 };
                 try reporter.add(.fatal, null, .{ .invalid_serial_setting = .{

@@ -25,9 +25,9 @@ const Placeholder = struct {
 /// The next placeholder in `path` from `from` on: a '{' and the first '}'
 /// after it, with no other '{' between them.
 fn next(path: []const u8, from: usize) ?Placeholder {
-    var start = std.mem.indexOfScalarPos(u8, path, from, '{') orelse return null;
+    var start = std.mem.findScalarPos(u8, path, from, '{') orelse return null;
     while (true) {
-        const brace = std.mem.indexOfAnyPos(u8, path, start + 1, "{}") orelse return null;
+        const brace = std.mem.findAnyPos(u8, path, start + 1, "{}") orelse return null;
         if (path[brace] == '}') return .{ .start = start, .end = brace + 1 };
         start = brace;
     }

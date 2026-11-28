@@ -327,7 +327,7 @@ pub fn describeError(err: anyerror) []const u8 {
 
 /// `describeError` for an error that travels by name, as in events.
 pub fn describeErrorName(name: []const u8) []const u8 {
-    inline for (comptime std.meta.fieldNames(@TypeOf(error_descriptions))) |known| {
+    inline for (@typeInfo(@TypeOf(error_descriptions)).@"struct".field_names) |known| {
         if (std.mem.eql(u8, name, known)) return @field(error_descriptions, known);
     }
     return name;
@@ -371,7 +371,7 @@ test "session.call takes typed text as the recipe that the web UI's editor write
     const cases = try serde.json.fromSlice([]const Case, arena, @embedFile("typed_args.json"));
     try std.testing.expect(cases.len > 0);
     for (cases) |case| {
-        const recipe = try serde.yaml.fromSlice(struct { x: config.ArgValueDoc }, arena, try std.fmt.allocPrint(arena, "x: {s}\n", .{case.yaml}));
+        const recipe = try serde.yaml.fromSlice(struct { x: config.ArgValueDoc }, arena, try arena.print("x: {s}\n", .{case.yaml}));
         try std.testing.expectEqualDeep(recipe.x, try argValueDoc(arena, case.value));
     }
 }

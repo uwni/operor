@@ -250,7 +250,7 @@ test "csv_read round-trips FileSink quotes, newlines, empty strings, and null ce
 
     const dir_path = try tmp.dir.realPathFileAlloc(io, ".", gpa);
     defer gpa.free(dir_path);
-    const csv_path = try std.fs.path.join(gpa, &.{ dir_path, "roundtrip.csv" });
+    const csv_path = try std.Io.Dir.path.join(gpa, &.{ dir_path, "roundtrip.csv" });
     defer gpa.free(csv_path);
 
     const cols = [_][]const u8{ "v", "note", "empty" };
@@ -307,7 +307,7 @@ test "csv_read supports BOM, CRLF, offset, stride, header-only, and byte truncat
     defer gpa.free(dir_path);
 
     // 1. BOM + CRLF + 10 rows
-    const data_path = try std.fs.path.join(gpa, &.{ dir_path, "sweep.csv" });
+    const data_path = try std.Io.Dir.path.join(gpa, &.{ dir_path, "sweep.csv" });
     defer gpa.free(data_path);
     {
         var out: std.Io.Writer.Allocating = .init(gpa);
@@ -345,7 +345,7 @@ test "csv_read supports BOM, CRLF, offset, stride, header-only, and byte truncat
 
     // Header-only CSV
     try tmp.dir.writeFile(io, .{ .sub_path = "header.csv", .data = "\"x\",\"y\"\n" });
-    const header_path = try std.fs.path.join(gpa, &.{ dir_path, "header.csv" });
+    const header_path = try std.Io.Dir.path.join(gpa, &.{ dir_path, "header.csv" });
     defer gpa.free(header_path);
     const empty_rows = try readFile(a, io, header_path, 0, 10, 1, 64 * 1024);
     try std.testing.expectEqual(@as(u64, 0), empty_rows.total_rows);
@@ -354,7 +354,7 @@ test "csv_read supports BOM, CRLF, offset, stride, header-only, and byte truncat
 
     // Empty 0-byte CSV
     try tmp.dir.writeFile(io, .{ .sub_path = "zero.csv", .data = "" });
-    const zero_path = try std.fs.path.join(gpa, &.{ dir_path, "zero.csv" });
+    const zero_path = try std.Io.Dir.path.join(gpa, &.{ dir_path, "zero.csv" });
     defer gpa.free(zero_path);
     const zero = try readFile(a, io, zero_path, 0, 10, 1, 64 * 1024);
     try std.testing.expectEqual(@as(u64, 0), zero.total_rows);

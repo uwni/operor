@@ -93,7 +93,7 @@ pub fn canonicalName(self: *const ResourceManager, allocator: std.mem.Allocator,
     var expanded: [c.VI_FIND_BUFLEN]u8 = undefined;
     var alias: [c.VI_FIND_BUFLEN]u8 = undefined;
     const status = self.vtable.viParseRsrcEx(self.session, resource_z.ptr, &interface_type, &interface_number, &class, &expanded, &alias);
-    const name = if (status < c.VI_SUCCESS) resource else expanded[0 .. std.mem.indexOfScalar(u8, &expanded, 0) orelse expanded.len];
+    const name = if (status < c.VI_SUCCESS) resource else expanded[0 .. std.mem.findScalar(u8, &expanded, 0) orelse expanded.len];
     const canonical = try allocator.alloc(u8, name.len);
     _ = std.ascii.upperString(canonical, name);
     return canonical;
@@ -101,6 +101,6 @@ pub fn canonicalName(self: *const ResourceManager, allocator: std.mem.Allocator,
 
 /// Copies one NUL-terminated VISA buffer into allocator-owned memory.
 fn copyBufferString(allocator: std.mem.Allocator, buffer: []const u8) ![]const u8 {
-    const end = std.mem.indexOfScalar(u8, buffer, 0) orelse buffer.len;
+    const end = std.mem.findScalar(u8, buffer, 0) orelse buffer.len;
     return try allocator.dupe(u8, buffer[0..end]);
 }

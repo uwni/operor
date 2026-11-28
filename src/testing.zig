@@ -48,7 +48,7 @@ pub const TestWorkspace = struct {
 
     /// Ensures the parent directory of `sub_path` exists in the temporary workspace.
     fn ensureParentPath(self: *const TestWorkspace, sub_path: []const u8) !void {
-        const parent = std.fs.path.dirname(sub_path) orelse return;
+        const parent = std.Io.Dir.path.dirname(sub_path) orelse return;
         try self.tmp.dir.createDirPath(io, parent);
     }
 };
@@ -58,9 +58,9 @@ pub const TestWorkspace = struct {
 pub fn withoutStyles(arena: std.mem.Allocator, text: []const u8) ![]const u8 {
     var plain: std.ArrayList(u8) = .empty;
     var rest = text;
-    while (std.mem.indexOfScalar(u8, rest, 0x1b)) |start| {
+    while (std.mem.findScalar(u8, rest, 0x1b)) |start| {
         try plain.appendSlice(arena, rest[0..start]);
-        rest = rest[std.mem.indexOfScalarPos(u8, rest, start, 'm').? + 1 ..];
+        rest = rest[std.mem.findScalarPos(u8, rest, start, 'm').? + 1 ..];
     }
     try plain.appendSlice(arena, rest);
     return plain.items;

@@ -16,7 +16,7 @@ pub const DocFormat = enum {
 
 /// Detects a supported document format from a path or file name.
 pub fn detectFormat(path_or_name: []const u8) ?DocFormat {
-    return DocFormat.fromExtension(std.fs.path.extension(path_or_name));
+    return DocFormat.fromExtension(std.Io.Dir.path.extension(path_or_name));
 }
 
 /// Parses a document with the given format into the specified type T.

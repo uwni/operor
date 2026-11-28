@@ -79,7 +79,7 @@ test "a problem in a parallel step names the step inside it" {
     const expected = for (cases) |case| {
         if (case.event == .diagnostic and std.mem.eql(u8, case.event.diagnostic.file_path, "parallel_problem.yaml")) break case.event.diagnostic;
     } else return error.TestUnexpectedResult;
-    try std.testing.expectEqualStrings(expected.file_path, std.fs.path.basename(reported.file_path));
+    try std.testing.expectEqualStrings(expected.file_path, std.Io.Dir.path.basename(reported.file_path));
     try std.testing.expectEqualStrings(try serde.json.toSlice(arena, expected.item), try serde.json.toSlice(arena, reported.item));
 }
 

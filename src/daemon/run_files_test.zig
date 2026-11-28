@@ -80,7 +80,7 @@ test "a run keeps the recipe and adapters it was compiled from, also after opero
         const run_id = try runToEnd(&t, &client, arena, "recipes/sweep.yaml", false);
 
         const got = (try client.call(arena, .@"run.get", .{ .run = run_id })).result;
-        const data_file = try std.fs.path.join(arena, &.{ try t.path(arena, "recipes"), "data", try std.mem.concat(arena, u8, &.{ "sweep-", run_id, ".csv" }) });
+        const data_file = try std.Io.Dir.path.join(arena, &.{ try t.path(arena, "recipes"), "data", try std.mem.concat(arena, u8, &.{ "sweep-", run_id, ".csv" }) });
         try std.testing.expectEqualStrings(data_file, got.data_file.?);
         try std.testing.expectEqual(@as(usize, 2), got.files.len);
         try std.testing.expectEqualStrings("recipe/sweep.yaml", got.files[0]);

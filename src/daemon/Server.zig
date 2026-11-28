@@ -295,7 +295,7 @@ test "records outlive operord, and a run it did not finish is recorded as failed
     try std.testing.expect(!std.mem.eql(u8, new_id, finished_id));
     _ = (try client.call(arena, .@"run.cancel", .{ .run = new_id })).result;
     _ = (try client.call(arena, .@"run.remove", .{ .run = finished_id })).result;
-    try std.testing.expectError(error.FileNotFound, t.workspace.tmp.dir.statFile(std.testing.io, try std.fs.path.join(arena, &.{ "state", "runs", finished_id }), .{}));
+    try std.testing.expectError(error.FileNotFound, t.workspace.tmp.dir.statFile(std.testing.io, try std.Io.Dir.path.join(arena, &.{ "state", "runs", finished_id }), .{}));
 }
 
 test "operord exits once it has had no clients and no runs for the idle timeout" {

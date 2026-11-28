@@ -215,7 +215,7 @@ test "prints each event as the web UI does" {
 }
 
 fn levelFromAnsi(styled_line: []const u8) ?messages_mod.LineLevel {
-    inline for (comptime std.meta.fieldNames(messages_mod.LineLevel)) |name| {
+    inline for (@typeInfo(messages_mod.LineLevel).@"enum".field_names) |name| {
         const level = @field(messages_mod.LineLevel, name);
         if (std.mem.startsWith(u8, styled_line, comptime tty.attrPrefix(.{tty.levelAttr(level)}))) return level;
     }
@@ -252,8 +252,8 @@ test "live values are only drawn on a terminal" {
     // A log line is written above the live area, which is drawn again below it.
     s.emit(&.{ .task = .{ .index = 1, .name = "next" } });
     const after_task = out.written();
-    const task_pos = std.mem.lastIndexOf(u8, after_task, " next\n").?;
-    try std.testing.expect(std.mem.lastIndexOf(u8, after_task, "current  =  0.2\n").? > task_pos);
+    const task_pos = std.mem.findLast(u8, after_task, " next\n").?;
+    try std.testing.expect(std.mem.findLast(u8, after_task, "current  =  0.2\n").? > task_pos);
 
     // The live area is removed when the run ends.
     s.emit(&.{ .state = .{ .status = .finished } });

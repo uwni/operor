@@ -100,7 +100,7 @@ test "relative directories are relative to the settings file" {
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = Config.file_name, .data = "recipe_dir = \"recipes\"\nruntime_dir = \"/run/op\"\nvisa_lib = \"visa.so\"\n" });
     const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(dir);
-    const path = try std.fs.path.join(gpa, &.{ dir, Config.file_name });
+    const path = try std.Io.Dir.path.join(gpa, &.{ dir, Config.file_name });
     defer gpa.free(path);
 
     var environ: std.process.Environ.Map = .init(gpa);
@@ -109,7 +109,7 @@ test "relative directories are relative to the settings file" {
     defer arena.deinit();
     var problem: Config.Problem = .{};
     const loaded = try Config.load(arena.allocator(), std.testing.io, &environ, path, &problem);
-    const recipes = try std.fs.path.join(gpa, &.{ dir, "recipes" });
+    const recipes = try std.Io.Dir.path.join(gpa, &.{ dir, "recipes" });
     defer gpa.free(recipes);
     try std.testing.expectEqualStrings(recipes, loaded.config.recipe_dir.?);
     try std.testing.expectEqualStrings("/run/op", loaded.config.runtime_dir.?);

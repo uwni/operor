@@ -273,9 +273,21 @@ pub fn displayWidth(s: []const u8) usize {
             continue;
         };
         if (i + byte_len > s.len) break;
-        const cp = std.unicode.utf8Decode(s[i..][0..byte_len]) catch {
-            i += byte_len;
-            continue;
+        const cp: u21 = switch (byte_len) {
+            1 => s[i],
+            2 => std.unicode.utf8Decode2(s[i..][0..2].*) catch {
+                i += byte_len;
+                continue;
+            },
+            3 => std.unicode.utf8Decode3(s[i..][0..3].*) catch {
+                i += byte_len;
+                continue;
+            },
+            4 => std.unicode.utf8Decode4(s[i..][0..4].*) catch {
+                i += byte_len;
+                continue;
+            },
+            else => unreachable,
         };
         cols += charWidth(cp);
         i += byte_len;
@@ -334,5 +346,5 @@ test "lines are edited from the keys a terminal sends" {
     // A repeated line is kept once.
     try std.testing.expectEqual(@as(usize, 5), editor.history.items.len);
     try std.testing.expectEqualStrings("> abc", drawn.written()[0..5]);
-    try std.testing.expect(std.mem.indexOf(u8, drawn.written(), "never^C\r\n") != null);
+    try std.testing.expect(std.mem.find(u8, drawn.written(), "never^C\r\n") != null);
 }

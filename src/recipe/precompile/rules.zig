@@ -39,5 +39,5 @@ pub fn formatVarRef(arena: std.mem.Allocator, name: []const u8) std.mem.Allocato
 
 /// Whether an argument scalar string is parsed as an expression rather than a literal.
 pub fn isArgExpression(text: []const u8) bool {
-    return std.mem.indexOf(u8, text, "${") != null;
+    return std.mem.find(u8, text, "${") != null;
 }

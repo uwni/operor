@@ -73,14 +73,14 @@ const TestGateway = struct {
         var client: ws_client.Client = try .init(std.testing.io, std.testing.allocator, .{ .port = self.gateway.port(), .host = "127.0.0.1" });
         errdefer client.deinit();
         var path_buffer: [128]u8 = undefined;
-        try client.handshake(try std.fmt.bufPrint(&path_buffer, "{s}?token={s}", .{ path, token }), .{ .timeout_ms = 5000, .headers = headers });
+        try client.handshake(try std.mem.print(&path_buffer, "{s}?token={s}", .{ path, token }), .{ .timeout_ms = 5000, .headers = headers });
         try client.readTimeout(5000);
         return client;
     }
 
     /// The headers of a handshake from the gateway's own page.
     fn ownHeaders(self: *TestGateway, buffer: []u8) ![]const u8 {
-        return std.fmt.bufPrint(buffer, "Host: {s}\r\nOrigin: http://{s}", .{ self.gateway.hosts[0], self.gateway.hosts[0] });
+        return std.mem.print(buffer, "Host: {s}\r\nOrigin: http://{s}", .{ self.gateway.hosts[0], self.gateway.hosts[0] });
     }
 };
 
@@ -109,12 +109,12 @@ test "the page and the API answer only to their own host, and the API only with 
     const page = try g.roundTrip(gpa, "GET / HTTP/1.1\r\nHost: {s}\r\nConnection: close\r\n\r\n", .{host});
     defer gpa.free(page);
     try std.testing.expect(std.mem.startsWith(u8, page, "HTTP/1.1 200"));
-    try std.testing.expect(std.mem.indexOf(u8, page, "connect-src 'self' ws://127.0.0.1:") != null);
+    try std.testing.expect(std.mem.find(u8, page, "connect-src 'self' ws://127.0.0.1:") != null);
     try std.testing.expect(std.mem.endsWith(u8, page, "<p>page</p>"));
 
     const script = try g.roundTrip(gpa, "GET /assets/index.js HTTP/1.1\r\nHost: {s}\r\nConnection: close\r\n\r\n", .{g.gateway.hosts[1]});
     defer gpa.free(script);
-    try std.testing.expect(std.mem.indexOf(u8, script, "content-type: text/javascript") != null);
+    try std.testing.expect(std.mem.find(u8, script, "content-type: text/javascript") != null);
 
     // A page from another site that gets its name resolved to 127.0.0.1.
     const rebound = try g.roundTrip(gpa, "GET / HTTP/1.1\r\nHost: evil.example:{d}\r\n\r\n", .{g.gateway.port()});
@@ -128,11 +128,11 @@ test "the page and the API answer only to their own host, and the API only with 
     defer gpa.free(info);
     try std.testing.expect(std.mem.startsWith(u8, info, "HTTP/1.1 200"));
     // The page names panel files with the suffix the gateway lists and reads them by.
-    try std.testing.expect(std.mem.indexOf(u8, info, "\"protocol\":2,") != null);
-    try std.testing.expect(std.mem.indexOf(u8, info, "\"cwd\":\"/\",\"panel_suffix\":\"" ++ files.panel_suffix ++ "\",\"diagnostics\":{\"file_not_found\":\"file not found\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, info, "\"InstrumentLocked\":\"another program or VISA session is using it\"") != null);
+    try std.testing.expect(std.mem.find(u8, info, "\"protocol\":2,") != null);
+    try std.testing.expect(std.mem.find(u8, info, "\"cwd\":\"/\",\"panel_suffix\":\"" ++ files.panel_suffix ++ "\",\"diagnostics\":{\"file_not_found\":\"file not found\"") != null);
+    try std.testing.expect(std.mem.find(u8, info, "\"InstrumentLocked\":\"another program or VISA session is using it\"") != null);
     // The words of a diagnostic's line around its message.
-    try std.testing.expect(std.mem.indexOf(u8, info, "\"diagnostic_line\":{\"fatal\":\"error: '{[file]s}'\"") != null);
+    try std.testing.expect(std.mem.find(u8, info, "\"diagnostic_line\":{\"fatal\":\"error: '{[file]s}'\"") != null);
 
     const missing = try g.roundTrip(gpa, "GET /nothing HTTP/1.1\r\nHost: {s}\r\n\r\n", .{host});
     defer gpa.free(missing);
@@ -156,7 +156,7 @@ test "a WebSocket needs the token and the page's origin, and its operord connect
     var origin_buffer: [128]u8 = undefined;
     const own_headers = try g.ownHeaders(&origin_buffer);
     var other_buffer: [128]u8 = undefined;
-    const foreign_headers = try std.fmt.bufPrint(&other_buffer, "Host: {s}\r\nOrigin: https://evil.example", .{g.gateway.hosts[0]});
+    const foreign_headers = try std.mem.print(&other_buffer, "Host: {s}\r\nOrigin: https://evil.example", .{g.gateway.hosts[0]});
     const wrong_token: Token = @splat('0');
     const refused = [_]struct { []const u8, []const u8 }{
         .{ &wrong_token, own_headers },
@@ -222,12 +222,12 @@ test "with the token the page lists directories and reads and writes recipes, an
     // Each file with its kind: recipes are YAML as `operor run` reads it, in any case.
     const listing = try g.roundTrip(arena, "GET /api/files?dir={s} HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ encoded, host, token });
     try std.testing.expect(std.mem.startsWith(u8, listing, "HTTP/1.1 200"));
-    try std.testing.expect(std.mem.indexOf(u8, listing, "\"entries\":[{\"name\":\"sub\",\"directory\":true,\"kind\":null},{\"name\":\"with space\",\"directory\":true,\"kind\":null}," ++
+    try std.testing.expect(std.mem.find(u8, listing, "\"entries\":[{\"name\":\"sub\",\"directory\":true,\"kind\":null},{\"name\":\"with space\",\"directory\":true,\"kind\":null}," ++
         "{\"name\":\"a.yaml\",\"directory\":false,\"kind\":\"recipe\"},{\"name\":\"psu" ++ files.panel_suffix ++ "\",\"directory\":false,\"kind\":\"panel\"}," ++
         "{\"name\":\"sweep.YAML\",\"directory\":false,\"kind\":\"recipe\"}]") != null);
-    try std.testing.expect(std.mem.indexOf(u8, listing, try std.fmt.allocPrint(arena, "\"parent\":\"{s}\"", .{std.fs.path.dirname(recipes).?})) != null);
+    try std.testing.expect(std.mem.find(u8, listing, try arena.print("\"parent\":\"{s}\"", .{std.Io.Dir.path.dirname(recipes).?})) != null);
     const inner = try g.roundTrip(arena, "GET /api/files?dir={s}/with%20space HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ encoded, host, token });
-    try std.testing.expect(std.mem.indexOf(u8, inner, "{\"name\":\"x.yaml\",\"directory\":false,\"kind\":\"recipe\"}") != null);
+    try std.testing.expect(std.mem.find(u8, inner, "{\"name\":\"x.yaml\",\"directory\":false,\"kind\":\"recipe\"}") != null);
 
     const read = try g.roundTrip(arena, "GET /api/file?path={s}/a.yaml HTTP/1.1\r\nHost: {s}\r\nAuthorization: Bearer {s}\r\nConnection: close\r\n\r\n", .{ encoded, host, token });
     try std.testing.expect(std.mem.startsWith(u8, read, "HTTP/1.1 200"));
@@ -284,7 +284,7 @@ fn printedUntil(client: *ws_client.Client, arena: std.mem.Allocator, prompt: []c
 }
 
 fn expectContains(haystack: []const u8, needle: []const u8) !void {
-    if (std.mem.indexOf(u8, haystack, needle) == null) {
+    if (std.mem.find(u8, haystack, needle) == null) {
         std.debug.print("expected to find '{f}' in '{f}'\n", .{ std.zig.fmtString(needle), std.zig.fmtString(haystack) });
         return error.TestExpectedContains;
     }
@@ -337,7 +337,7 @@ test "the REPL edits lines from the page's keys, and the instruments it opens cl
 
     // operord opened the instruments on the gateway's connection, so no one
     // else can, until the page closes the WebSocket.
-    try std.testing.expectEqual(protocol_code.instrument_in_use, (try checker.call(arena, .@"session.open", .{ .resource = "TCPIP0::FAKE-PSU::INSTR" })).failure.code);
+    try std.testing.expectEqual(ProtocolCode.instrument_in_use, (try checker.call(arena, .@"session.open", .{ .resource = "TCPIP0::FAKE-PSU::INSTR" })).failure.code);
     client.close(.{}) catch {};
     client.deinit();
     try waitForClients(&checker, arena, 1);
@@ -358,4 +358,4 @@ test "the REPL edits lines from the page's keys, and the instruments it opens cl
     try waitForClients(&checker, arena, 1);
 }
 
-const protocol_code = @import("protocol").rpc.Code;
+const ProtocolCode = @import("protocol").rpc.Code;

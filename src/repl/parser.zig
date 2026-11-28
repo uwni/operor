@@ -44,12 +44,12 @@ pub fn parseCommand(line: []const u8) ParseError!Command {
     if (std.mem.eql(u8, line, "quit")) return .quit;
     if (std.mem.eql(u8, line, "list")) return .list;
 
-    const verb_end = std.mem.indexOfAny(u8, line, whitespace) orelse line.len;
+    const verb_end = std.mem.findAny(u8, line, whitespace) orelse line.len;
     const first_token = line[0..verb_end];
     const rest = std.mem.trimStart(u8, line[verb_end..], whitespace);
 
     // Check for name.verb pattern.
-    if (std.mem.indexOfScalar(u8, first_token, '.')) |dot| {
+    if (std.mem.findScalar(u8, first_token, '.')) |dot| {
         const name = first_token[0..dot];
         const verb = first_token[dot + 1 ..];
         if (name.len == 0 or verb.len == 0) return error.UnknownCommand;
@@ -102,7 +102,7 @@ pub fn parseCommand(line: []const u8) ParseError!Command {
 
 fn parseOpenArgs(args: []const u8) Command {
     if (args.len == 0) return .{ .open = .{ .addr = null, .name = null } };
-    if (std.mem.indexOf(u8, args, " as ")) |as_pos| {
+    if (std.mem.find(u8, args, " as ")) |as_pos| {
         const addr = args[0..as_pos];
         const name = std.mem.trimStart(u8, args[as_pos + 4 ..], whitespace);
         if (name.len == 0) return .{ .open = .{ .addr = if (addr.len > 0) addr else null, .name = null } };
@@ -121,7 +121,7 @@ pub fn isValidName(name: []const u8) bool {
     for (name) |c| {
         if (!std.ascii.isAlphanumeric(c) and c != '_') return false;
     }
-    for (std.meta.fieldNames(Command)) |command| {
+    for (@typeInfo(Command).@"union".field_names) |command| {
         if (std.mem.eql(u8, name, command)) return false;
     }
     return true;

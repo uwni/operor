@@ -43,7 +43,7 @@ role: Config.Role = .user,
 subscriptions: std.ArrayList(*subscriptions_mod.Subscription) = .empty,
 /// The client's interactive sessions, by number. They are closed when the
 /// client disconnects. Only the connection's own task touches them.
-sessions: std.AutoArrayHashMapUnmanaged(u64, InstrumentSession) = .empty,
+sessions: std.array_hash_map.Auto(u64, InstrumentSession) = .empty,
 /// Set once the client follows the list of runs (`runs.subscribe`).
 runs_feed: ?*subscriptions_mod.RunsFeed = null,
 
@@ -313,7 +313,7 @@ pub fn runNotFound(arena: std.mem.Allocator, run_id: []const u8) !Failure {
 /// operord's working directory is not the client's, so paths must be absolute.
 pub fn relativePath(arena: std.mem.Allocator, paths: []const []const u8) !?Failure {
     for (paths) |path| {
-        if (std.fs.path.isAbsolute(path)) continue;
+        if (std.Io.Dir.path.isAbsolute(path)) continue;
         return .{ .code = .invalid_params, .message = try arena.print("path '{s}' is not absolute", .{path}) };
     }
     return null;

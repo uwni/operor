@@ -1,14 +1,14 @@
 //! POSIX signal handling (`SIGINT`, optionally `SIGTERM` and `SIGHUP`) for `interrupt.zig`.
 const std = @import("std");
 
-var dispatch_fn: *const fn () bool = undefined;
+var dispatchFn: *const fn () bool = undefined;
 var previous_sigint: std.posix.Sigaction = undefined;
 var previous_sigterm: std.posix.Sigaction = undefined;
 var previous_sighup: std.posix.Sigaction = undefined;
 var watching_terminate = false;
 
 pub fn install(terminate: bool, dispatch: *const fn () bool) void {
-    dispatch_fn = dispatch;
+    dispatchFn = dispatch;
     const action: std.posix.Sigaction = .{
         .handler = .{ .handler = handleSignal },
         .mask = std.mem.zeroes(std.posix.sigset_t),
@@ -32,5 +32,5 @@ pub fn uninstall() void {
 }
 
 fn handleSignal(_: std.posix.SIG) callconv(.c) void {
-    _ = dispatch_fn();
+    _ = dispatchFn();
 }

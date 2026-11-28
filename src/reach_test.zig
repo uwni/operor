@@ -23,7 +23,7 @@ test "every file under src/ with tests is reached from a test root" {
     const arena = arena_state.allocator();
 
     // The Zig files under src/, by their paths relative to it, with `/`.
-    var files: std.StringArrayHashMapUnmanaged(File) = .empty;
+    var files: std.array_hash_map.String(File) = .empty;
     var src = try std.Io.Dir.cwd().openDir(io, test_roots.src_dir, .{ .iterate = true });
     defer src.close(io);
     var walker = try src.walk(arena);
@@ -31,13 +31,13 @@ test "every file under src/ with tests is reached from a test root" {
     while (try walker.next(io)) |entry| {
         if (entry.kind != .file or !std.mem.endsWith(u8, entry.basename, ".zig")) continue;
         const path = try arena.dupe(u8, entry.path);
-        std.mem.replaceScalar(u8, path, std.fs.path.sep, '/');
+        std.mem.replaceScalar(u8, path, std.Io.Dir.path.sep, '/');
         const source = try entry.dir.readFileAllocOptions(io, entry.basename, arena, .unlimited, .of(u8), 0);
         try files.put(arena, path, try scan(arena, path, source));
     }
 
     // `reached` grows while the loop goes through it.
-    var reached: std.StringArrayHashMapUnmanaged(void) = .empty;
+    var reached: std.array_hash_map.String(void) = .empty;
     for (test_roots.paths) |root| try reached.put(arena, root, {});
     var index: usize = 0;
     while (index < reached.count()) : (index += 1) {
@@ -96,10 +96,10 @@ fn scan(arena: std.mem.Allocator, path: []const u8, source: [:0]const u8) !File 
     }
     if (refs_all_decls) try reaches.appendSlice(arena, pub_imports.items);
     // Imports are relative to the file's directory.
-    const dir = std.fs.path.dirnamePosix(path) orelse ".";
-    for (reaches.items) |*reached| reached.* = try std.fs.path.resolveAllocPosix(arena, &.{ dir, reached.* });
+    const dir = std.Io.Dir.path.dirnamePosix(path) orelse ".";
+    for (reaches.items) |*reached| reached.* = try std.Io.Dir.path.resolveAllocPosix(arena, &.{ dir, reached.* });
     return .{
-        .has_tests = std.mem.indexOfScalar(Ast.Node.Tag, tree.nodes.items(.tag), .test_decl) != null,
+        .has_tests = std.mem.findScalar(Ast.Node.Tag, tree.nodes.items(.tag), .test_decl) != null,
         .reaches = reaches.items,
     };
 }

@@ -29,7 +29,7 @@ pub const ColumnType = recipe_ir.ColumnType;
 
 /// Opens an adapter directory, resolving relative paths against the current working directory.
 pub fn openAdapterDir(io: std.Io, path: []const u8) !std.Io.Dir {
-    return if (std.fs.path.isAbsolute(path))
+    return if (std.Io.Dir.path.isAbsolute(path))
         std.Io.Dir.openDirAbsolute(io, path, .{})
     else
         std.Io.Dir.cwd().openDir(io, path, .{});

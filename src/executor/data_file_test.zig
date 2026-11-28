@@ -65,7 +65,7 @@ test "a run names its data file after its ID and the recipe, and creates its dir
     try run.start();
     try run.wait();
 
-    const expected = try std.fs.path.join(gpa, &.{ std.fs.path.dirname(paths.recipe_path).?, "data", "sweep", "20261125-093000-4.csv" });
+    const expected = try std.Io.Dir.path.join(gpa, &.{ std.Io.Dir.path.dirname(paths.recipe_path).?, "data", "sweep", "20261125-093000-4.csv" });
     defer gpa.free(expected);
     try std.testing.expectEqualStrings(expected, recording.events.items[0].plan.data_file.?);
     const data = try workspace.readFileAlloc(gpa, "recipes/data/sweep/20261125-093000-4.csv", 1024);
@@ -88,13 +88,13 @@ test "a run without an ID names its data file after the time it is prepared" {
     defer run.deinit();
 
     // As in "sweep-20261127_032055_123_a4f9.csv".
-    const name = std.fs.path.basename(recording.events.items[0].plan.data_file.?);
+    const name = std.Io.Dir.path.basename(recording.events.items[0].plan.data_file.?);
     try std.testing.expect(std.mem.startsWith(u8, name, "sweep-20"));
     try std.testing.expectEqual(@as(usize, "sweep-YYYYMMDD_HHMMSS_mmm_xxxx.csv".len), name.len);
     try std.testing.expectEqual(@as(u8, '_'), name["sweep-YYYYMMDD".len]);
     try std.testing.expectEqual(@as(u8, '_'), name["sweep-YYYYMMDD_HHMMSS".len]);
     try std.testing.expectEqual(@as(u8, '_'), name["sweep-YYYYMMDD_HHMMSS_mmm".len]);
-    const relative = try std.fs.path.join(gpa, &.{ "recipes", name });
+    const relative = try std.Io.Dir.path.join(gpa, &.{ "recipes", name });
     defer gpa.free(relative);
     const data = try workspace.readFileAlloc(gpa, relative, 1024);
     defer gpa.free(data);

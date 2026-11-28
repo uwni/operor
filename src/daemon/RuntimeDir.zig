@@ -105,7 +105,7 @@ const testing = std.testing;
 fn tmpPath(tmp: *testing.TmpDir, sub_path: []const u8) ![]u8 {
     const base = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
     defer testing.allocator.free(base);
-    return std.fs.path.join(testing.allocator, &.{ base, sub_path });
+    return std.Io.Dir.path.join(testing.allocator, &.{ base, sub_path });
 }
 
 test "a second operord cannot take the directory" {
@@ -154,5 +154,5 @@ test "a socket that the service manager listens on is left alone" {
     // operord started by the service manager uses it, and leaves it in place.
     var activated: RuntimeDir = try .open(io, gpa, path, .service_manager);
     activated.close(io, gpa);
-    _ = try tmp.dir.statFile(io, "run" ++ std.fs.path.sep_str ++ paths.socket_name, .{});
+    _ = try tmp.dir.statFile(io, "run" ++ std.Io.Dir.path.sep_str ++ paths.socket_name, .{});
 }

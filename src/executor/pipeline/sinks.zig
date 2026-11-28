@@ -84,7 +84,7 @@ pub const FileSink = struct {
         errdefer allocator.free(columns_copy);
 
         const cwd = std.Io.Dir.cwd();
-        if (std.fs.path.dirname(path)) |dir| try cwd.createDirPath(io, dir);
+        if (std.Io.Dir.path.dirname(path)) |dir| try cwd.createDirPath(io, dir);
         var sink = FileSink{
             .allocator = allocator,
             .io = io,
@@ -160,7 +160,7 @@ test "file sink writes one frame row with all saved fields" {
 
     const dir_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(dir_path);
-    const sink_path = try std.fs.path.join(gpa, &[_][]const u8{ dir_path, "samples.csv" });
+    const sink_path = try std.Io.Dir.path.join(gpa, &[_][]const u8{ dir_path, "samples.csv" });
     defer gpa.free(sink_path);
 
     const columns = [_][]const u8{ "voltage", "current" };
@@ -194,7 +194,7 @@ test "file sink creates the directories of its file and never overwrites one" {
 
     const dir_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(dir_path);
-    const sink_path = try std.fs.path.join(gpa, &.{ dir_path, "data", "sweep", "samples.csv" });
+    const sink_path = try std.Io.Dir.path.join(gpa, &.{ dir_path, "data", "sweep", "samples.csv" });
     defer gpa.free(sink_path);
 
     const columns = [_][]const u8{"voltage"};
@@ -214,7 +214,7 @@ test "file sink leaves unrelated frame columns blank" {
 
     const dir_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(dir_path);
-    const sink_path = try std.fs.path.join(gpa, &[_][]const u8{ dir_path, "partial.csv" });
+    const sink_path = try std.Io.Dir.path.join(gpa, &[_][]const u8{ dir_path, "partial.csv" });
     defer gpa.free(sink_path);
 
     const columns = [_][]const u8{ "voltage", "current" };
@@ -248,7 +248,7 @@ test "file sink escapes csv quotes commas and newlines in frame values" {
 
     const dir_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", gpa);
     defer gpa.free(dir_path);
-    const sink_path = try std.fs.path.join(gpa, &[_][]const u8{ dir_path, "escaped.csv" });
+    const sink_path = try std.Io.Dir.path.join(gpa, &[_][]const u8{ dir_path, "escaped.csv" });
     defer gpa.free(sink_path);
 
     const columns = [_][]const u8{"reading"};

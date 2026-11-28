@@ -152,7 +152,7 @@ pub fn load(
 ) !Loaded {
     var loaded: Loaded = .{ .given = given_path != null };
     const path = if (given_path) |path|
-        try std.fs.path.resolve(arena, &.{ try std.process.currentPathAlloc(io, arena), path })
+        try std.Io.Dir.path.resolveAlloc(arena, &.{ try std.process.currentPathAlloc(io, arena), path })
     else
         try defaultPath(io, arena, environ) orelse return loaded;
     loaded.path = path;
@@ -163,7 +163,7 @@ pub fn load(
         else => |e| return e,
     };
     loaded.config = try parse(arena, text, problem);
-    try resolvePaths(arena, &loaded.config, std.fs.path.dirname(path).?);
+    try resolvePaths(arena, &loaded.config, std.Io.Dir.path.dirname(path).?);
     return loaded;
 }
 
@@ -173,7 +173,7 @@ pub fn load(
 pub fn defaultPath(io: std.Io, allocator: std.mem.Allocator, environ: *const std.process.Environ.Map) !?[]u8 {
     const base = try known_folders.getPath(io, allocator, environ, .local_configuration) orelse return null;
     defer allocator.free(base);
-    return try std.fs.path.join(allocator, &.{ base, "operor", file_name });
+    return try std.Io.Dir.path.join(allocator, &.{ base, "operor", file_name });
 }
 
 const max_file_size = 64 * 1024;
@@ -182,7 +182,7 @@ const max_file_size = 64 * 1024;
 /// 63 bytes, and free of NUL bytes).
 pub fn isValidPgIdentifier(name: []const u8) bool {
     if (name.len == 0 or name.len > max_pg_identifier_len) return false;
-    return std.mem.indexOfScalar(u8, name, 0) == null;
+    return std.mem.findScalar(u8, name, 0) == null;
 }
 
 /// True when `name` is a valid RFC 9110 HTTP header field name.
@@ -328,7 +328,7 @@ fn checkValue(comptime T: type, value: *const toml.Value, name: []const u8, aren
         },
         .@"enum" => {
             if (value.* != .string) return wrongType(problem, comptime enumExpected(T));
-            inline for (comptime std.meta.fieldNames(T)) |tag| {
+            inline for (@typeInfo(T).@"enum".field_names) |tag| {
                 if (std.mem.eql(u8, value.string, tag)) return;
             }
             return wrongType(problem, comptime enumExpected(T));
@@ -349,7 +349,7 @@ fn checkValue(comptime T: type, value: *const toml.Value, name: []const u8, aren
 
 fn enumExpected(comptime T: type) []const u8 {
     comptime {
-        const names = std.meta.fieldNames(T);
+        const names = @typeInfo(T).@"enum".field_names;
         var out: []const u8 = "one of: ";
         for (names, 0..) |n, i| {
             if (i > 0) out = out ++ ", ";
@@ -366,7 +366,7 @@ fn wrongType(problem: *Problem, expected: []const u8) error{WrongType} {
 
 fn qualified(arena: std.mem.Allocator, section: []const u8, key: []const u8) ![]const u8 {
     if (section.len == 0) return key;
-    return std.fmt.allocPrint(arena, "{s}.{s}", .{ section, key });
+    return arena.print("{s}.{s}", .{ section, key });
 }
 
 /// Makes the directories in `config` absolute, relative to `dir`. The VISA
@@ -375,7 +375,7 @@ fn qualified(arena: std.mem.Allocator, section: []const u8, key: []const u8) ![]
 fn resolvePaths(arena: std.mem.Allocator, config: *Config, dir: []const u8) !void {
     inline for (.{ "runtime_dir", "state_dir", "recipe_dir", "adapter_dir" }) |name| {
         if (@field(config, name)) |path| {
-            @field(config, name) = try std.fs.path.resolve(arena, &.{ dir, path });
+            @field(config, name) = try std.Io.Dir.path.resolveAlloc(arena, &.{ dir, path });
         }
     }
 }

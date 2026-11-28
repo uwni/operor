@@ -9,14 +9,16 @@
 //! socket read and shutdown hung. The default `std.process.Init` allocator
 //! records stack traces in Debug builds. Leaks are still detected.
 const std = @import("std");
+const builtin = @import("builtin");
 
 /// Builds a `std.process.Init` from `minimal` and calls `body` with it.
 pub fn run(minimal: std.process.Init.Minimal, comptime body: fn (std.process.Init) void) void {
+    const runtime_safety = builtin.mode.runtimeSafety();
     var safe_allocator: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{ .stack_trace_frames = 0 });
-    defer if (std.debug.runtime_safety) {
+    defer if (runtime_safety) {
         _ = safe_allocator.deinit(); // Leaks are reported; they do not change the exit code.
     };
-    const gpa = if (std.debug.runtime_safety)
+    const gpa = if (runtime_safety)
         safe_allocator.allocator()
     else
         std.heap.c_allocator;

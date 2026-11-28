@@ -157,7 +157,7 @@ pub const MockStore = struct {
         const table = try recipe_db.formatTableName(allocator, meta.table_prefix, meta.run_id);
         defer allocator.free(table);
         const schema_name = meta.schema_override orelse "runs";
-        const fq = try std.fmt.allocPrint(allocator, "{s}.{s}", .{ schema_name, table });
+        const fq = try allocator.print("{s}.{s}", .{ schema_name, table });
         errdefer allocator.free(fq);
         replaceOwned(self.allocator, &self.last_table_name, try self.allocator.dupe(u8, fq));
 
@@ -218,7 +218,7 @@ pub const MockStore = struct {
                     break;
                 }
                 const cells = try arena.alloc(?[]const u8, col_count);
-                cells[0] = try std.fmt.allocPrint(arena, "{d}", .{idx + 1});
+                cells[0] = try arena.print("{d}", .{idx + 1});
                 used_bytes += cells[0].?.len + 4;
                 const frame = &self.frames.items[idx];
                 for (0..self.columns.items.len) |col_i| {

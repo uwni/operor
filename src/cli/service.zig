@@ -226,7 +226,7 @@ pub fn install(ctx: *const Context) !void {
             try writeFile(io, dir, systemd.service_unit, text.written());
             try runTool(gpa, io, &.{ "systemctl", "--user", "daemon-reload" });
             try runTool(gpa, io, &.{ "systemctl", "--user", "enable", "--now", systemd.socket_unit });
-            try printOut(io, "systemd starts {s} when a client connects ({s}{c}{s}, {s})\n", .{ daemon_name, dir, std.fs.path.sep, systemd.socket_unit, systemd.service_unit });
+            try printOut(io, "systemd starts {s} when a client connects ({s}{c}{s}, {s})\n", .{ daemon_name, dir, std.Io.Dir.path.sep, systemd.socket_unit, systemd.service_unit });
         },
         .macos => {
             // launchd creates the socket, but not the directory it is in,
@@ -238,7 +238,7 @@ pub fn install(ctx: *const Context) !void {
             const file_name = launchd.label ++ ".plist";
             try writeFile(io, dir, file_name, text.written());
             var buffer: [32]u8 = undefined;
-            const plist = try std.fs.path.join(arena, &.{ dir, file_name });
+            const plist = try std.Io.Dir.path.join(arena, &.{ dir, file_name });
             try runTool(gpa, io, &.{ "launchctl", "bootstrap", launchd.domain(&buffer), plist });
             try printOut(io, "launchd starts {s} when a client connects ({s})\n", .{ daemon_name, plist });
         },
@@ -289,7 +289,7 @@ pub fn uninstall(ctx: *const Context) !void {
         else => unreachable,
     };
     for (files) |file_name| {
-        const file_path = try std.fs.path.join(arena, &.{ dir, file_name });
+        const file_path = try std.Io.Dir.path.join(arena, &.{ dir, file_name });
         std.Io.Dir.deleteFileAbsolute(io, file_path) catch |err| switch (err) {
             error.FileNotFound => {},
             else => |e| return e,
@@ -302,7 +302,7 @@ pub fn uninstall(ctx: *const Context) !void {
 /// The operord installed with this operor.
 fn installedDaemon(arena: std.mem.Allocator, io: std.Io) ![]const u8 {
     const exe_dir = try std.process.executableDirPathAlloc(io, arena);
-    const program = try std.fs.path.join(arena, &.{ exe_dir, daemon_name });
+    const program = try std.Io.Dir.path.join(arena, &.{ exe_dir, daemon_name });
     std.Io.Dir.accessAbsolute(io, program, .{}) catch
         return daemon_client.printError(io, "{s} is not next to this {s} ('{s}')", .{ daemon_name, args_mod.exe_name, program });
     return program;
@@ -356,13 +356,13 @@ fn unload(gpa: std.mem.Allocator, io: std.Io) void {
 fn unitDir(arena: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map) ![]const u8 {
     const config = try known_folders.getPath(io, arena, environ, .local_configuration) orelse
         return daemon_client.printError(io, "cannot find the configuration directory (XDG_CONFIG_HOME, HOME)", .{});
-    return std.fs.path.join(arena, &.{ config, "systemd", "user" });
+    return std.Io.Dir.path.join(arena, &.{ config, "systemd", "user" });
 }
 
 fn agentDir(arena: std.mem.Allocator, io: std.Io, environ: *const std.process.Environ.Map) ![]const u8 {
     const home = try known_folders.getPath(io, arena, environ, .home) orelse
         return daemon_client.printError(io, "cannot find the home directory (HOME)", .{});
-    return std.fs.path.join(arena, &.{ home, "Library", "LaunchAgents" });
+    return std.Io.Dir.path.join(arena, &.{ home, "Library", "LaunchAgents" });
 }
 
 /// Replaces the file as a whole, creating the directory if needed.

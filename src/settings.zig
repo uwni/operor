@@ -25,7 +25,7 @@ pub fn load(arena: std.mem.Allocator, io: std.Io, environ: *const std.process.En
 /// configured, opens the optional PostgreSQL `RunStore` (or diagnoses
 /// `error.PostgresDisabled` when built with `-Dpg=false`).
 pub fn env(gpa: std.mem.Allocator, io: std.Io, loaded: *const Config.Loaded, visa: Env.VisaSource) !Env {
-    const store: ?operor.store = if (loaded.config.database) |db_cfg|
+    const store: ?operor.RunStore = if (loaded.config.database) |db_cfg|
         store_pg.open(gpa, io, db_cfg) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             const key = if (err == error.PostgresDisabled) "database" else "database.url";

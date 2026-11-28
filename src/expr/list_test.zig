@@ -46,7 +46,7 @@ const ListTestContext = struct {
                     .list => |items| .{ .list = .{
                         .len = items.len,
                         .ctx = @ptrCast(items.ptr),
-                        .at_fn = listAtFn,
+                        .atFn = listAtFn,
                     } },
                 };
             },
@@ -59,8 +59,8 @@ const ListTestContext = struct {
         return .{ .float = ptr[index] };
     }
 
-    fn slots(self: *const ListTestContext) std.StringArrayHashMapUnmanaged(void) {
-        var map: std.StringArrayHashMapUnmanaged(void) = .empty;
+    fn slots(self: *const ListTestContext) std.array_hash_map.String(void) {
+        var map: std.array_hash_map.String(void) = .empty;
         for (self.slot_names[0..self.count]) |name| {
             map.put(std.testing.allocator, name, {}) catch unreachable;
         }

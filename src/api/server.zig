@@ -154,7 +154,7 @@ pub const ApiServer = struct {
 
     fn handleHttp(self: *ApiServer, request: *std.http.Server.Request) !void {
         const target = request.head.target;
-        const path = if (std.mem.indexOfScalar(u8, target, '?')) |q| target[0..q] else target;
+        const path = if (std.mem.findScalar(u8, target, '?')) |q| target[0..q] else target;
 
         if (route_table.get(path)) |handler| return handler(self, request);
 

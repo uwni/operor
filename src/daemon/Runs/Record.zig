@@ -144,7 +144,7 @@ pub const file_name = "run.json";
 /// is never seen half-written.
 pub fn writeFile(io: std.Io, dir: std.Io.Dir, run_id: []const u8, content: api.run_get.Result) !void {
     var path_buffer: [256]u8 = undefined;
-    const sub_path = try std.mem.print(&path_buffer, "{s}" ++ std.fs.path.sep_str ++ file_name, .{run_id});
+    const sub_path = try std.mem.print(&path_buffer, "{s}" ++ std.Io.Dir.path.sep_str ++ file_name, .{run_id});
     var file = try dir.createFileAtomic(io, sub_path, .{ .replace = true });
     defer file.deinit(io);
     var buffer: [4096]u8 = undefined;

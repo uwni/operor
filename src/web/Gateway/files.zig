@@ -40,7 +40,7 @@ pub fn listJson(gpa: std.mem.Allocator, io: std.Io, dir_path: []const u8) ![]u8 
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const resolved = try std.fs.path.resolve(arena, &.{dir_path});
+    const resolved = try std.Io.Dir.path.resolveAlloc(arena, &.{dir_path});
     var dir = try std.Io.Dir.openDirAbsolute(io, resolved, .{ .iterate = true });
     defer dir.close(io);
 
@@ -63,7 +63,7 @@ pub fn listJson(gpa: std.mem.Allocator, io: std.Io, dir_path: []const u8) ![]u8 
 
     return serde.json.toSlice(gpa, api.Listing{
         .dir = resolved,
-        .parent = std.fs.path.dirname(resolved),
+        .parent = std.Io.Dir.path.dirname(resolved),
         .entries = entries.items,
     });
 }
@@ -76,7 +76,7 @@ fn entryLessThan(_: void, lhs: api.Entry, rhs: api.Entry) bool {
 /// Reads the recipe or panel file at `path`, an absolute path, of at most
 /// `max_file_len` bytes. The caller owns the result.
 pub fn read(gpa: std.mem.Allocator, io: std.Io, path: []const u8) ![]u8 {
-    if (kind(std.fs.path.basename(path)) == null) return error.NotEditable;
+    if (kind(std.Io.Dir.path.basename(path)) == null) return error.NotEditable;
     return std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(max_file_len + 1));
 }
 
@@ -85,9 +85,9 @@ pub fn read(gpa: std.mem.Allocator, io: std.Io, path: []const u8) ![]u8 {
 /// the file's place, so that readers never see half of it. A replaced file
 /// keeps its permissions.
 pub fn write(io: std.Io, path: []const u8, data: []const u8) !void {
-    if (kind(std.fs.path.basename(path)) == null) return error.NotEditable;
-    const dir_path = std.fs.path.dirname(path) orelse return error.IsDir;
-    const name = std.fs.path.basename(path);
+    if (kind(std.Io.Dir.path.basename(path)) == null) return error.NotEditable;
+    const dir_path = std.Io.Dir.path.dirname(path) orelse return error.IsDir;
+    const name = std.Io.Dir.path.basename(path);
     var dir = try std.Io.Dir.openDirAbsolute(io, dir_path, .{});
     defer dir.close(io);
 

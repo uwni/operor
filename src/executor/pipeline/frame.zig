@@ -68,7 +68,7 @@ pub const Frame = struct {
         var fields: std.ArrayList(protocol.api.Frame.Field) = try .initCapacity(allocator, columns.len);
         for (columns, 0..) |name, column| {
             const value = self.getColumn(column) orelse continue;
-            const formatted = try std.fmt.allocPrint(allocator, "{f}", .{value});
+            const formatted = try allocator.print("{f}", .{value});
             fields.appendAssumeCapacity(.{ .name = name, .value = formatted });
         }
         return .{ .fields = fields.items };

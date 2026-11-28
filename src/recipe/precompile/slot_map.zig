@@ -4,7 +4,7 @@ const diagnostic = @import("../../diagnostic.zig");
 const recipe_ir = @import("../compiled.zig");
 const expr = @import("../../expr.zig");
 
-pub const SlotTable = std.StringArrayHashMapUnmanaged(void);
+pub const SlotTable = std.array_hash_map.String(void);
 pub const DiagnosticContext = diagnostic.Context;
 
 pub const ExprSourceKind = enum {
@@ -102,7 +102,7 @@ pub const SlotMap = struct {
                 break :blk .{ .list = .{
                     .len = slice.len,
                     .ctx = @ptrCast(slice.ptr),
-                    .at_fn = constListAt,
+                    .atFn = constListAt,
                 } };
             },
         };

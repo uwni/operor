@@ -43,7 +43,7 @@ pub const LineLevel = enum {
 /// or `""` when `text` has none.
 pub fn leadingTag(text: []const u8) []const u8 {
     if (text.len > 0 and text[0] == '[') {
-        if (std.mem.indexOfScalar(u8, text, ']')) |end| return text[0 .. end + 1];
+        if (std.mem.findScalar(u8, text, ']')) |end| return text[0 .. end + 1];
     }
     if (std.mem.startsWith(u8, text, "error: ")) return "error: ";
     if (std.mem.startsWith(u8, text, "warning: ")) return "warning: ";
@@ -136,7 +136,7 @@ pub const TemplateIterator = struct {
 
 fn parsePlaceholder(raw: []const u8, inner: []const u8) ?Placeholder {
     if (inner.len < 4 or inner[0] != '[') return null;
-    const close = std.mem.indexOfScalarPos(u8, inner, 1, ']') orelse return null;
+    const close = std.mem.findScalarPos(u8, inner, 1, ']') orelse return null;
     const name = inner[1..close];
     if (!isIdentifier(name)) return null;
     const spec = inner[close + 1 ..];
@@ -165,7 +165,7 @@ pub fn validateFormat(fmt: []const u8) ParseError!void {
 pub fn validateTable(comptime table: anytype) void {
     comptime {
         @setEvalBranchQuota(200_000);
-        for (std.meta.fieldNames(@TypeOf(table))) |name| {
+        for (@typeInfo(@TypeOf(table)).@"struct".field_names) |name| {
             const entry: []const u8 = @field(table, name);
             validateFormat(entry) catch |err| @compileError(
                 "invalid placeholder in wording entry '" ++ name ++ "' (" ++ @errorName(err) ++ "): \"" ++ entry ++ "\"",
@@ -184,7 +184,7 @@ pub fn Record(comptime Key: type, comptime Value: type) type {
 
         pub fn fromZon(comptime raw: anytype) @This() {
             var out: std.EnumArray(Key, Value) = undefined;
-            inline for (comptime std.meta.fieldNames(Key)) |name| {
+            inline for (@typeInfo(Key).@"enum".field_names) |name| {
                 out.set(@field(Key, name), @field(raw, name));
             }
             return .{ .values = out };
@@ -196,7 +196,7 @@ pub fn Record(comptime Key: type, comptime Value: type) type {
 
         pub fn zerdeSerialize(self: @This(), serializer: anytype) @TypeOf(serializer.*).Error!void {
             var ss = try serializer.beginStruct();
-            inline for (comptime std.meta.fieldNames(Key)) |name| {
+            inline for (@typeInfo(Key).@"enum".field_names) |name| {
                 try ss.serializeField(name, self.values.get(@field(Key, name)));
             }
             return ss.end();
@@ -216,7 +216,7 @@ pub const StringMap = struct {
     entries: []const Entry,
 
     pub fn fromStruct(comptime raw: anytype) StringMap {
-        const names = comptime std.meta.fieldNames(@TypeOf(raw));
+        const names = @typeInfo(@TypeOf(raw)).@"struct".field_names;
         const items = comptime items: {
             var out: [names.len]Entry = undefined;
             for (names, 0..) |name, i| out[i] = .{ .key = name, .value = @field(raw, name) };
@@ -242,7 +242,7 @@ pub const diagnostic_line_texts: Record(DiagnosticLineKey, []const u8) = .fromZo
 /// Line level of each entry in `src/run_messages.zon`, from `lineLevel`.
 pub const run_levels: Record(RunMessageKey, LineLevel) = blk: {
     var out: std.EnumArray(RunMessageKey, LineLevel) = undefined;
-    for (std.meta.fieldNames(RunMessageKey)) |name| {
+    for (@typeInfo(RunMessageKey).@"enum".field_names) |name| {
         out.set(@field(RunMessageKey, name), lineLevel(@field(run, name)));
     }
     break :blk .{ .values = out };
@@ -251,7 +251,7 @@ pub const run_levels: Record(RunMessageKey, LineLevel) = blk: {
 /// Line level of each diagnostic severity, from `lineLevel` on `diagnostic_line.zon`.
 pub const diagnostic_levels: Record(DiagnosticSeverity, LineLevel) = blk: {
     var out: std.EnumArray(DiagnosticSeverity, LineLevel) = undefined;
-    for (std.meta.fieldNames(DiagnosticSeverity)) |name| {
+    for (@typeInfo(DiagnosticSeverity).@"enum".field_names) |name| {
         out.set(@field(DiagnosticSeverity, name), lineLevel(@field(diagnostic_line, name)));
     }
     break :blk .{ .values = out };

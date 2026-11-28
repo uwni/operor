@@ -104,7 +104,7 @@ fn loadAdapter(conn: *Connection, arena: std.mem.Allocator, params: api.session_
         return error.Diagnosed;
     };
     defer dir.close(io);
-    var diagnostics: event.DiagnosticEvents = .{ .sink = sink, .file_path = try std.fs.path.join(arena, &.{ dir_path, name }) };
+    var diagnostics: event.DiagnosticEvents = .{ .sink = sink, .file_path = try std.Io.Dir.path.join(arena, &.{ dir_path, name }) };
     return adapter_parse.parseAdapterInDir(conn.server.gpa, io, dir, name, diagnostics.reporter().withContext(.{ .adapter_name = name })) catch |err| switch (err) {
         error.AnalysisFail => error.Diagnosed,
         else => |e| e,
@@ -117,7 +117,7 @@ pub fn callSession(conn: *Connection, arena: std.mem.Allocator, params: api.sess
     var log: EventLog = .init(arena, conn.server.io);
     const adapter_path = if (session.adapter) |adapter| adapter.path else "";
     var diagnostics: event.DiagnosticEvents = .{ .sink = log.sink(), .file_path = adapter_path };
-    const reporter = diagnostics.reporter().withContext(.{ .adapter_name = std.fs.path.basename(adapter_path) });
+    const reporter = diagnostics.reporter().withContext(.{ .adapter_name = std.Io.Dir.path.basename(adapter_path) });
     var mismatch: []const u8 = "";
     const value = session.call(arena, params.command, params.args, reporter, &mismatch) catch |err| return .{ .failure = switch (err) {
         error.OutOfMemory, error.Canceled => |e| return e,

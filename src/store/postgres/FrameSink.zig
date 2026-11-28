@@ -321,7 +321,7 @@ fn bindOptionalValue(stmt: *pg.Stmt, arena: std.mem.Allocator, column_type: Colu
                 },
                 .string_list => {
                     const texts = try arena.alloc([]const u8, items.len);
-                    for (items, texts) |item, *t| t.* = try std.fmt.allocPrint(arena, "{f}", .{item});
+                    for (items, texts) |item, *t| t.* = try arena.print("{f}", .{item});
                     try stmt.bind(texts);
                 },
                 else => unreachable,

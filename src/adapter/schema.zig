@@ -168,7 +168,7 @@ fn parseReadType(
     const read = read_value orelse return null;
     return switch (read) {
         .scalar => |name| {
-            if (std.mem.indexOfScalar(u8, name, '{') != null) {
+            if (std.mem.findScalar(u8, name, '{') != null) {
                 return .{ .object = try parseObjectReadTemplate(allocator, name, reporter) };
             }
             return .{ .scalar = try parseEncoding(name, reporter) };

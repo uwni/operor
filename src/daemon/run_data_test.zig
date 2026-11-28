@@ -100,7 +100,7 @@ test "run.data reads persisted CSV rows with pagination, stride, and error handl
     try std.Io.Dir.cwd().deleteFile(std.testing.io, page1.location);
     const missing = (try client.call(arena, .@"run.data", .{ .run = run_id })).failure;
     try std.testing.expectEqual(Code.internal_error, missing.code);
-    try std.testing.expect(std.mem.indexOf(u8, missing.message, "FileNotFound") != null);
+    try std.testing.expect(std.mem.find(u8, missing.message, "FileNotFound") != null);
 }
 
 test "run.data supports dual database+CSV runs and falls back to CSV when store is unconfigured" {
@@ -187,5 +187,5 @@ test "run.data supports dual database+CSV runs and falls back to CSV when store 
 
     const db_err = (try client.call(arena, .@"run.data", .{ .run = run_id, .source = .database })).failure;
     try std.testing.expectEqual(Code.internal_error, db_err.code);
-    try std.testing.expect(std.mem.indexOf(u8, db_err.message, "not configured") != null);
+    try std.testing.expect(std.mem.find(u8, db_err.message, "not configured") != null);
 }

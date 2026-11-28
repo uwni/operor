@@ -136,8 +136,8 @@ const Redirect = struct {
 
     fn write(gpa: std.mem.Allocator, io: std.Io, runtime_dir: []const u8, address: []const u8) !Redirect {
         var name_buffer: [32]u8 = undefined;
-        const name = try std.fmt.bufPrint(&name_buffer, "web-{d}.html", .{operor.daemon.Server.processId()});
-        const path = try std.fs.path.join(gpa, &.{ runtime_dir, name });
+        const name = try std.mem.print(&name_buffer, "web-{d}.html", .{operor.daemon.Server.processId()});
+        const path = try std.Io.Dir.path.join(gpa, &.{ runtime_dir, name });
         errdefer gpa.free(path);
 
         const content = try gpa.print(

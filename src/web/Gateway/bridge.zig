@@ -42,7 +42,7 @@ fn fromBrowser(gateway: *Gateway, socket: *websocket.Socket, stream: std.Io.net.
             return;
         };
         // operord reads one message per line.
-        if (std.mem.indexOfScalar(u8, message.items, '\n') != null) {
+        if (std.mem.findScalar(u8, message.items, '\n') != null) {
             socket.close(.invalid_data, "a message may not contain a line break") catch {};
             return;
         }
@@ -94,17 +94,17 @@ fn toBrowser(gateway: *Gateway, socket: *websocket.Socket, stream: std.Io.net.St
         const line = reader.interface.takeDelimiter('\n') catch |err| switch (err) {
             error.ReadFailed => {
                 if (reader.err.? == error.Canceled) return;
-                const reason = std.fmt.bufPrint(&reason_buffer, "lost the connection to {s}", .{daemon_name}) catch &reason_buffer;
+                const reason = std.mem.print(&reason_buffer, "lost the connection to {s}", .{daemon_name}) catch &reason_buffer;
                 socket.close(.going_away, reason) catch {};
                 return;
             },
             error.StreamTooLong => {
-                const reason = std.fmt.bufPrint(&reason_buffer, "{s} sent a message longer than {Bi}", .{ daemon_name, rpc.max_message_len }) catch &reason_buffer;
+                const reason = std.mem.print(&reason_buffer, "{s} sent a message longer than {Bi}", .{ daemon_name, rpc.max_message_len }) catch &reason_buffer;
                 socket.close(.internal_error, reason) catch {};
                 return;
             },
         } orelse {
-            const reason = std.fmt.bufPrint(&reason_buffer, "{s} closed the connection", .{daemon_name}) catch &reason_buffer;
+            const reason = std.mem.print(&reason_buffer, "{s} closed the connection", .{daemon_name}) catch &reason_buffer;
             socket.close(.going_away, reason) catch {};
             return;
         };

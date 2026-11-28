@@ -35,7 +35,7 @@ pub fn describe(arena: std.mem.Allocator, io: std.Io, adapter_dir: []const u8, s
 
     var adapters: std.ArrayList(api.AdapterInfo) = .empty;
     for (names.items) |name| {
-        var diagnostics: event.DiagnosticEvents = .{ .sink = sink, .file_path = try std.fs.path.join(arena, &.{ adapter_dir, name }) };
+        var diagnostics: event.DiagnosticEvents = .{ .sink = sink, .file_path = try std.Io.Dir.path.join(arena, &.{ adapter_dir, name }) };
         const reporter = diagnostics.reporter().withContext(.{ .adapter_name = name });
         // Allocated in `arena` like the result, which points into it.
         const adapter = parse.parseAdapterInDir(arena, io, dir, name, reporter) catch |err| switch (err) {

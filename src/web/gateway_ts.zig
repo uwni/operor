@@ -69,7 +69,7 @@ fn generate() []const u8 {
 
 fn constStringObject(comptime name: []const u8, comptime values: anytype) []const u8 {
     var out: []const u8 = "export const " ++ name ++ " = {\n";
-    for (std.meta.fieldNames(@TypeOf(values))) |field| {
+    for (@typeInfo(@TypeOf(values)).@"struct".field_names) |field| {
         out = out ++ "  " ++ field ++ ": " ++ ts.stringLiteral(@field(values, field)) ++ ",\n";
     }
     return out ++ "} as const;\n";
@@ -78,7 +78,7 @@ fn constStringObject(comptime name: []const u8, comptime values: anytype) []cons
 fn enumLevelRecord(comptime name: []const u8, comptime key_type: []const u8, comptime record: anytype) []const u8 {
     const Key = @TypeOf(record).ts_record.Key;
     var out: []const u8 = "export const " ++ name ++ ": Record<" ++ key_type ++ ", LineLevel> = {\n";
-    for (std.meta.fieldNames(Key)) |field| {
+    for (@typeInfo(Key).@"enum".field_names) |field| {
         const level = record.get(@field(Key, field));
         out = out ++ "  " ++ field ++ ": " ++ ts.stringLiteral(@tagName(level)) ++ ",\n";
     }

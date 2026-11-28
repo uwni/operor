@@ -120,7 +120,7 @@ test "expr built-in variables" {
     };
     const resolver_v: BuiltinResolver = .{};
 
-    var empty_slots: std.StringArrayHashMapUnmanaged(void) = .empty;
+    var empty_slots: std.array_hash_map.String(void) = .empty;
     defer empty_slots.deinit(std.testing.allocator);
 
     var e1 = try lowerBoundTestExpr(std.testing.allocator, "$ITER", &empty_slots);
@@ -185,7 +185,7 @@ test "expr parse reuse" {
 
     var tc = TestContext{ .vars = &vars };
     defer tc.deinit();
-    var slots: std.StringArrayHashMapUnmanaged(void) = .empty;
+    var slots: std.array_hash_map.String(void) = .empty;
     defer slots.deinit(std.testing.allocator);
     _ = tc.addVar("x");
     try slots.put(std.testing.allocator, "x", {});

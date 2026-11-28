@@ -132,7 +132,7 @@ pub const Socket = struct {
             error.ProtocolError => .{ .protocol_error, "the frames broke the WebSocket protocol" },
             error.UnsupportedData => .{ .unsupported_data, "only text messages are accepted" },
             error.InvalidData => .{ .invalid_data, "a text message must be UTF-8" },
-            error.MessageTooBig => .{ .too_big, std.fmt.bufPrint(&reason_buffer, "a message may have at most {Bi}", .{max_len}) catch unreachable },
+            error.MessageTooBig => .{ .too_big, std.mem.print(&reason_buffer, "a message may have at most {Bi}", .{max_len}) catch unreachable },
             error.OutOfMemory => .{ .internal_error, "out of memory" },
             error.Closed, error.ReadFailed, error.EndOfStream, error.WriteFailed, error.Canceled => return,
         };

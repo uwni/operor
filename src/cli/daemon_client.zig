@@ -179,7 +179,7 @@ fn waitForSocket(ctx: *const Context, location: Location) !std.Io.net.Stream {
         start_timeout_ms / 1000,
         daemon_name,
         log_dir,
-        std.fs.path.sep,
+        std.Io.Dir.path.sep,
         paths.log_name,
     });
 }
@@ -196,7 +196,7 @@ fn launch(ctx: *const Context) !void {
     const io = ctx.io;
     const exe_dir = try std.process.executableDirPathAlloc(io, gpa);
     defer gpa.free(exe_dir);
-    const program = try std.fs.path.join(gpa, &.{ exe_dir, daemon_name ++ comptime builtin.target.exeFileExt() });
+    const program = try std.Io.Dir.path.join(gpa, &.{ exe_dir, daemon_name ++ comptime builtin.target.exeFileExt() });
     defer gpa.free(program);
     var argv_buf: [5][]const u8 = undefined;
     var argc: usize = 0;
@@ -237,7 +237,7 @@ pub fn awaitExit(gpa: std.mem.Allocator, io: std.Io, location: Location) !void {
 /// Waits until the operord that holds the lock in the runtime directory has
 /// exited, at most `timeout`. Fails with `error.Timeout` when it has not.
 fn waitForExit(gpa: std.mem.Allocator, io: std.Io, location: Location, timeout: std.Io.Duration) !void {
-    const lock_path = try std.fs.path.join(gpa, &.{ location.runtime_dir, paths.lock_name });
+    const lock_path = try std.Io.Dir.path.join(gpa, &.{ location.runtime_dir, paths.lock_name });
     defer gpa.free(lock_path);
     const file = std.Io.Dir.cwd().openFile(io, lock_path, .{}) catch |err| switch (err) {
         error.FileNotFound => return,

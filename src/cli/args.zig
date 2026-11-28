@@ -94,7 +94,7 @@ pub const root_params = clap.parseParamsComptime(
 /// The commands, as the help lists them.
 const command_list = list: {
     var list: []const u8 = "";
-    for (std.meta.fieldNames(Command), 0..) |name, i| list = list ++ (if (i > 0) ", " else "") ++ name;
+    for (@typeInfo(Command).@"enum".field_names, 0..) |name, i| list = list ++ (if (i > 0) ", " else "") ++ name;
     break :list list;
 };
 

@@ -50,7 +50,7 @@ pub fn start(self: *TestServer, idle_timeout: ?std.Io.Duration) !void {
     errdefer self.runtime_dir.close(std.testing.io, gpa);
     const state = try self.workspace.realpathAlloc("state");
     defer gpa.free(state);
-    const runs_dir = try std.fs.path.join(gpa, &.{ state, "runs" });
+    const runs_dir = try std.Io.Dir.path.join(gpa, &.{ state, "runs" });
     defer gpa.free(runs_dir);
 
     self.safe_allocator = .init(std.heap.page_allocator, .{ .stack_trace_frames = 0 });

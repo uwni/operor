@@ -33,7 +33,7 @@ test "shared outline fixture matches precompilePreview exactly" {
     var workspace: testing.TestWorkspace = .init(gpa);
     defer workspace.deinit();
     for (fixture.adapters.keys(), fixture.adapters.values()) |name, content| {
-        const rel = try std.fs.path.join(arena, &.{ "adapters", name });
+        const rel = try std.Io.Dir.path.join(arena, &.{ "adapters", name });
         try workspace.writeFile(rel, content);
     }
 

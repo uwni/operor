@@ -35,7 +35,7 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io, settings: protocol.Config.Databa
     });
     errdefer pool.deinit();
 
-    const name = try std.fmt.allocPrint(gpa, "{f}", .{uri.fmt(.{ .scheme = true, .authority = true, .path = true })});
+    const name = try gpa.print("{f}", .{uri.fmt(.{ .scheme = true, .authority = true, .path = true })});
     errdefer gpa.free(name);
     const meta_schema = try gpa.dupe(u8, settings.meta_schema);
     errdefer gpa.free(meta_schema);

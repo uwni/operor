@@ -12,7 +12,7 @@ const schema = @import("schema.zig");
 const PgStore = @import("Store.zig");
 
 const Config = protocol.Config;
-const RunStore = operor.store;
+const RunStore = operor.RunStore;
 
 /// Maximum time a single `readRows` call waits for PostgreSQL.
 pub const read_timeout: std.Io.Duration = .fromSeconds(5);
@@ -24,8 +24,8 @@ pub const TableRef = struct {
 
 /// Parses `<schema>.<table>` into validated PostgreSQL identifiers.
 pub fn parseTableRef(table_ref: []const u8) error{InvalidTableRef}!TableRef {
-    const dot = std.mem.indexOfScalar(u8, table_ref, '.') orelse return error.InvalidTableRef;
-    if (std.mem.indexOfScalarPos(u8, table_ref, dot + 1, '.') != null) return error.InvalidTableRef;
+    const dot = std.mem.findScalar(u8, table_ref, '.') orelse return error.InvalidTableRef;
+    if (std.mem.findScalarPos(u8, table_ref, dot + 1, '.') != null) return error.InvalidTableRef;
     const schema_name = table_ref[0..dot];
     const table_name = table_ref[dot + 1 ..];
     if (!Config.isValidPgIdentifier(schema_name) or !Config.isValidPgIdentifier(table_name)) {

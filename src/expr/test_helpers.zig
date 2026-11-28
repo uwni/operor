@@ -88,7 +88,7 @@ pub const TestContext = struct {
 pub fn testBoundEval(source: []const u8, vars: *const std.StringHashMap([]const u8)) !Value {
     var tc = TestContext{ .vars = vars };
     defer tc.deinit();
-    var slots: std.StringArrayHashMapUnmanaged(void) = .empty;
+    var slots: std.array_hash_map.String(void) = .empty;
     defer slots.deinit(std.testing.allocator);
     var temp_arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer temp_arena.deinit();
@@ -107,7 +107,7 @@ pub fn testBoundEval(source: []const u8, vars: *const std.StringHashMap([]const 
 fn collectAstNames(
     node: *const Ast.Node,
     tc: *TestContext,
-    slots: *std.StringArrayHashMapUnmanaged(void),
+    slots: *std.array_hash_map.String(void),
 ) !void {
     switch (node.data) {
         .load_var => |ref| switch (ref) {
@@ -151,7 +151,7 @@ fn collectAstNames(
 
 fn addAstName(
     tc: *TestContext,
-    slots: *std.StringArrayHashMapUnmanaged(void),
+    slots: *std.array_hash_map.String(void),
     name: []const u8,
 ) !void {
     if (slots.getIndex(name) != null) return;

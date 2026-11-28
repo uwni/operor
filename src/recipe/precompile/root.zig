@@ -215,10 +215,10 @@ fn precompileInternal(
 /// order of the first instrument that uses it.
 fn adapterSources(
     arena: std.mem.Allocator,
-    instruments: *const std.StringArrayHashMapUnmanaged(recipe_ir.PrecompiledInstrument),
+    instruments: *const std.array_hash_map.String(recipe_ir.PrecompiledInstrument),
     loaded_adapters: *const std.StringHashMap(Adapter),
-) !std.StringArrayHashMapUnmanaged([]const u8) {
-    var sources: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+) !std.array_hash_map.String([]const u8) {
+    var sources: std.array_hash_map.String([]const u8) = .empty;
     for (instruments.values()) |instrument| {
         const entry = try sources.getOrPut(arena, instrument.adapter_name);
         if (!entry.found_existing) entry.value_ptr.* = try arena.dupe(u8, loaded_adapters.getPtr(instrument.adapter_name).?.source);
@@ -242,8 +242,8 @@ fn precompileInstruments(
     recipe: *const config.RecipeConfig,
     loaded_adapters: *const std.StringHashMap(Adapter),
     reporter: diagnostic.Reporter,
-) !std.StringArrayHashMapUnmanaged(recipe_ir.PrecompiledInstrument) {
-    var precompiled_instruments: std.StringArrayHashMapUnmanaged(recipe_ir.PrecompiledInstrument) = .empty;
+) !std.array_hash_map.String(recipe_ir.PrecompiledInstrument) {
+    var precompiled_instruments: std.array_hash_map.String(recipe_ir.PrecompiledInstrument) = .empty;
     try precompiled_instruments.ensureTotalCapacity(arena, recipe.instruments.count());
 
     var failed = false;

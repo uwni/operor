@@ -4,10 +4,8 @@
 //! tests run when `OPEROR_TEST_DATABASE_URL` is set in the environment and
 //! create/drop isolated schemas so no tables are left behind.
 const std = @import("std");
-const pg = @import("pg");
 const operor = @import("operor");
 const root = @import("root.zig");
-const schema = @import("schema.zig");
 const Store = @import("Store.zig");
 
 const gpa = std.testing.allocator;
@@ -36,9 +34,9 @@ test "live PostgreSQL dual-schema storage round-trip" {
     var rand_bytes: [4]u8 = undefined;
     io.random(&rand_bytes);
     const suffix = std.fmt.bytesToHex(rand_bytes, .lower);
-    const meta_schema = try std.fmt.allocPrint(gpa, "operor_test_meta_{s}", .{&suffix});
+    const meta_schema = try gpa.print("operor_test_meta_{s}", .{&suffix});
     defer gpa.free(meta_schema);
-    const data_schema = try std.fmt.allocPrint(gpa, "operor_test_runs_{s}", .{&suffix});
+    const data_schema = try gpa.print("operor_test_runs_{s}", .{&suffix});
     defer gpa.free(data_schema);
 
     const pg_store = try Store.create(gpa, io, .{
@@ -142,7 +140,7 @@ test "live PostgreSQL dual-schema storage round-trip" {
 
     // 1. Recipe snapshot deduplicated across both runs.
     const recipe_count = blk: {
-        const q = try std.fmt.allocPrint(arena, "select count(*) from \"{s}\".recipes", .{meta_schema});
+        const q = try arena.print("select count(*) from \"{s}\".recipes", .{meta_schema});
         var res = try conn.query(q, .{});
         defer res.deinit();
         const n = try (try res.next()).?.get(i64, 0);
@@ -153,8 +151,7 @@ test "live PostgreSQL dual-schema storage round-trip" {
 
     // 2. Both runs recorded as finished with owner and note.
     const finished_runs = blk: {
-        const q = try std.fmt.allocPrint(
-            arena,
+        const q = try arena.print(
             "select count(*) from \"{s}\".runs where status = 'finished' and owner = 'alice' and note = 'live pg check' and finished_at is not null",
             .{meta_schema},
         );
@@ -167,8 +164,7 @@ test "live PostgreSQL dual-schema storage round-trip" {
     try std.testing.expectEqual(@as(i64, 2), finished_runs);
 
     // 3. Dedicated unquoted table holds 3 typed rows with no run_id column.
-    const q = try std.fmt.allocPrint(
-        arena,
+    const q = try arena.print(
         "select seq, x, y, ok, label, idx, recorded_at from {s}.phase_power_20261127_032055_001_aaaa order by seq",
         .{data_schema},
     );
@@ -187,9 +183,9 @@ test "live PostgreSQL dual-schema storage round-trip" {
     try std.testing.expectEqual(@as(i64, 4), seq);
 
     // 4. RunStore.readRows reads back columns and strided rows as text.
-    var read_problem: operor.store.ReadProblem = .{};
+    var read_problem: operor.RunStore.ReadProblem = .{};
     const page = try run_store.readRows(arena, &.{
-        .table_name = try std.fmt.allocPrint(arena, "{s}.phase_power_20261127_032055_001_aaaa", .{data_schema}),
+        .table_name = try arena.print("{s}.phase_power_20261127_032055_001_aaaa", .{data_schema}),
         .offset = 0,
         .limit = 10,
         .stride = 2,

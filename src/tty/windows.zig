@@ -8,6 +8,7 @@ const ENABLE_PROCESSED_INPUT: u32 = 0x0001;
 const ENABLE_VIRTUAL_TERMINAL_INPUT: u32 = 0x0200;
 const KEY_EVENT: u16 = 0x0001;
 
+// zlinter-disable declaration_naming field_naming - Win32 ABI types follow Microsoft naming
 const KEY_EVENT_RECORD = extern struct {
     bKeyDown: i32,
     wRepeatCount: u16,
@@ -22,6 +23,7 @@ const INPUT_RECORD = extern struct {
     _padding: u16 = 0,
     Event: extern union { KeyEvent: KEY_EVENT_RECORD },
 };
+// zlinter-enable declaration_naming field_naming
 
 extern "kernel32" fn GetConsoleMode(hConsoleHandle: std.os.windows.HANDLE, lpMode: *u32) callconv(.winapi) i32;
 extern "kernel32" fn SetConsoleMode(hConsoleHandle: std.os.windows.HANDLE, dwMode: u32) callconv(.winapi) i32;

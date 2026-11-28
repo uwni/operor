@@ -22,7 +22,7 @@ const loader = @import("loader.zig");
 /// The functions, for code that does not load a library.
 pub const vtable: loader.Vtable = functions: {
     var table: loader.Vtable = undefined;
-    for (std.meta.fieldNames(loader.Vtable)) |name| @field(table, name) = &@field(@This(), name);
+    for (@typeInfo(loader.Vtable).@"struct".field_names) |name| @field(table, name) = &@field(@This(), name);
     break :functions table;
 };
 
@@ -36,9 +36,9 @@ const gpa = std.heap.smp_allocator;
 
 /// Guards everything below: clients call VISA from several threads.
 var mutex: std.atomic.Mutex = .unlocked;
-var handles: std.AutoArrayHashMapUnmanaged(c.ViObject, Handle) = .empty;
+var handles: std.array_hash_map.Auto(c.ViObject, Handle) = .empty;
 /// By upper-case resource name.
-var instruments: std.StringArrayHashMapUnmanaged(Instrument) = .empty;
+var instruments: std.array_hash_map.String(Instrument) = .empty;
 var next_handle: c.ViObject = 1;
 var noise: std.Random.DefaultPrng = .init(1);
 
@@ -68,7 +68,7 @@ const Session = struct {
 
 const Instrument = struct {
     /// Values by upper-case header. Owned.
-    settings: std.StringArrayHashMapUnmanaged([]u8) = .empty,
+    settings: std.array_hash_map.String([]u8) = .empty,
     locked: bool = false,
 };
 
@@ -223,7 +223,7 @@ pub fn viWrite(vi: c.ViSession, buf: c.ViConstBuf, count: c.ViUInt32, written: c
 
 fn execute(instrument: *Instrument, reply: *std.ArrayList(u8), command: []const u8) !void {
     if (command.len == 0) return;
-    const end = std.mem.indexOfAny(u8, command, " \t") orelse command.len;
+    const end = std.mem.findAny(u8, command, " \t") orelse command.len;
     var buffer: [64]u8 = undefined;
     if (end > buffer.len) return;
     const header = std.mem.trimStart(u8, std.ascii.upperString(&buffer, command[0..end]), ":");

@@ -31,7 +31,7 @@ activity: *Activity,
 /// Optional storage backend used to mark interrupted runs failed on startup.
 store: ?RunStore = null,
 mutex: std.Io.Mutex = .init,
-records: std.StringArrayHashMapUnmanaged(*Record) = .empty,
+records: std.array_hash_map.String(*Record) = .empty,
 /// Tasks that wait for runs to end and record how they ended.
 watchers: std.Io.Group = .init,
 /// Guards `followers` and what they have not taken yet.
@@ -45,7 +45,7 @@ followers: std.ArrayList(*Follower) = .empty,
 /// changed state or were removed since it last looked.
 pub const Follower = struct {
     /// IDs of the runs that changed since `nextChanges`. Owned.
-    changed: std.StringArrayHashMapUnmanaged(void) = .empty,
+    changed: std.array_hash_map.String(void) = .empty,
 
     fn note(follower: *Follower, gpa: std.mem.Allocator, id: []const u8) !void {
         if (follower.changed.contains(id)) return;
@@ -57,7 +57,7 @@ pub const Follower = struct {
 
 /// The IDs of runs that changed, from `nextChanges`.
 pub const Changes = struct {
-    ids: std.StringArrayHashMapUnmanaged(void),
+    ids: std.array_hash_map.String(void),
 
     pub fn deinit(changes: *Changes, gpa: std.mem.Allocator) void {
         for (changes.ids.keys()) |id| gpa.free(id);
@@ -373,14 +373,14 @@ fn loadRecord(runs: *Runs, name: []const u8) !void {
     errdefer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const json = runs.dir.readFileAlloc(io, try std.fs.path.join(arena, &.{ name, Record.file_name }), arena, .limited(protocol.rpc.max_message_len)) catch |err| switch (err) {
+    const json = runs.dir.readFileAlloc(io, try std.Io.Dir.path.join(arena, &.{ name, Record.file_name }), arena, .limited(protocol.rpc.max_message_len)) catch |err| switch (err) {
         error.FileNotFound => return error.NotStarted,
         else => |e| return e,
     };
     var result = try serde.json.fromSliceWithMap(api.run_get.Result, arena, json, stored.map);
     if (!std.mem.eql(u8, result.run.id, name)) return error.WrongRunId;
     const stopped_at: ?i64 = if (result.run.status.isFinal()) null else stopped_at: {
-        const events = try runs.dir.statFile(io, try std.fs.path.join(arena, &.{ name, EventLog.file_name }), .{});
+        const events = try runs.dir.statFile(io, try std.Io.Dir.path.join(arena, &.{ name, EventLog.file_name }), .{});
         break :stopped_at events.mtime.toMilliseconds();
     };
 

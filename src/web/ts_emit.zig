@@ -102,7 +102,7 @@ pub fn Emitter(comptime renames: anytype) type {
                 else => return false,
             }
             const name = @typeName(T);
-            return std.mem.indexOf(u8, name, "__") == null and std.mem.indexOfScalar(u8, name, '(') == null;
+            return std.mem.find(u8, name, "__") == null and std.mem.findScalar(u8, name, '(') == null;
         }
 
         /// The name of a named type: its Zig name without the file, the parts in
@@ -209,13 +209,13 @@ fn pascalCase(comptime snake: []const u8) []const u8 {
 }
 
 fn arrayOf(comptime element: []const u8) []const u8 {
-    if (std.mem.indexOfAny(u8, element, " |&") != null) return "(" ++ element ++ ")[]";
+    if (std.mem.findAny(u8, element, " |&") != null) return "(" ++ element ++ ")[]";
     return element ++ "[]";
 }
 
 fn enumNames(comptime T: type) []const u8 {
     var out: []const u8 = "";
-    for (std.meta.fieldNames(T), 0..) |name, i| {
+    for (@typeInfo(T).@"enum".field_names, 0..) |name, i| {
         out = out ++ (if (i > 0) " | " else "") ++ "\"" ++ name ++ "\"";
     }
     return out;

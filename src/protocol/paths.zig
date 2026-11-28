@@ -57,7 +57,7 @@ pub fn runtimeDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.
     const folder: known_folders.KnownFolder = if (builtin.os.tag == .windows) .local_configuration else .runtime;
     if (try known_folders.getPath(io, allocator, environ, folder)) |base| {
         defer allocator.free(base);
-        return std.fs.path.join(allocator, &.{ base, "operor" });
+        return std.Io.Dir.path.join(allocator, &.{ base, "operor" });
     }
     if (builtin.os.tag == .windows) return error.RuntimeDirUnavailable;
     const uid = if (builtin.os.tag == .linux) std.os.linux.getuid() else std.c.getuid();
@@ -82,8 +82,8 @@ pub fn logDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.proc
 /// `$XDG_STATE_HOME` (`~/.local/state` by default) on Linux, and in
 /// `%LOCALAPPDATA%` on Windows. Caller owns the result.
 pub fn runsDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.process.Environ.Map, config: *const Config) ![]u8 {
-    if (try override(environ, state_dir_env)) |dir| return std.fs.path.join(allocator, &.{ dir, "runs" });
-    if (config.state_dir) |dir| return std.fs.path.join(allocator, &.{ dir, "runs" });
+    if (try override(environ, state_dir_env)) |dir| return std.Io.Dir.path.join(allocator, &.{ dir, "runs" });
+    if (config.state_dir) |dir| return std.Io.Dir.path.join(allocator, &.{ dir, "runs" });
     // Run records are history, which XDG puts into the state directory;
     // known-folders calls it `logs`.
     const folder: known_folders.KnownFolder = switch (builtin.os.tag) {
@@ -91,7 +91,7 @@ pub fn runsDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.pro
         .macos => .data,
         else => .logs,
     };
-    return platformDir(io, allocator, environ, folder, "operor" ++ std.fs.path.sep_str ++ "runs");
+    return platformDir(io, allocator, environ, folder, "operor" ++ std.Io.Dir.path.sep_str ++ "runs");
 }
 
 /// The directory the environment variable `name` names, if it is set. It
@@ -100,7 +100,7 @@ pub fn runsDir(io: std.Io, allocator: std.mem.Allocator, environ: *const std.pro
 fn override(environ: *const std.process.Environ.Map, name: []const u8) error{RelativePath}!?[]const u8 {
     const dir = environ.get(name) orelse return null;
     if (dir.len == 0) return null;
-    if (!std.fs.path.isAbsolute(dir)) return error.RelativePath;
+    if (!std.Io.Dir.path.isAbsolute(dir)) return error.RelativePath;
     return dir;
 }
 
@@ -113,13 +113,13 @@ fn platformDir(
 ) ![]u8 {
     const base = try known_folders.getPath(io, allocator, environ, folder) orelse return error.StateDirUnavailable;
     defer allocator.free(base);
-    return std.fs.path.join(allocator, &.{ base, sub_path });
+    return std.Io.Dir.path.join(allocator, &.{ base, sub_path });
 }
 
 /// Returns the path of operord's socket in `runtime_dir`. Fails with
 /// `error.NameTooLong` when it does not fit in a socket address.
 pub fn socketPath(allocator: std.mem.Allocator, runtime_dir: []const u8) ![]u8 {
-    const path = try std.fs.path.join(allocator, &.{ runtime_dir, socket_name });
+    const path = try std.Io.Dir.path.join(allocator, &.{ runtime_dir, socket_name });
     if (path.len > max_socket_path_len) {
         allocator.free(path);
         return error.NameTooLong;
@@ -154,7 +154,7 @@ test "the environment overrides where the log and the run records go" {
     try std.testing.expectEqualStrings("/cfg/state", cfg_log);
     const cfg_runs = try runsDir(std.testing.io, gpa, &environ, &config);
     defer gpa.free(cfg_runs);
-    try std.testing.expectEqualStrings("/cfg/state" ++ std.fs.path.sep_str ++ "runs", cfg_runs);
+    try std.testing.expectEqualStrings("/cfg/state" ++ std.Io.Dir.path.sep_str ++ "runs", cfg_runs);
 
     try environ.put(state_dir_env, "/var/operor-test");
 
@@ -163,7 +163,7 @@ test "the environment overrides where the log and the run records go" {
     try std.testing.expectEqualStrings("/var/operor-test", log_dir);
     const runs_dir = try runsDir(std.testing.io, gpa, &environ, &config);
     defer gpa.free(runs_dir);
-    try std.testing.expectEqualStrings("/var/operor-test" ++ std.fs.path.sep_str ++ "runs", runs_dir);
+    try std.testing.expectEqualStrings("/var/operor-test" ++ std.Io.Dir.path.sep_str ++ "runs", runs_dir);
 }
 
 test "directories in the environment must be absolute" {
@@ -185,5 +185,5 @@ test "socket paths that do not fit in a socket address are rejected" {
 
     const path = try socketPath(gpa, "/run/operor");
     defer gpa.free(path);
-    try std.testing.expectEqualStrings("/run/operor" ++ std.fs.path.sep_str ++ socket_name, path);
+    try std.testing.expectEqualStrings("/run/operor" ++ std.Io.Dir.path.sep_str ++ socket_name, path);
 }

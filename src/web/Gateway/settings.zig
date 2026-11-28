@@ -68,7 +68,7 @@ pub fn handle(
         writeAtomic(gateway.io, path, toml_text) catch |err| switch (err) {
             error.AccessDenied, error.PermissionDenied => return respondText(arena, request, .forbidden, "permission denied writing settings file"),
             else => {
-                const msg = try std.fmt.allocPrint(arena, "could not write settings file: {t}", .{err});
+                const msg = try arena.print("could not write settings file: {t}", .{err});
                 return respondText(arena, request, .internal_server_error, msg);
             },
         };
@@ -234,8 +234,8 @@ fn writeKvString(w: *std.Io.Writer, key: []const u8, value: []const u8) !void {
 }
 
 fn writeAtomic(io: std.Io, path: []const u8, data: []const u8) !void {
-    const dir_path = std.fs.path.dirname(path) orelse return error.IsDir;
-    const name = std.fs.path.basename(path);
+    const dir_path = std.Io.Dir.path.dirname(path) orelse return error.IsDir;
+    const name = std.Io.Dir.path.basename(path);
     try std.Io.Dir.cwd().createDirPath(io, dir_path);
     var dir = try std.Io.Dir.openDirAbsolute(io, dir_path, .{});
     defer dir.close(io);
@@ -264,7 +264,7 @@ fn respondJson(request: *std.http.Server.Request, json: []const u8) !bool {
 }
 
 fn respondText(arena: std.mem.Allocator, request: *std.http.Server.Request, status: std.http.Status, text: []const u8) !bool {
-    const body = try std.fmt.allocPrint(arena, "{s}\n", .{text});
+    const body = try arena.print("{s}\n", .{text});
     try request.respond(body, .{
         .status = status,
         .keep_alive = false,

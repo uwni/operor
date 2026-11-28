@@ -249,7 +249,13 @@ fn readCodepoint(reader: *std.Io.Reader, first: u8) std.Io.Reader.Error!Event {
     var bytes: [4]u8 = undefined;
     bytes[0] = first;
     for (bytes[1..len]) |*byte| byte.* = try takeKeyByte(reader) orelse return .none;
-    const codepoint = std.unicode.utf8Decode(bytes[0..len]) catch return .none;
+    const codepoint: u21 = switch (len) {
+        1 => bytes[0],
+        2 => std.unicode.utf8Decode2(bytes[0..2].*) catch return .none,
+        3 => std.unicode.utf8Decode3(bytes[0..3].*) catch return .none,
+        4 => std.unicode.utf8Decode4(bytes[0..4].*) catch return .none,
+        else => return .none,
+    };
     return .{ .key = .{ .code = .{ .char = codepoint } } };
 }
 

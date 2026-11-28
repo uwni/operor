@@ -233,7 +233,7 @@ test "a client describes the adapters and checks a recipe it has not saved" {
         \\      - sleep_ms: 1
     ;
     const preview = (try client.call(arena, .@"recipe.preview", .{ .adapter_dir = adapters, .recipe = recipe, .source = edited })).result;
-    try std.testing.expect(std.mem.indexOf(u8, preview.text, "Instruments: 0") != null);
+    try std.testing.expect(std.mem.find(u8, preview.text, "Instruments: 0") != null);
     try std.testing.expectEqual(@as(usize, 1), preview.outline.tasks.len);
     try std.testing.expect(preview.outline.tasks[0].iter);
     try std.testing.expect(!preview.outline.allows_nested_parallel);

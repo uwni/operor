@@ -113,8 +113,8 @@ pub fn init(gateway: *Gateway, gpa: std.mem.Allocator, io: std.Io, options: Opti
     };
     const port_number = gateway.port();
     gateway.hosts = .{
-        std.fmt.bufPrint(&gateway.hosts_buffer[0], "127.0.0.1:{d}", .{port_number}) catch unreachable,
-        std.fmt.bufPrint(&gateway.hosts_buffer[1], "localhost:{d}", .{port_number}) catch unreachable,
+        std.mem.print(&gateway.hosts_buffer[0], "127.0.0.1:{d}", .{port_number}) catch unreachable,
+        std.mem.print(&gateway.hosts_buffer[1], "localhost:{d}", .{port_number}) catch unreachable,
     };
 }
 
@@ -196,7 +196,7 @@ fn handle(gateway: *Gateway, request: *std.http.Server.Request) !bool {
     }
 
     const target = request.head.target;
-    const path = target[0 .. std.mem.indexOfScalar(u8, target, '?') orelse target.len];
+    const path = target[0 .. std.mem.findScalar(u8, target, '?') orelse target.len];
     const query = target[path.len..];
     if (std.mem.eql(u8, path, api.paths.rpc)) return gateway.openWebSocket(request, host, query, .rpc);
     if (std.mem.eql(u8, path, api.paths.repl)) return gateway.openWebSocket(request, host, query, .repl);
@@ -297,7 +297,7 @@ fn respondFileError(request: *std.http.Server.Request, err: anyerror) !bool {
 fn absolutePathParam(arena: std.mem.Allocator, query: []const u8, name: []const u8) !?[]const u8 {
     const value = auth.queryParam(query, name) orelse return null;
     const decoded = std.Uri.percentDecodeInPlace(try arena.dupe(u8, value));
-    return if (std.fs.path.isAbsolute(decoded)) decoded else null;
+    return if (std.Io.Dir.path.isAbsolute(decoded)) decoded else null;
 }
 
 fn isRead(method: std.http.Method) bool {
@@ -344,7 +344,7 @@ fn openWebSocket(gateway: *Gateway, request: *std.http.Server.Request, host: []c
     var socket: websocket.Socket = .{ .ws = ws, .io = gateway.io };
     const stream = gateway.options.operord.connect() catch |err| {
         var reason_buffer: [123]u8 = undefined;
-        const reason = std.fmt.bufPrint(&reason_buffer, "cannot connect to {s}: {t}", .{ gateway.options.daemon_exe_name, err }) catch &reason_buffer;
+        const reason = std.mem.print(&reason_buffer, "cannot connect to {s}: {t}", .{ gateway.options.daemon_exe_name, err }) catch &reason_buffer;
         socket.close(.internal_error, reason) catch {};
         return false;
     };
@@ -388,7 +388,7 @@ fn respondMethodNotAllowed(request: *std.http.Server.Request, allow: []const u8)
 
 fn respondText(request: *std.http.Server.Request, status: std.http.Status, text: []const u8) !bool {
     var body_buffer: [256]u8 = undefined;
-    const body = std.fmt.bufPrint(&body_buffer, "{s}\n", .{text}) catch text;
+    const body = std.mem.print(&body_buffer, "{s}\n", .{text}) catch text;
     try request.respond(body, .{
         .status = status,
         .keep_alive = false,
@@ -401,10 +401,10 @@ fn respondText(request: *std.http.Server.Request, status: std.http.Status, text:
 /// Styles may be inline because components set them on elements.
 fn contentSecurityPolicy(buffer: []u8, host: []const u8, allow_wss: bool) []const u8 {
     if (allow_wss) {
-        return std.fmt.bufPrint(buffer, "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " ++
+        return std.mem.print(buffer, "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " ++
             "img-src 'self' data:; connect-src 'self' ws://{s} wss://{s}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", .{ host, host }) catch unreachable;
     }
-    return std.fmt.bufPrint(buffer, "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " ++
+    return std.mem.print(buffer, "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " ++
         "img-src 'self' data:; connect-src 'self' ws://{s}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", .{host}) catch unreachable;
 }
 

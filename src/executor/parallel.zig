@@ -211,7 +211,7 @@ pub fn executeParallel(
                 handler_contexts[i] = .{
                     .event = &wake_event,
                     .io = ctx.io,
-                    .slot = states[i].completion orelse unreachable,
+                    .slot = states[i].completion.?,
                     .session_handle = instr.instrument,
                     .vtable = instr.vtable,
                 };
@@ -229,7 +229,7 @@ pub fn executeParallel(
         if (!states[i].guard_passed) continue;
         switch (s.action) {
             .instrument_call => |*ic| {
-                const instr = &(instruments[ic.instrument_idx].handle orelse unreachable);
+                const instr = &instruments[ic.instrument_idx].handle.?;
                 var render_stack_buf: [step_mod.command_stack_bytes]u8 = undefined;
                 var rendered = try step_mod.renderInstrumentCall(allocator, ic, ctx, scratch, render_stack_buf[0..], float_precision);
                 defer rendered.deinit(allocator);
@@ -237,7 +237,7 @@ pub fn executeParallel(
                     rendered.owned = null;
                     break :blk owned;
                 } else try allocator.dupe(u8, rendered.bytes);
-                (states[i].completion orelse unreachable).prepare();
+                states[i].completion.?.prepare();
                 states[i].job_id = try instr.writeAsync(states[i].rendered_command.?);
                 states[i].phase = .write_waiting;
             },
@@ -272,7 +272,7 @@ fn computeWaitPlan(
             .sleep_waiting => plan.observeRemaining(remainingNs(st.wait_start_ns, now_ns, st.step.action.sleep.duration_ms)),
             .query_delay_waiting => {
                 const ic = &st.step.action.instrument_call;
-                const instr = &(instruments[ic.instrument_idx].handle orelse unreachable);
+                const instr = &instruments[ic.instrument_idx].handle.?;
                 plan.observeRemaining(remainingNs(st.wait_start_ns, now_ns, instr.options.query_delay_ms));
             },
             else => {},
@@ -311,7 +311,7 @@ fn advanceState(
     switch (st.phase) {
         .write_waiting => {
             const ic = &st.step.action.instrument_call;
-            const instr = &(instruments[ic.instrument_idx].handle orelse unreachable);
+            const instr = &instruments[ic.instrument_idx].handle.?;
             const completion = (st.completion orelse return error.UnexpectedAsyncCompletion).take() orelse return;
             st.job_id = null;
             try visa.checkStatus(completion.io_status);
@@ -334,7 +334,7 @@ fn advanceState(
         },
         .query_delay_waiting => {
             const ic = &st.step.action.instrument_call;
-            const instr = &(instruments[ic.instrument_idx].handle orelse unreachable);
+            const instr = &instruments[ic.instrument_idx].handle.?;
             const now_ns = std.Io.Timestamp.now(ctx.io, .awake).toNanoseconds();
             if (remainingNs(st.wait_start_ns, now_ns, instr.options.query_delay_ms) <= 0) {
                 try startRead(st, allocator, instr);
@@ -342,7 +342,7 @@ fn advanceState(
         },
         .read_waiting => {
             const ic = &st.step.action.instrument_call;
-            const instr = &(instruments[ic.instrument_idx].handle orelse unreachable);
+            const instr = &instruments[ic.instrument_idx].handle.?;
             const completion = (st.completion orelse return error.UnexpectedAsyncCompletion).take() orelse return;
             st.job_id = null;
             const has_more = switch (completion.io_status) {

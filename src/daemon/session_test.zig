@@ -209,7 +209,7 @@ test "a session opened with an adapter calls the adapter's commands" {
     _ = (try client.call(arena, .@"session.write", .{ .session = session, .data = .{ .text = "VOLT high" } })).result;
     const mismatch = (try client.call(arena, .@"session.call", .{ .session = session, .command = "get_voltage" })).failure;
     try std.testing.expectEqual(Code.response_mismatch, mismatch.code);
-    try std.testing.expect(std.mem.indexOf(u8, mismatch.message, "\"high\"") != null);
+    try std.testing.expect(std.mem.find(u8, mismatch.message, "\"high\"") != null);
 
     // The session holds the instrument; a session without an adapter has no commands.
     var other = try t.connect();
@@ -284,5 +284,5 @@ test "sessions apply serial settings on ASRL resources and reject them on non-se
         .settings = .{ .baud_rate = 115200 },
     })).failure;
     try std.testing.expectEqual(Code.instrument_error, rejected.code);
-    try std.testing.expect(std.mem.indexOf(u8, rejected.message, "ASRL") != null);
+    try std.testing.expect(std.mem.find(u8, rejected.message, "ASRL") != null);
 }

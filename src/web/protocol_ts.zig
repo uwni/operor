@@ -34,8 +34,8 @@ const emit = ts.Emitter(renames);
 
 fn generate() []const u8 {
     @setEvalBranchQuota(10_000_000);
-    const methods = std.meta.fieldNames(api.Method);
-    const notifications = std.meta.fieldNames(api.Notification);
+    const methods = @typeInfo(api.Method).@"enum".field_names;
+    const notifications = @typeInfo(api.Notification).@"union".field_names;
 
     var named: []const type = &.{};
     named = emit.collect(named, rpc.Error(api.ErrorData));
@@ -70,7 +70,7 @@ fn generate() []const u8 {
 fn finalStatuses() []const u8 {
     const Status = protocol.event.Status;
     var out: []const u8 = "";
-    for (std.meta.fieldNames(Status)) |name| {
+    for (@typeInfo(Status).@"enum".field_names) |name| {
         if (!@field(Status, name).isFinal()) continue;
         out = out ++ (if (out.len > 0) ", " else "") ++ "\"" ++ name ++ "\"";
     }

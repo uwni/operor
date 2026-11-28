@@ -69,7 +69,7 @@ const Location = struct {
     fn init(allocator: std.mem.Allocator, dir: std.Io.Dir, run_id: []const u8) !Location {
         const id = try allocator.dupe(u8, run_id);
         errdefer allocator.free(id);
-        return .{ .dir = dir, .run_id = id, .sub_path = try std.fs.path.join(allocator, &.{ run_id, file_name }) };
+        return .{ .dir = dir, .run_id = id, .sub_path = try std.Io.Dir.path.join(allocator, &.{ run_id, file_name }) };
     }
 
     fn deinit(location: Location, allocator: std.mem.Allocator) void {
