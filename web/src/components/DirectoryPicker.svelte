@@ -23,13 +23,11 @@
     onselect,
     compact = false,
     title = "Choose adapter directory",
-    description = "Click a folder to select it, use the arrow to preview its contents, or double-click to enter it.",
   }: {
     value: string;
     onselect: (dir: string) => void;
     compact?: boolean;
     title?: string;
-    description?: string;
   } = $props();
 
   let open = $state(false);
@@ -135,7 +133,9 @@
   <Dialog.Content class="sm:max-w-lg">
     <Dialog.Header>
       <Dialog.Title>{title}</Dialog.Title>
-      <Dialog.Description>{description}</Dialog.Description>
+      <Dialog.Description>
+        Click a folder to select it, use the arrow to preview its contents, or double-click to enter it.
+      </Dialog.Description>
     </Dialog.Header>
 
     <div class="flex min-w-0 flex-col gap-3">

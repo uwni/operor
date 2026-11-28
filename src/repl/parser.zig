@@ -48,7 +48,6 @@ pub fn parseCommand(line: []const u8) ParseError!Command {
     const first_token = line[0..verb_end];
     const rest = std.mem.trimStart(u8, line[verb_end..], whitespace);
 
-    // Check for name.verb pattern.
     if (std.mem.findScalar(u8, first_token, '.')) |dot| {
         const name = first_token[0..dot];
         const verb = first_token[dot + 1 ..];

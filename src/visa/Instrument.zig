@@ -112,11 +112,6 @@ pub fn queryToOwned(self: *Instrument, allocator: std.mem.Allocator, command: []
     return self.readToOwned(allocator);
 }
 
-// ---------------------------------------------------------------------------
-// Async I/O convenience APIs used by the parallel executor's handler loop.
-// These are semantic helpers layered on top of the raw wrapper methods below.
-// ---------------------------------------------------------------------------
-
 /// Enables VI_EVENT_IO_COMPLETION handler invocation on this session.
 /// Must be called before `installHandler` for handlers to fire.
 pub fn enableHandlerEvents(self: *const Instrument) bindings.Error!void {
@@ -208,11 +203,6 @@ fn setSerialAttribute(self: *const Instrument, attr: c.ViAttr, value: ViAttrStat
     };
 }
 
-// ---------------------------------------------------------------------------
-// VISA vtable wrappers — Zig-style 1:1 wrappers for each C function.
-// All ViStatus return values are converted to Zig errors.
-// ---------------------------------------------------------------------------
-
 /// Closes a VISA object handle (instrument session or event).
 pub fn close(self: *const Instrument, obj: c.ViObject) bindings.Error!void {
     try bindings.checkStatus(self.vtable.viClose(obj));
@@ -256,13 +246,11 @@ pub fn readAsync(self: *const Instrument, buf: []u8) bindings.Error!bindings.ViJ
     return job_id;
 }
 
-/// Enables event notification for the given event type and mechanism.
-pub fn enableEvent(self: *const Instrument, event_type: bindings.ViEventType, mechanism: c.ViUInt16) bindings.Error!void {
+fn enableEvent(self: *const Instrument, event_type: bindings.ViEventType, mechanism: c.ViUInt16) bindings.Error!void {
     try bindings.checkStatus(self.vtable.viEnableEvent(self.instrument, event_type, mechanism, c.VI_NULL));
 }
 
-/// Disables event notification for the given event type and mechanism.
-pub fn disableEvent(self: *const Instrument, event_type: bindings.ViEventType, mechanism: c.ViUInt16) bindings.Error!void {
+fn disableEvent(self: *const Instrument, event_type: bindings.ViEventType, mechanism: c.ViUInt16) bindings.Error!void {
     try bindings.checkStatus(self.vtable.viDisableEvent(self.instrument, event_type, mechanism));
 }
 

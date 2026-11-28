@@ -1,6 +1,6 @@
 import type { SettingsConfig, SettingsRole } from "./gateway";
 
-export interface WebUserDraft {
+interface WebUserDraft {
   id: number;
   user: string;
   token: string;

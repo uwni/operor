@@ -86,6 +86,16 @@ pub const ReadRequest = struct {
     max_bytes: usize = 512 * 1024,
 };
 
+/// Approximate JSON payload byte cost of one row of text/null cells, used by
+/// CSV and database `run.data` readers to enforce `ReadRequest.max_bytes`.
+pub fn estimateRowBytes(cells: []const ?[]const u8) usize {
+    var total: usize = 4;
+    for (cells) |cell| {
+        total += if (cell) |text| text.len + 4 else 5;
+    }
+    return total;
+}
+
 /// A bounded page or strided sample of persisted rows. All slices live in the
 /// arena passed to the reader.
 pub const DataPage = struct {

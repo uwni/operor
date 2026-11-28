@@ -12,7 +12,7 @@
   import * as InputGroup from "$lib/components/ui/input-group";
   import * as ToggleGroup from "$lib/components/ui/toggle-group";
   import { cn } from "$lib/utils";
-  import type { LogLine } from "../lib/events";
+  import { isIssueLine, type LogLine } from "../lib/events";
 
   type LevelFilter = "all" | "issues" | "dry_run";
 
@@ -23,13 +23,13 @@
   let container = $state<HTMLPreElement | null>(null);
   let pinned = $state(true);
 
-  const issueCount = $derived(lines.filter((line) => line.level === "warning" || line.level === "error").length);
+  const issueCount = $derived(lines.filter(isIssueLine).length);
   const dryCount = $derived(lines.filter((line) => line.level === "dry_run").length);
 
   const filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
     return lines.filter((line) => {
-      if (level === "issues" && line.level !== "warning" && line.level !== "error") return false;
+      if (level === "issues" && !isIssueLine(line)) return false;
       if (level === "dry_run" && line.level !== "dry_run") return false;
       if (q !== "" && !line.text.toLowerCase().includes(q)) return false;
       return true;

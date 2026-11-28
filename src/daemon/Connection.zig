@@ -21,7 +21,6 @@ const api = protocol.api;
 const Config = protocol.Config;
 const rpc = protocol.rpc;
 pub const Failure = rpc.Error(api.ErrorData);
-pub const canManageRun = runs_mod.canManageRun;
 
 const read_buffer_len = rpc.max_message_len + 1;
 const write_buffer_len = 4096;
@@ -37,7 +36,7 @@ client: ?[]u8 = null,
 peer: peer_user.Peer = .{},
 /// Authenticated username for this connection (delegated via `hello` or OS peer). Owned.
 owner: ?[]u8 = null,
-/// Access role for ownership checks (`run.cancel`, `run.remove`).
+/// Access role for ownership checks (`run.cancel`, `run.archive`, `run.remove`).
 role: Config.Role = .user,
 /// Only the connection's own task touches this list.
 subscriptions: std.ArrayList(*subscriptions_mod.Subscription) = .empty,

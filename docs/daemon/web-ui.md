@@ -13,12 +13,13 @@
 
 代价是本机也要鉴权（8.3.2），浏览器拿不到文件路径、也不能读写文件（8.3.4），前端是一个要用 Node 构建的 Svelte 项目（8.3.8）。
 
-页面有四部分：
+页面有五部分：
 
 - **流程图**（8.3.5）：用节点和连线编辑 recipe，可以代替手写 YAML。命令节点由 adapter 声明的命令生成。
 - **仪器面板**（8.3.6）：单独控制一台仪器。控件和读数由 adapter 的命令生成，读数可以选指针、数字等样式。
 - **REPL**（8.3.6）：`operor repl`，在页面上的终端里。
-- **运行**（8.3.7）：运行列表和运行详情（事件、实时值、曲线），流程图提交的运行也在这里看。
+- **运行**（8.3.7）：运行列表（含归档标签）和运行详情（事件、实时值、历史/实时曲线、结果表、快照文件与打包下载），流程图提交的运行也在这里看。
+- **设置**（`#/settings`）：表单与原始 TOML 双模式编辑 `config.toml`（多用户模式下仅管理员可见）。
 
 ## 8.3.1 结构
 
@@ -67,9 +68,11 @@
 | `GET /api/file?path=<绝对路径>` | 是 | 读一个 recipe 或面板文件，最大 1 MiB |
 | `PUT /api/file?path=<绝对路径>` | 是 | 写一个文件：先写临时文件再替换，不会留下写了一半的文件；替换的文件保留原来的权限 |
 | `GET /api/run-archive?run=<id>` | 是 | 打包下载已结束运行的全部资料（`run.json`、`events.jsonl`、纯文本 `log.txt`、编译快照 `recipe/` 与 `adapters/`，以及数据 CSV——优先本地文件，否则从 PostgreSQL 导出）为 `<id>.zip` |
+| `GET /api/settings` | 是 | 读取当前 `config.toml`（路径、原始 TOML 与解析后的配置，多用户模式下仅管理员可访问） |
+| `PUT /api/settings` | 是 | 校验并原子写入 `config.toml`（支持结构化配置或原始 TOML，多用户模式下仅管理员可访问） |
 | `GET /rpc?token=<token>` | 是 | WebSocket，转发给 operord |
 | `GET /repl?token=<token>` | 是 | WebSocket，网关运行的 REPL（8.3.6）：页面发终端的按键，网关发回 REPL 画的内容 |
 
-上述 HTTP 和 WebSocket 的路径、查询参数、token 格式（长度、`#token=`、`Bearer `）以及 `/api/info`、`/api/files` 的 JSON 结构统一定义在 `src/web/api.zig`，由 `src/web/gateway_ts.zig` 生成 `web/src/lib/gateway.gen.ts`（8.3.8），网关用 `serde` 序列化，页面直接引用生成出来的类型和常量。
+上述 HTTP 和 WebSocket 的路径、查询参数、token 格式（长度、`#token=`、`Bearer `）以及 `/api/info`、`/api/files`、`/api/settings` 的 JSON 结构统一定义在 `src/web/api.zig`，由 `src/web/gateway_ts.zig` 生成 `web/src/lib/gateway.gen.ts`（8.3.8），网关用 `serde` 序列化，页面直接引用生成出来的类型和常量。
 
 浏览器的文件选择框只给文件内容、不给路径，也不能写回文件，而 `run.start` 要的是绝对路径（5.5），所以文件由网关读写。能读写的只有 YAML 的 recipe 和面板文件，token 泄露时也读不到用户的其他文件。哪个文件是哪种只在 `src/web/Gateway/files.zig` 的 `kind` 判断：recipe 按 operor 读 recipe 时的规则认 YAML（`doc_parse.detectFormat`：后缀 `.yaml`，不分大小写，`.yml` 它不认）；`operor run` 也能跑 TOML 的 recipe，但编辑器只写 YAML，所以页面不列也不读写它们；面板文件以 `.panel.json` 结尾。列表、读写、拒绝时的 403 文字和 `/api/info` 的后缀都从这里来。路径要做百分号编码。第一版只在本机用，能读写的文件和用户自己的权限一样；开放远程访问时再限制在某个根目录下。

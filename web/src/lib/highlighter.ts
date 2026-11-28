@@ -44,7 +44,7 @@ function getLanguage(language: string) {
 }
 
 // One highlighted token. Render it as a `<span>` with this style and class.
-export type HighlightedToken = {
+type HighlightedToken = {
 	content: string;
 	style?: string;
 	class?: string;
@@ -103,11 +103,4 @@ export async function loadHighlighter(language: string) {
 			};
 		},
 	};
-}
-
-// Returns the tokens of each line, or null for a language that is not listed.
-export async function highlightCode(code: string, language: string) {
-	const highlighter = await loadHighlighter(language);
-
-	return highlighter ? highlighter.highlight(code).lines : null;
 }

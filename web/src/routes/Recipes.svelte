@@ -42,19 +42,17 @@
   const breadcrumbs = $derived(pathCrumbs(listing?.dir ?? current));
 
   function toTreeNodes(baseDir: string, entries: Entry[]): FileTreeNode[] {
-    return entries
-      .filter((entry) => entry.directory || entry.kind === "recipe")
-      .map((entry) => {
-        const fullPath = joinPath(baseDir, entry.name);
-        return entry.directory
-          ? { type: "folder", name: entry.name, path: fullPath }
-          : {
-              type: "file",
-              name: entry.name,
-              path: fullPath,
-              href: href({ name: "recipe", path: fullPath, adapters: null }),
-            };
-      });
+    return entries.map((entry) => {
+      const fullPath = joinPath(baseDir, entry.name);
+      return entry.directory
+        ? { type: "folder", name: entry.name, path: fullPath }
+        : {
+            type: "file",
+            name: entry.name,
+            path: fullPath,
+            href: href({ name: "recipe", path: fullPath, adapters: null }),
+          };
+    });
   }
 
   const visibleEntries = $derived(

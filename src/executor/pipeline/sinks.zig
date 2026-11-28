@@ -141,7 +141,7 @@ pub const FileSink = struct {
     }
 };
 
-fn writeCsvField(writer: anytype, field: []const u8) !void {
+pub fn writeCsvField(writer: anytype, field: []const u8) !void {
     try writer.writeByte('"');
     for (field) |byte| {
         if (byte == '"') {

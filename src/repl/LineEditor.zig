@@ -166,7 +166,7 @@ fn keysWaiting(self: *const LineEditor) bool {
     };
 }
 
-pub fn insertChar(self: *LineEditor, ch: u21, prompt: []const u8) !void {
+fn insertChar(self: *LineEditor, ch: u21, prompt: []const u8) !void {
     var encoded: [4]u8 = undefined;
     const byte_len = std.unicode.utf8Encode(ch, &encoded) catch return;
     if (self.len + byte_len > repl_max_line_bytes) return;
@@ -183,7 +183,7 @@ pub fn insertChar(self: *LineEditor, ch: u21, prompt: []const u8) !void {
     }
 }
 
-pub fn deleteBack(self: *LineEditor, prompt: []const u8) !void {
+fn deleteBack(self: *LineEditor, prompt: []const u8) !void {
     if (self.pos == 0) return;
     // Walk backwards to find the start of the previous UTF-8 codepoint.
     var del_len: usize = 1;
@@ -196,7 +196,7 @@ pub fn deleteBack(self: *LineEditor, prompt: []const u8) !void {
     try self.refreshLine(prompt);
 }
 
-pub fn deleteForward(self: *LineEditor, prompt: []const u8) !void {
+fn deleteForward(self: *LineEditor, prompt: []const u8) !void {
     if (self.pos >= self.len) return;
     const del_len = std.unicode.utf8ByteSequenceLength(self.buf[self.pos]) catch 1;
     const actual = @min(del_len, self.len - self.pos);
@@ -205,13 +205,13 @@ pub fn deleteForward(self: *LineEditor, prompt: []const u8) !void {
     try self.refreshLine(prompt);
 }
 
-pub fn moveToPos(self: *LineEditor, new_pos: usize, prompt: []const u8) !void {
+fn moveToPos(self: *LineEditor, new_pos: usize, prompt: []const u8) !void {
     if (new_pos == self.pos) return;
     self.pos = new_pos;
     try self.refreshLine(prompt);
 }
 
-pub fn historyPrev(self: *LineEditor, prompt: []const u8) !void {
+fn historyPrev(self: *LineEditor, prompt: []const u8) !void {
     if (self.history.items.len == 0) return;
     if (self.history_index == null) {
         @memcpy(self.saved_buf[0..self.len], self.buf[0..self.len]);
@@ -225,7 +225,7 @@ pub fn historyPrev(self: *LineEditor, prompt: []const u8) !void {
     try self.loadHistoryEntry(self.history.items[self.history_index.?], prompt);
 }
 
-pub fn historyNext(self: *LineEditor, prompt: []const u8) !void {
+fn historyNext(self: *LineEditor, prompt: []const u8) !void {
     if (self.history_index == null) return;
     if (self.history_index.? + 1 < self.history.items.len) {
         self.history_index.? += 1;
@@ -236,7 +236,7 @@ pub fn historyNext(self: *LineEditor, prompt: []const u8) !void {
     }
 }
 
-pub fn loadHistoryEntry(self: *LineEditor, content: []const u8, prompt: []const u8) !void {
+fn loadHistoryEntry(self: *LineEditor, content: []const u8, prompt: []const u8) !void {
     const copy_len = @min(content.len, repl_max_line_bytes);
     @memcpy(self.buf[0..copy_len], content[0..copy_len]);
     self.len = copy_len;
@@ -244,7 +244,7 @@ pub fn loadHistoryEntry(self: *LineEditor, content: []const u8, prompt: []const 
     try self.refreshLine(prompt);
 }
 
-pub fn addHistory(self: *LineEditor, line: []const u8) !void {
+fn addHistory(self: *LineEditor, line: []const u8) !void {
     if (self.history.items.len > 0) {
         if (std.mem.eql(u8, self.history.items[self.history.items.len - 1], line)) return;
     }
@@ -252,7 +252,7 @@ pub fn addHistory(self: *LineEditor, line: []const u8) !void {
     try self.history.append(self.allocator, copy);
 }
 
-pub fn refreshLine(self: *LineEditor, prompt: []const u8) !void {
+fn refreshLine(self: *LineEditor, prompt: []const u8) !void {
     try clearctl.lineStart(self.out);
     try self.out.writeAll(prompt);
     try self.out.writeAll(self.buf[0..self.len]);
@@ -264,7 +264,7 @@ pub fn refreshLine(self: *LineEditor, prompt: []const u8) !void {
 }
 
 /// The columns `s` takes on a terminal: the sum of `charWidth` over its code points.
-pub fn displayWidth(s: []const u8) usize {
+fn displayWidth(s: []const u8) usize {
     var cols: usize = 0;
     var i: usize = 0;
     while (i < s.len) {
@@ -295,7 +295,7 @@ pub fn displayWidth(s: []const u8) usize {
     return cols;
 }
 
-pub fn charWidth(cp: u21) usize {
+fn charWidth(cp: u21) usize {
     // Common CJK / fullwidth ranges
     if ((cp >= 0x1100 and cp <= 0x115F) or // Hangul Jamo
         (cp >= 0x2E80 and cp <= 0xA4CF and cp != 0x303F) or // CJK Radicals..Yi

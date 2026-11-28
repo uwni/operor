@@ -122,7 +122,7 @@ export class Rpc {
       for (const handler of this.#openHandlers) handler();
     } catch (error) {
       // For example a protocol mismatch with an older operord.
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = errorText(error);
       this.#socket?.close(1000, reason.slice(0, 120));
       this.#setState({ status: "closed", reason });
     }

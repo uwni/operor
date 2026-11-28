@@ -11,7 +11,6 @@ const api = protocol.api;
 const Config = protocol.Config;
 const Failure = Connection.Failure;
 
-const max_data_limit: u32 = 2000;
 const max_data_bytes: usize = protocol.rpc.max_message_len / 2;
 
 pub fn startRun(conn: *Connection, arena: std.mem.Allocator, params: api.run_start.Params) !api.Reply(.@"run.start") {
@@ -132,7 +131,7 @@ pub fn readRunFile(conn: *Connection, arena: std.mem.Allocator, params: api.run_
 pub fn readRunData(conn: *Connection, arena: std.mem.Allocator, params: api.run_data.Params) !api.Reply(.@"run.data") {
     if (params.limit == 0) return .{ .failure = .{ .code = .invalid_params, .message = "limit must be at least 1" } };
     if (params.stride == 0) return .{ .failure = .{ .code = .invalid_params, .message = "stride must be at least 1" } };
-    const limit = @min(params.limit, max_data_limit);
+    const limit = @min(params.limit, api.run_data.max_limit);
 
     const record = conn.server.runs.get(params.run) orelse return .{ .failure = try Connection.runNotFound(arena, params.run) };
     defer record.release();
@@ -234,9 +233,9 @@ pub fn readRunData(conn: *Connection, arena: std.mem.Allocator, params: api.run_
     }
 }
 
-/// True when a caller with `(caller_owner, caller_role)` may cancel or remove
-/// a run owned by `record_owner`. Unowned (legacy) runs are always manageable;
-/// `.admin` callers may manage any run; otherwise the usernames must match.
+/// True when a caller with `(caller_owner, caller_role)` may cancel, archive,
+/// or remove a run owned by `record_owner`. Unowned (legacy) runs are always
+/// manageable; `.admin` callers may manage any run; otherwise the usernames must match.
 pub fn canManageRun(caller_owner: ?[]const u8, caller_role: Config.Role, record_owner: ?[]const u8) bool {
     const target_owner = record_owner orelse return true;
     if (caller_role == .admin) return true;

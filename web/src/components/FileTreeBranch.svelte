@@ -23,6 +23,7 @@
   import type { Snippet } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Button } from "$lib/components/ui/button";
+  import { errorText } from "../lib/rpc";
   import * as Collapsible from "$lib/components/ui/collapsible";
   import { Spinner } from "$lib/components/ui/spinner";
   import { cn } from "$lib/utils";
@@ -93,7 +94,7 @@
         openMap.set(node.path, true);
       }
     } catch (error) {
-      errorMap.set(node.path, error instanceof Error ? error.message : String(error));
+      errorMap.set(node.path, errorText(error));
       openMap.set(node.path, true);
     } finally {
       loadingSet.delete(node.path);

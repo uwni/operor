@@ -99,10 +99,6 @@ pub const ApiServer = struct {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // WebSocket
-    // -----------------------------------------------------------------------
-
     fn handleWebSocket(
         self: *ApiServer,
         request: *std.http.Server.Request,
@@ -140,10 +136,6 @@ pub const ApiServer = struct {
             if (parsed.value.flush_ms) |ms| sender.flush_ms.store(ms, .release);
         }
     }
-
-    // -----------------------------------------------------------------------
-    // HTTP
-    // -----------------------------------------------------------------------
 
     const Handler = *const fn (*ApiServer, *std.http.Server.Request) anyerror!void;
 

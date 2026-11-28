@@ -97,8 +97,8 @@ async function followRuns(): Promise<void> {
   }
 }
 
-/** Whether the run has ended, so that it can be removed but not stopped. */
-export function hasEnded(run: RunInfo): boolean {
+/** Whether the run has ended, so that it can be archived or removed but not stopped. */
+export function hasEnded(run: Pick<RunInfo, "status">): boolean {
   return finalStatuses.includes(run.status);
 }
 
@@ -110,4 +110,9 @@ export async function stopRun(id: string): Promise<void> {
 /** Marks an ended run as archived or unarchived. */
 export async function setRunArchived(id: string, archived: boolean): Promise<void> {
   await rpc().call("run.archive", { run: id, archived });
+}
+
+/** Permanently deletes an ended run record from operord. */
+export async function removeRun(id: string): Promise<void> {
+  await rpc().call("run.remove", { run: id });
 }

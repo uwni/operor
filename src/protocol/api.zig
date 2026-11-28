@@ -352,6 +352,8 @@ pub const ActualDataSource = enum {
 /// Reads a bounded page or strided sample of persisted rows from a run's CSV
 /// file or PostgreSQL data table.
 pub const run_data = struct {
+    pub const max_limit: u32 = 2000;
+
     pub const Params = struct {
         run: []const u8,
         source: DataSource = .auto,

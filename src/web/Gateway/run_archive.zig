@@ -6,22 +6,18 @@ const std = @import("std");
 const protocol = @import("protocol");
 const serde = @import("serde");
 const TextRenderer = @import("../../executor/TextRenderer.zig");
-const tty = @import("../../tty.zig");
+const sinks = @import("../../executor/pipeline/sinks.zig");
 const api = @import("../api.zig");
 const Gateway = @import("../Gateway.zig");
 const ZipWriter = @import("../ZipWriter.zig");
 const auth = @import("auth.zig");
+const http = @import("http.zig");
 
 const proto_api = protocol.api;
 
 /// Maximum measurement CSV payload bundled into one ZIP download (64 MiB).
 const max_artifact_bytes: usize = 64 * 1024 * 1024;
-const db_export_page_limit: u32 = 2000;
-
-const text_type: std.http.Header = .{ .name = "content-type", .value = "text/plain; charset=utf-8" };
 const zip_type: std.http.Header = .{ .name = "content-type", .value = "application/zip" };
-const no_store: std.http.Header = .{ .name = "cache-control", .value = "no-store" };
-const no_sniff: std.http.Header = .{ .name = "x-content-type-options", .value = "nosniff" };
 
 pub fn handle(
     gateway: *Gateway,
@@ -30,27 +26,21 @@ pub fn handle(
     query: []const u8,
     arena: std.mem.Allocator,
 ) !bool {
-    const method = request.head.method;
-    if (method != .GET and method != .HEAD) {
-        try request.respond("only GET, HEAD allowed\n", .{
-            .status = .method_not_allowed,
-            .keep_alive = request.head.keep_alive,
-            .extra_headers = &.{ .{ .name = "allow", .value = "GET, HEAD" }, text_type, no_store, no_sniff },
-        });
-        return request.head.keep_alive;
+    if (!http.isRead(request.head.method)) {
+        return http.respondMethodNotAllowed(request, "GET, HEAD");
     }
 
     const raw_run = auth.queryParam(query, api.params.run) orelse
-        return respondText(request, .bad_request, api.params.run ++ " is required");
+        return http.respondText(request, .bad_request, api.params.run ++ " is required");
     const run_buf = try arena.dupe(u8, raw_run);
     const run_id = std.Uri.percentDecodeInPlace(run_buf);
     if (!isSafeRunId(run_id)) {
-        return respondText(request, .bad_request, "invalid run ID");
+        return http.respondText(request, .bad_request, "invalid run ID");
     }
 
     const stream = gateway.options.operord.connectFn(gateway.options.operord.context) catch |err| {
         const msg = try arena.print("could not reach {s}: {t}", .{ gateway.options.daemon_exe_name, err });
-        return respondText(request, .bad_gateway, msg);
+        return http.respondText(request, .bad_gateway, msg);
     };
     var client: protocol.Client = try .init(gateway.io, gateway.gpa, stream);
     defer client.deinit();
@@ -63,18 +53,18 @@ pub fn handle(
         .role = identity.role,
     })) {
         .result => {},
-        .failure => |f| return respondText(request, .bad_gateway, f.message),
+        .failure => |f| return http.respondText(request, .bad_gateway, f.message),
     }
 
     const got = switch (try client.call(arena, .@"run.get", .{ .run = run_id })) {
         .result => |r| r,
         .failure => |f| {
             const status: std.http.Status = if (f.code == .run_not_found) .not_found else .bad_gateway;
-            return respondText(request, status, f.message);
+            return http.respondText(request, status, f.message);
         },
     };
     if (!got.run.status.isFinal()) {
-        return respondText(request, .conflict, "the run has not finished yet");
+        return http.respondText(request, .conflict, "the run has not finished yet");
     }
 
     const zip_bytes = try buildZip(gateway.gpa, gateway.io, arena, &client, run_id, got);
@@ -86,8 +76,8 @@ pub fn handle(
         .extra_headers = &.{
             zip_type,
             .{ .name = "content-disposition", .value = disposition },
-            no_store,
-            no_sniff,
+            http.no_store,
+            http.no_sniff,
         },
     });
     return request.head.keep_alive;
@@ -166,7 +156,6 @@ fn addEventLogs(
 
     var jsonl: std.Io.Writer.Allocating = .init(arena);
     var plain_log: std.Io.Writer.Allocating = .init(arena);
-    var styled_line: std.Io.Writer.Allocating = .init(arena);
 
     var received: u64 = 0;
     while (received < expected_seq) {
@@ -176,13 +165,7 @@ fn addEventLogs(
                 if (!std.mem.eql(u8, ev_params.run, run_id)) continue;
                 const seq = ev_params.seq orelse continue;
                 try protocol.rpc.write(&jsonl.writer, ev_params);
-                styled_line.clearRetainingCapacity();
-                try TextRenderer.write(&styled_line.writer, ev_params.event);
-                if (styled_line.written().len > 0) {
-                    try tty.writeWithoutStyles(&plain_log.writer, styled_line.written());
-                } else if (ev_params.event == .state) {
-                    try plain_log.writer.print("[STATE] {s}\n", .{@tagName(ev_params.event.state.status)});
-                }
+                try TextRenderer.writePlain(arena, &plain_log.writer, ev_params.event);
                 received = @max(received, seq);
             },
             else => {},
@@ -207,7 +190,7 @@ fn exportDatabaseCsv(
             .run = run_id,
             .source = .database,
             .offset = offset,
-            .limit = db_export_page_limit,
+            .limit = proto_api.run_data.max_limit,
             .stride = 1,
         })) {
             .result => |res| res,
@@ -230,7 +213,7 @@ fn exportDatabaseCsv(
 fn writeCsvRow(w: *std.Io.Writer, cells: []const []const u8) !void {
     for (cells, 0..) |cell, i| {
         if (i > 0) try w.writeByte(',');
-        try writeCsvCell(w, cell);
+        try sinks.writeCsvField(w, cell);
     }
     try w.writeByte('\n');
 }
@@ -238,20 +221,9 @@ fn writeCsvRow(w: *std.Io.Writer, cells: []const []const u8) !void {
 fn writeCsvOptionalRow(w: *std.Io.Writer, cells: []const ?[]const u8) !void {
     for (cells, 0..) |cell, i| {
         if (i > 0) try w.writeByte(',');
-        if (cell) |text| try writeCsvCell(w, text);
+        if (cell) |text| try sinks.writeCsvField(w, text);
     }
     try w.writeByte('\n');
-}
-
-fn writeCsvCell(w: *std.Io.Writer, text: []const u8) !void {
-    const needs_quotes = std.mem.findAny(u8, text, ",\"\r\n") != null;
-    if (!needs_quotes) return w.writeAll(text);
-    try w.writeByte('"');
-    for (text) |c| {
-        if (c == '"') try w.writeByte('"');
-        try w.writeByte(c);
-    }
-    try w.writeByte('"');
 }
 
 fn sanitizeTableName(arena: std.mem.Allocator, table: []const u8) []const u8 {
@@ -272,15 +244,4 @@ fn isSafeRunId(id: []const u8) bool {
         if (!std.ascii.isAlphanumeric(c) and c != '_' and c != '-') return false;
     }
     return true;
-}
-
-fn respondText(request: *std.http.Server.Request, status: std.http.Status, message: []const u8) !bool {
-    var buffer: [512]u8 = undefined;
-    const body = std.mem.print(&buffer, "{s}\n", .{message}) catch message;
-    try request.respond(body, .{
-        .status = status,
-        .keep_alive = request.head.keep_alive,
-        .extra_headers = &.{ text_type, no_store, no_sniff },
-    });
-    return request.head.keep_alive;
 }

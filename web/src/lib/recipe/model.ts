@@ -58,7 +58,7 @@ interface Named {
   value: ArgValue;
 }
 
-export interface PipelineDatabase {
+interface PipelineDatabase {
   enabled: boolean;
   schema: string;
   prefix: string;

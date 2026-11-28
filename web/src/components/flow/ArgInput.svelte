@@ -7,6 +7,7 @@
   import type { ArgInfo, ArgValue } from "../../lib/protocol.gen";
   import { getEditor, variablesList } from "../../lib/recipe/context";
   import type { Path } from "../../lib/recipe/model";
+  import { errorText } from "../../lib/rpc";
 
   let { path, name, info, value }: { path: Path; name: string; info: ArgInfo | null; value: ArgValue | undefined } = $props();
   const editor = getEditor();
@@ -24,7 +25,7 @@
       editor.setArg(path, name, parseArg(input, { name, type }));
       problem = null;
     } catch (error) {
-      problem = error instanceof Error ? error.message : String(error);
+      problem = errorText(error);
     }
   }
 </script>

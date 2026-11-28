@@ -16,9 +16,8 @@ const pipeline_mod = @import("pipeline.zig");
 const expr_compile = @import("expr_compile.zig");
 const outline_mod = @import("outline.zig");
 
-// Re-export public symbols that callers may need.
-pub const buildSlotMap = slot_map_mod.buildSlotMap;
-pub const loadAdapters = adapter_mod.loadAdapters;
+const buildSlotMap = slot_map_mod.buildSlotMap;
+const loadAdapters = adapter_mod.loadAdapters;
 
 const max_recipe_size: usize = 512 * 1024;
 

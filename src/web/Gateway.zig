@@ -23,6 +23,7 @@ const api_info = @import("Gateway/info.zig");
 const auth = @import("Gateway/auth.zig");
 const bridge = @import("Gateway/bridge.zig");
 const files = @import("Gateway/files.zig");
+const http = @import("Gateway/http.zig");
 const repl = @import("Gateway/repl.zig");
 const run_archive = @import("Gateway/run_archive.zig");
 const settings = @import("Gateway/settings.zig");
@@ -30,7 +31,6 @@ const settings = @import("Gateway/settings.zig");
 const Config = protocol.Config;
 
 pub const Identity = auth.Identity;
-pub const matchToken = auth.matchToken;
 
 /// A file of the web UI.
 pub const Asset = struct {
@@ -181,9 +181,9 @@ fn serveConnection(gateway: *Gateway, stream: std.Io.net.Stream) void {
     var send_buffer: [8192]u8 = undefined;
     var reader = stream.reader(io, &receive_buffer);
     var writer = stream.writer(io, &send_buffer);
-    var http: std.http.Server = .init(&reader.interface, &writer.interface);
+    var server: std.http.Server = .init(&reader.interface, &writer.interface);
     while (true) {
-        var request = http.receiveHead() catch return;
+        var request = server.receiveHead() catch return;
         const keep_open = gateway.handle(&request) catch return;
         if (!keep_open) return;
     }
@@ -191,9 +191,9 @@ fn serveConnection(gateway: *Gateway, stream: std.Io.net.Stream) void {
 
 /// Answers one request. Returns whether the connection can take another.
 fn handle(gateway: *Gateway, request: *std.http.Server.Request) !bool {
-    const host = auth.header(request, "host") orelse return respondText(request, .bad_request, "the request has no Host header");
+    const host = auth.header(request, "host") orelse return http.respondText(request, .bad_request, "the request has no Host header");
     if (gateway.options.trusted_user_header == null and !gateway.isOwnHost(host)) {
-        return respondText(request, .forbidden, "this server only answers to 127.0.0.1 and localhost");
+        return http.respondText(request, .forbidden, "this server only answers to 127.0.0.1 and localhost");
     }
 
     const target = request.head.target;
@@ -203,9 +203,9 @@ fn handle(gateway: *Gateway, request: *std.http.Server.Request) !bool {
     if (std.mem.eql(u8, path, api.paths.repl)) return gateway.openWebSocket(request, host, query, .repl);
     if (std.mem.startsWith(u8, path, api.paths.api_prefix)) return gateway.handleApi(request, path, query);
 
-    if (!isRead(request.head.method)) return respondMethodNotAllowed(request, "GET, HEAD");
+    if (!http.isRead(request.head.method)) return http.respondMethodNotAllowed(request, "GET, HEAD");
     const asset_path = if (std.mem.eql(u8, path, "/")) "index.html" else path[1..];
-    const asset = gateway.findAsset(asset_path) orelse return respondText(request, .not_found, "not found");
+    const asset = gateway.findAsset(asset_path) orelse return http.respondText(request, .not_found, "not found");
     if (std.mem.eql(u8, asset.path, "index.html")) {
         var policy_buffer: [512]u8 = undefined;
         try request.respond(asset.data, .{
@@ -214,14 +214,14 @@ fn handle(gateway: *Gateway, request: *std.http.Server.Request) !bool {
                 .{ .name = "content-type", .value = asset.content_type },
                 .{ .name = "content-security-policy", .value = contentSecurityPolicy(&policy_buffer, host, gateway.options.trusted_user_header != null) },
                 .{ .name = "referrer-policy", .value = "no-referrer" },
-                no_cache,
-                no_sniff,
+                http.no_cache,
+                http.no_sniff,
             },
         });
     } else {
         try request.respond(asset.data, .{
             .keep_alive = request.head.keep_alive,
-            .extra_headers = &.{ .{ .name = "content-type", .value = asset.content_type }, no_cache, no_sniff },
+            .extra_headers = &.{ .{ .name = "content-type", .value = asset.content_type }, http.no_cache, http.no_sniff },
         });
     }
     return request.head.keep_alive;
@@ -229,15 +229,15 @@ fn handle(gateway: *Gateway, request: *std.http.Server.Request) !bool {
 
 /// Answers a request to the API, which needs the token or trusted user header.
 fn handleApi(gateway: *Gateway, request: *std.http.Server.Request, path: []const u8, query: []const u8) !bool {
-    const identity = auth.authenticateHttp(gateway, request) orelse return respondText(request, .unauthorized, "the token is missing or wrong");
+    const identity = auth.authenticateHttp(gateway, request) orelse return http.respondText(request, .unauthorized, "the token is missing or wrong");
     var arena_state: std.heap.ArenaAllocator = .init(gateway.gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const method = request.head.method;
 
     if (std.mem.eql(u8, path, api.paths.info)) {
-        if (!isRead(method)) return respondMethodNotAllowed(request, "GET, HEAD");
-        return respondJson(request, gateway.info);
+        if (!http.isRead(method)) return http.respondMethodNotAllowed(request, "GET, HEAD");
+        return http.respondJson(request, gateway.info);
     }
     if (std.mem.eql(u8, path, api.paths.settings)) {
         return settings.handle(gateway, request, identity, arena);
@@ -246,38 +246,38 @@ fn handleApi(gateway: *Gateway, request: *std.http.Server.Request, path: []const
         return run_archive.handle(gateway, request, identity, query, arena);
     }
     if (std.mem.eql(u8, path, api.paths.files)) {
-        if (!isRead(method)) return respondMethodNotAllowed(request, "GET, HEAD");
-        const dir = try absolutePathParam(arena, query, api.params.dir) orelse return respondText(request, .bad_request, api.params.dir ++ " must be an absolute path");
+        if (!http.isRead(method)) return http.respondMethodNotAllowed(request, "GET, HEAD");
+        const dir = try absolutePathParam(arena, query, api.params.dir) orelse return http.respondText(request, .bad_request, api.params.dir ++ " must be an absolute path");
         const listing = files.listJson(arena, gateway.io, dir) catch |err| return respondFileError(request, err);
-        return respondJson(request, listing);
+        return http.respondJson(request, listing);
     }
     if (std.mem.eql(u8, path, api.paths.file)) {
-        if (!isRead(method) and method != .PUT) return respondMethodNotAllowed(request, "GET, HEAD, PUT");
+        if (!http.isRead(method) and method != .PUT) return http.respondMethodNotAllowed(request, "GET, HEAD, PUT");
         // A copy: reading the body invalidates the request's strings.
-        const file_path = try absolutePathParam(arena, query, api.params.path) orelse return respondText(request, .bad_request, api.params.path ++ " must be an absolute path");
+        const file_path = try absolutePathParam(arena, query, api.params.path) orelse return http.respondText(request, .bad_request, api.params.path ++ " must be an absolute path");
         if (method == .PUT) {
             var body_buffer: [8192]u8 = undefined;
             const body_reader = try request.readerExpectContinue(&body_buffer);
             const data = body_reader.allocRemaining(arena, .limited(files.max_file_len + 1)) catch |err| switch (err) {
-                error.StreamTooLong => return respondText(request, .payload_too_large, too_large_text),
+                error.StreamTooLong => return http.respondText(request, .payload_too_large, too_large_text),
                 else => |e| return e,
             };
             files.write(gateway.io, file_path, data) catch |err| return respondFileError(request, err);
             try request.respond("", .{
                 .status = .no_content,
                 .keep_alive = request.head.keep_alive,
-                .extra_headers = &.{no_store},
+                .extra_headers = &.{http.no_store},
             });
             return request.head.keep_alive;
         }
         const data = files.read(arena, gateway.io, file_path) catch |err| return respondFileError(request, err);
         try request.respond(data, .{
             .keep_alive = request.head.keep_alive,
-            .extra_headers = &.{ text_type, no_store, no_sniff },
+            .extra_headers = &.{ http.text_type, http.no_store, http.no_sniff },
         });
         return request.head.keep_alive;
     }
-    return respondText(request, .not_found, "not found");
+    return http.respondText(request, .not_found, "not found");
 }
 
 const too_large_text = std.fmt.comptimePrint("the file is larger than {Bi}", .{files.max_file_len});
@@ -293,7 +293,7 @@ fn respondFileError(request: *std.http.Server.Request, err: anyerror) !bool {
         error.OutOfMemory => return err,
         else => .{ .internal_server_error, @errorName(err) },
     };
-    return respondText(request, status, text);
+    return http.respondText(request, status, text);
 }
 
 /// The percent-decoded value of query parameter `name` when it is an
@@ -302,10 +302,6 @@ fn absolutePathParam(arena: std.mem.Allocator, query: []const u8, name: []const 
     const value = auth.queryParam(query, name) orelse return null;
     const decoded = std.Uri.percentDecodeInPlace(try arena.dupe(u8, value));
     return if (std.Io.Dir.path.isAbsolute(decoded)) decoded else null;
-}
-
-fn isRead(method: std.http.Method) bool {
-    return method == .GET or method == .HEAD;
 }
 
 /// What a WebSocket of the page is for, by its path.
@@ -320,20 +316,20 @@ const Endpoint = enum {
 /// operord. Ends the HTTP connection.
 fn openWebSocket(gateway: *Gateway, request: *std.http.Server.Request, host: []const u8, query: []const u8, endpoint: Endpoint) !bool {
     const key = switch (request.upgradeRequested()) {
-        .websocket => |key| key orelse return respondText(request, .bad_request, "the WebSocket handshake has no key"),
-        else => return respondText(request, .bad_request, switch (endpoint) {
+        .websocket => |key| key orelse return http.respondText(request, .bad_request, "the WebSocket handshake has no key"),
+        else => return http.respondText(request, .bad_request, switch (endpoint) {
             .rpc => api.paths.rpc ++ " only takes WebSocket connections",
             .repl => api.paths.repl ++ " only takes WebSocket connections",
         }),
     };
     // Browsers send the page's origin with every WebSocket handshake. Only
     // the page this server serves may connect.
-    const origin = auth.header(request, "origin") orelse return respondText(request, .forbidden, "the WebSocket handshake has no Origin header");
+    const origin = auth.header(request, "origin") orelse return http.respondText(request, .forbidden, "the WebSocket handshake has no Origin header");
     const origin_ok = auth.isOwnOrigin(origin, host, gateway.options.trusted_user_header != null);
     if (!origin_ok)
-        return respondText(request, .forbidden, "WebSocket connections are only accepted from this server's own page");
+        return http.respondText(request, .forbidden, "WebSocket connections are only accepted from this server's own page");
     const raw_identity = auth.authenticateWebSocket(gateway, request, query) orelse
-        return respondText(request, .unauthorized, "the token is missing or wrong");
+        return http.respondText(request, .unauthorized, "the token is missing or wrong");
 
     // Copy the username out of the HTTP head buffer before upgrading, because
     // the connection's read buffer is reused by WebSocket frames.
@@ -373,34 +369,6 @@ fn findAsset(gateway: *const Gateway, path: []const u8) ?Asset {
     return null;
 }
 
-fn respondJson(request: *std.http.Server.Request, json: []const u8) !bool {
-    try request.respond(json, .{
-        .keep_alive = request.head.keep_alive,
-        .extra_headers = &.{ json_type, no_store, no_sniff },
-    });
-    return request.head.keep_alive;
-}
-
-fn respondMethodNotAllowed(request: *std.http.Server.Request, allow: []const u8) !bool {
-    try request.respond("method not allowed\n", .{
-        .status = .method_not_allowed,
-        .keep_alive = request.head.keep_alive,
-        .extra_headers = &.{ .{ .name = "allow", .value = allow }, text_type },
-    });
-    return request.head.keep_alive;
-}
-
-fn respondText(request: *std.http.Server.Request, status: std.http.Status, text: []const u8) !bool {
-    var body_buffer: [256]u8 = undefined;
-    const body = std.mem.print(&body_buffer, "{s}\n", .{text}) catch text;
-    try request.respond(body, .{
-        .status = status,
-        .keep_alive = false,
-        .extra_headers = &.{ text_type, no_store, no_sniff },
-    });
-    return false;
-}
-
 /// The page runs only its own scripts and connects only to this server.
 /// Styles may be inline because components set them on elements.
 fn contentSecurityPolicy(buffer: []u8, host: []const u8, allow_wss: bool) []const u8 {
@@ -411,9 +379,3 @@ fn contentSecurityPolicy(buffer: []u8, host: []const u8, allow_wss: bool) []cons
     return std.mem.print(buffer, "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " ++
         "img-src 'self' data:; connect-src 'self' ws://{s}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", .{host}) catch unreachable;
 }
-
-const text_type: std.http.Header = .{ .name = "content-type", .value = "text/plain; charset=utf-8" };
-const json_type: std.http.Header = .{ .name = "content-type", .value = "application/json" };
-const no_store: std.http.Header = .{ .name = "cache-control", .value = "no-store" };
-const no_cache: std.http.Header = .{ .name = "cache-control", .value = "no-cache" };
-const no_sniff: std.http.Header = .{ .name = "x-content-type-options", .value = "nosniff" };

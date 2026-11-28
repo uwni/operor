@@ -19,11 +19,7 @@
 - 这两个环境变量都必须是绝对路径，相对路径直接报错（和 XDG 对 `XDG_*` 变量的要求一样）：operord 和客户端的工作目录不同，由服务管理器启动时更是如此，相对路径对两边的含义不一样。
 - socket 路径有长度上限（macOS 103 字节，Linux 107 字节）。超出时报错，并提示用 `OPEROR_RUNTIME_DIR` 换一个短路径。
 
-Windows 版继续支持 Windows 10。Windows 10 的常规版本已在 2025 年 10 月停止支持，但 LTSC 版本还在支持期内，在实验室和工控机上很常见。
-
-Windows 从 Windows 10 1803 开始支持 AF_UNIX。Zig 0.17.1 的 std 按目标的最低版本决定是否启用它：最低版本不低于 `win10_rs4`（1803）才启用（`std.Io.net.has_unix_sockets`）。Zig 默认的 Windows 最低版本是 `win10`（1507），实测 `-Dtarget=x86_64-windows` 时 `has_unix_sockets` 为 false。
-
-所以 `build.zig` 在目标是 Windows 且没有显式指定最低版本时，把最低版本提到 `win10_rs4`（已实现）。CI 里的 `-Dtarget`、发布产物的文件名和 `install.ps1` 里的目标名都不用改；`x86_64-windows`、`aarch64-windows` 都能编译。这样做会放弃 1803 之前的 Windows 10，但这些版本微软都已停止支持。仍在支持期内的 LTSC 2019（1809）和 LTSC 2021（21H2）都不受影响。
+Windows 10 从 1803（`win10_rs4`）开始支持 AF_UNIX，`build.zig` 在未指定 Windows 最低版本时自动将其提升到 `win10_rs4`（覆盖仍在支持期内的 LTSC 2019/2021）。
 
 ## 5.2 消息格式
 
@@ -35,16 +31,16 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 
 ```json
 → {"jsonrpc":"2.0","id":1,"method":"run.start","params":{"adapter_dir":"/abs/adapters","recipe":"/abs/r1.yaml","dry_run":true}}
-← {"jsonrpc":"2.0","id":1,"result":{"run":"20261118-153012-1"}}
+← {"jsonrpc":"2.0","id":1,"result":{"run":"20261127_032055_123_a4f9"}}
 ```
 
 订阅后由 operord 主动推送（JSON-RPC notification，没有 `id`）：
 
 ```json
-← {"jsonrpc":"2.0","method":"run.event","params":{"run":"20261118-153012-1","seq":4,"event":{"type":"task","data":{"index":1,"name":"sweep"}}}}
-← {"jsonrpc":"2.0","method":"run.frames","params":{"run":"20261118-153012-1","dropped":0,"frames":[{"fields":[{"name":"voltage","value":"1.230"}]}]}}
-← {"jsonrpc":"2.0","method":"run.updated","params":{"run":{"id":"20261118-153012-1","status":"running", …}}}
-← {"jsonrpc":"2.0","method":"run.removed","params":{"run":"20261118-153012-1"}}
+← {"jsonrpc":"2.0","method":"run.event","params":{"run":"20261127_032055_123_a4f9","seq":4,"event":{"type":"task","data":{"index":1,"name":"sweep"}}}}
+← {"jsonrpc":"2.0","method":"run.frames","params":{"run":"20261127_032055_123_a4f9","dropped":0,"frames":[{"fields":[{"name":"voltage","value":"1.230"}]}]}}
+← {"jsonrpc":"2.0","method":"run.updated","params":{"run":{"id":"20261127_032055_123_a4f9","status":"running", …}}}
+← {"jsonrpc":"2.0","method":"run.removed","params":{"run":"20261127_032055_123_a4f9"}}
 ```
 
 - 事件是 `{"type": <种类>, "data": <内容>}`。内容本身是 union 的（`warning`、`setup_error`、`run_error`，以及诊断的 `message`），用 `kind` 字段区分：`{"type":"warning","data":{"kind":"buffer_usage_high","percent":92}}`。
@@ -64,13 +60,14 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 | `adapters.describe` | `adapter_dir` | `adapters`、`events` | 目录里每个 adapter（`.yaml`、`.toml`，按文件名）的说明、版本、厂商、型号和命令。命令按 adapter 里的顺序，参数按在模板里出现的顺序，带类型、能否省略、默认值（和 `session.call` 的参数同形，如 `{"list": [{"string": "a,b"}, {"float": 1.0}]}`，值的类型照 adapter 里写的）和 `option` 的选项，还有 `read` 的形状。解析不了的 adapter、预编译会拒绝的命令不列出，诊断放在 `events`；目录打不开时返回 `setup_failed` |
 | `recipe.preview` | `adapter_dir`、`recipe`、`source`（可选） | `text`、`events`、`outline` | 对应 `operor run --preview`；给出 `source` 时编译这段内容而不读文件，`recipe` 仍用来解析相对路径和标注诊断，编辑器用它检查还没保存的内容；`events` 是预编译时的警告，`outline`（`src/protocol/outline.zig`）是预编译看到的结构：每个任务的 `iter`（含默认值）与 `cross_join`（各轴变量名、值个数、`${...}` 引用与组合数）、每步按 `diagnostic.Context` 同形路径标注的仪器/命令拆分、分配与读取的变量（含对象结果 `<assign>.<字段>`、连线建议与 `${...}` 表达式解析）、并行组嵌套规则、变量提示与仪器命令的 `call` 写法。预编译失败返回 `setup_failed` 时，只要文档能解析，`error.data.outline` 仍带回已识别的结构 |
 | `run.start` | `adapter_dir`、`recipe`、`dry_run`（默认 false）、`note`（可选） | `run` | 准备失败时返回 `setup_failed`，原因在 `error.data.events`。数据文件（`file_path` 填好占位符后）已经存在时是 `setup_error` 的 `data_file_exists`（`path`），建不了时是 `data_file`（`path`、`err`）；`pipeline.database` 启用但未配置 `[database]` 时是 `database_not_configured`，数据库准备失败时是 `database` |
-| `run.list` | — | `runs` | 每项是 `id`、`status`、`adapter_dir`、`recipe`、`dry_run`、`created_at`、`finished_at`、`err`、`owner`、`note` |
+| `run.list` | — | `runs` | 每项是 `id`、`status`、`adapter_dir`、`recipe`、`dry_run`、`created_at`、`finished_at`、`err`、`owner`、`note`、`archived` |
 | `run.get` | `run` | `run`、`columns`、`frame_count`、`latest_frame`、`summary`、`data_file`、`database_table`、`files` | `summary` 在运行结束后才有。`data_file` 是运行写帧的文件，`database_table` 是写入的 PostgreSQL 表名（`<schema>.<table>`，未启用数据库或 dry run 时为 null）。`files` 是运行目录里留存的文件名：`recipe/<文件名>` 和每个用到的 adapter 的 `adapters/<文件名>`（见 5.4） |
 | `run.cancel` | `run` | `{}` | 幂等；运行带有 `owner` 时，仅属主本人或 `admin` 角色可取消，否则返回 `permission_denied` |
 | `run.subscribe` | `run`、`from_seq`（默认 1）、`frames`（默认 false） | `seq` | 之后推送 `run.event`；`frames` 为 true 时还推送 `run.frames`。同一连接重复订阅返回 `already_subscribed` |
 | `run.unsubscribe` | `run` | `{}` | 没订阅也不报错；连接断开时自动取消 |
 | `run.file` | `run`、`name` | `data` | 读 `run.get` 的 `files` 里列出的文件，别的返回 `invalid_params` |
 | `run.data` | `run`、`source`（`auto`/`database`/`csv`）、`offset`、`limit`（≤2000）、`stride` | `source`、`location`、`columns`、`rows`、`total_rows`、`offset`、`stride`、`truncated`、`available_sources` | 分页或抽样读回运行持久化的 CSV 或 PostgreSQL 数据行（按字节预算截断） |
+| `run.archive` | `run`、`archived`（默认 true） | `{}` | 标记已结束运行为归档或取消归档并写回 `run.json`、广播 `run.updated`；未结束返回 `run_active`，非属主/管理员返回 `permission_denied` |
 | `run.remove` | `run` | `{}` | 只能删除已结束的运行，否则返回 `run_active`；同时删除它在磁盘上的记录。运行带有 `owner` 时，仅属主本人或 `admin` 可删除，否则返回 `permission_denied`。运行刚停下、还在记录结果时，等记录完再删 |
 | `runs.subscribe` | — | `runs` | 和 `run.list` 的返回相同。之后有运行新增或状态改变时推送 `run.updated`，删除时推送 `run.removed`；连接断开时取消。响应总是先于第一条通知，列表之后的变化都会推送；同一个运行连续变化几次时，可能只推送最后的状态。同一连接重复订阅返回 `already_subscribed`。结果太长、发不出去时（见 5.2），订阅随之取消 |
 | `session.open` | `resource`、`adapter_dir`、`adapter`（可选）、`settings`（可选） | `session`、`canonical`、`owner` | 打开交互会话（第 7 节）：先占用仪器，再加 VISA 独占锁。`canonical` 是占用时用的规范名（第 7 节），同一台仪器的各种写法都得到它，客户端用它认出自己已经打开的仪器。仪器被运行或别的会话占用时返回 `instrument_in_use`，打不开（包括被别的程序锁住）时返回 `instrument_error`，加载不了 VISA 时返回 `setup_failed`。带 adapter（`adapter_dir` 里的文件名，同 recipe 的 `adapter`）时按它的 `instrument` 设置终止符、超时、串口默认值等，`settings` 可在打开时覆盖它们，之后可以 `session.call`；adapter 加载不了时返回 `setup_failed`，`error.data.events` 说明原因，比如终止符超过 4 字节（`termination_too_long` 诊断，运行也一样拒绝这个 adapter）。会话属于这个连接，连接断开时自动关闭 |
@@ -97,7 +94,7 @@ JSON-RPC 2.0，每行一条 JSON，用 serde 编解码。单行上限 1 MiB，�
 | -32007 | `instrument_in_use` | 仪器被运行或别的会话占用，消息里写明是谁 |
 | -32008 | `instrument_error` | VISA 打不开仪器（包括被别的程序锁住），或者读写失败、超时；消息里写明原因 |
 | -32009 | `response_mismatch` | `session.call` 读回的响应和命令的 `read` 对不上；消息里引用响应 |
-| -32010 | `permission_denied` | 当前用户无权取消或删除他人属主的运行 |
+| -32010 | `permission_denied` | 当前用户无权取消、归档或删除他人属主的运行 |
 
 ## 5.4 事件日志与重连
 

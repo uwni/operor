@@ -17,6 +17,11 @@ export interface LogLine {
   text: string;
 }
 
+/** Whether `line` is a warning or error line. */
+export function isIssueLine(line: LogLine): boolean {
+  return line.level === "warning" || line.level === "error";
+}
+
 /** The wording tables and line levels from /api/info. */
 export type Texts = Pick<
   GatewayInfo,

@@ -23,7 +23,6 @@
 
   let element: HTMLDivElement;
   let chart: ECharts | null = null;
-  const dark = matchMedia("(prefers-color-scheme: dark)");
 
   function option(): ComposeOption<GaugeSeriesOption> {
     const style = getComputedStyle(element);
@@ -59,10 +58,7 @@
     chart.setOption(option());
     const resize = new ResizeObserver(() => chart?.resize());
     resize.observe(element);
-    const recolor = () => chart?.setOption(option());
-    dark.addEventListener("change", recolor);
     return () => {
-      dark.removeEventListener("change", recolor);
       resize.disconnect();
       chart?.dispose();
       chart = null;

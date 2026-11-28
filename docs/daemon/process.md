@@ -65,7 +65,7 @@ operord 由平台的服务管理器在第一个客户端连接时启动（socket
 
 operord 自己的日志写到 `operord.log`：启动和退出、客户端连接和断开（带 `hello` 里的客户端名）、运行开始、结束和删除、空闲退出、内部错误。超过 10 MiB 时改名为 `operord.log.1`（替换上一个），再开一个新文件。运行本身的输出不写在这里，而是在各自的事件日志里。
 
-已实现（`src/daemon/LogFile.zig`）：operord 通过 `std_options.logFn` 把 `std.log` 接到日志文件，daemon 的代码直接用 `std.log`。每行以 UTC 时间开头，例如 `2026-11-19T10:15:30.123Z info: run 20261119-101530-1 finished`。写日志时屏蔽取消，和 `std.log.defaultLog` 一样。每行同时写到 stderr：在终端里直接运行时能看到，systemd 启动时进 journal，launchd 启动时丢弃。
+已实现（`src/daemon/LogFile.zig`）：operord 通过 `std_options.logFn` 把 `std.log` 接到日志文件，daemon 的代码直接用 `std.log`。每行以 UTC 时间开头，例如 `2026-11-27T03:20:55.123Z info: run 20261127_032055_123_a4f9 finished`。写日志时屏蔽取消，和 `std.log.defaultLog` 一样。每行同时写到 stderr：在终端里直接运行时能看到，systemd 启动时进 journal，launchd 启动时丢弃。
 
 ## 6.6 构建与发布
 

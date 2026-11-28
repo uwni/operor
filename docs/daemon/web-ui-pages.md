@@ -34,7 +34,7 @@
 
 - 页面：`#/recipes?dir=` 选 recipe，也可以在那里新建（先写一个最小的 recipe 再打开）；`#/recipe?path=&adapters=` 编辑。运行列表和运行详情里可以在流程图中打开运行的 recipe，带着它用的 adapter 目录。
 - 代码：`web/src/lib/recipe/` 里，`model.ts` 从 YAML 文档读出任务和步骤，`edit.ts` 改文档，`layout.ts` 排版并算出拖放的位置，`editor.svelte.ts` 是编辑器的状态；节点在 `web/src/components/flow/`，节点库和侧栏在 `web/src/components/editor/`。
-- adapter 目录：依次试地址里给的、上次给这个 recipe 用的（`localStorage`）、它最近一次运行用的、recipe 旁边的 `adapters`、上一级的 `adapters`、`operor web` 工作目录下的 `adapters`，用第一个 `adapters.describe` 成功的；侧栏里可以改。
+- adapter 目录：依次试地址里给的、上次给这个 recipe 用的（`localStorage`）、它最近一次运行用的、`config.toml` 配置的 `adapter_dir`、recipe 旁边的 `adapters`、上一级的 `adapters`、`operor web` 工作目录下的 `adapters`，用第一个 `adapters.describe` 成功的；侧栏里可以改。
 - 结果是对象的命令（`read: "{code:int},{message:string}"`）每个字段一个输出。字段变量名（`<assign>.<字段>`）与 `${...}` 引用都取自 `outline` 的 `assigns`/`connect`；连到参数时声明 `connect.outputs` 里的变量（预编译要求声明各字段变量，不能声明 `<assign>` 本身），参数写入对应的引用。
 - 输入框在离开时写回；新写的列表写成 `[1, 2]`，变量引用写成 `"${v}"`，空的 `{}`、`[]` 有了第一项后改成块的写法，和手写的一样。改动在当前 tick 合并后立即交给 operord 预编译并刷新 `outline`；首次 `outline` 到达前画布按 YAML 降级显示。
 - 参数的文字：流程图和仪器面板把输入的文字读成值、把值写成文字只用 `web/src/lib/args.ts`，所以同样的文字发给仪器的命令一样。按参数声明的类型（`ArgInfo.type`）读：`float` 参数输入 `1` 也是浮点数（整数不按 `precision` 格式化），`int` 只收整数，`bool` 只收 `true`、`false`，不合类型的文字不写回，输入框标红并说明；含 `${` 的是表达式。列表的项没有声明的类型，按 YAML 读：`true`、`1`、`1.0` 或文字，双引号里的是文字，可以有逗号。变量和常量也按 YAML 读。编辑器按值的类型写 YAML（浮点数带小数点，会被读成别的类型的文字加双引号），读回时也分整数和浮点数（`model.ts`），所以输入框显示的文字读回来还是同一个值。`adapters.describe` 的默认值带着类型（5.3），页面不从文字猜。
@@ -76,11 +76,11 @@ REPL 页面（`#/repl`）是 `operor repl`，放在页面上的终端里：命�
 
 ## 8.3.7 运行
 
-- **运行列表**：由 `runs.subscribe`（8.3.9）维持，命令行提交的运行也会出现。显示 ID、recipe、状态、开始和结束时间、是否 dry-run；可以停止、删除，可以在流程图里打开它的 recipe。
-- **运行详情**：先 `run.get`，再 `run.subscribe`（`frames: true`）。事件按顺序列出，警告和错误用颜色区分；`live` 事件单独显示，只保留最新值。断线重连后用 `from_seq` 接着订阅，不重复也不遗漏（5.4）。
-- **曲线**：画 `run.frames` 推送的帧，列名来自 `run.get` 的 `columns`。横轴默认是帧的序号，也可以选某一列；纵轴可以选几列；值按数字解析，不是数字的地方断开。帧不回放（5.4），所以只能画出打开页面之后收到的帧，加上 `run.get` 的最新一帧；每条曲线只保留最近的 50,000 帧（`web/src/lib/frames.ts`）。页面打开时运行已经结束的，不画只有一个点的图，而是说明数据在哪个文件里（`run.get` 的 `data_file`；dry run 不写数据文件）。
-- **文件**：`run.get` 的 `data_file` 和 `files`。数据文件的路径可以复制；recipe 和 adapter 是运行当时编译的那一份（5.4），用 `run.file` 取回，可以在页面里查看，也可以下载（`Blob`）。取回的内容按文件名缓存在页面里，只取一次（`src/lib/files.ts`）。在有这两个字段之前记录的运行没有这一节。
-- **状态栏**：和网关的连接状态，operord 的版本和 pid（`daemon.status`）。
+- **运行列表**：由 `runs.subscribe`（8.3.9）维持，命令行提交的运行也会出现。显示 ID、recipe、状态、开始和结束时间、是否 dry-run；默认标签隐藏已归档运行，并提供独立的 `Archived` 标签页；支持停止、归档/取消归档（`run.archive`）、一键下载完整 ZIP 包（`GET /api/run-archive`）、二次确认永久删除（`run.remove`），以及在流程图里打开它的 recipe。
+- **运行详情**：先 `run.get`，再 `run.subscribe`（`frames: true`）。事件按顺序列出，警告和错误用颜色区分；`live` 事件单独显示，只保留最新值。断线重连后用 `from_seq` 接着订阅，不重复也不遗漏（5.4）。已结束运行在顶栏提供打包下载与归档按钮，底部 Danger Zone 卡片提供二次确认永久删除。
+- **曲线与结果**：运行中实时画 `run.frames` 推送的帧（每条曲线保留最近 50,000 帧，`web/src/lib/frames.ts`）；有持久化输出（CSV 或 PostgreSQL）时，无论刷新页面还是运行结束后，均通过 `run.data` 按步长抽样加载历史数据画图，并在 Results 标签提供分页结果表与数据源切换。横轴默认是帧的序号，也可以选某一列；纵轴可以选几列；值按数字解析，不是数字的地方断开。
+- **文件**：`run.get` 的 `data_file` 和 `files`。数据文件的路径可以复制；recipe 和 adapter 是运行当时编译的那一份（5.4），用 `run.file` 取回，可以在页面里查看，也可以下载（`Blob`）。取回的内容按文件名缓存在页面里，只取一次（`web/src/components/RunFiles.svelte`）。在有这两个字段之前记录的运行没有这一节。
+- **状态栏**：和网关的连接状态，operord 的版本和 pid（来自 `hello` 响应）。
 
 事件的文字：措辞只有一份，`operor run` 和页面共用。诊断消息在 `src/diagnostic_messages.zon`，诊断那一行里消息以外的词（严重级别、位置、上下文、源码片段）在 `src/diagnostic_line.zon`，其他事件的每一行在 `src/run_messages.zon`，仪器错误的说明在 `InstrumentSession.error_descriptions`；`src/messages.zig` 在编译期检查三张 `.zon` 表只使用两边都认得的占位符语法（`{{`、`}}`、`{[name]s}`、`{[name]d}`，`tty.styledPlaceholders` 也共用同一个解析器），并用唯一的 `lineLevel` 按行首标签或前缀算出每条消息和诊断严重级别的 `LineLevel`（终端着色的 `TextRenderer.line` 也走这里）。网关通过 `/api/info`（`src/web/Gateway/info.zig`）把措辞表、对应的 `message_levels` / `diagnostic_levels`，以及程序名、客户端名和版本不一致的提示语一起交给页面，三张 `.zon` 表的键名集合生成到 `web/src/lib/gateway.gen.ts`（`RunMessageKey`、`DiagnosticMessageKey`、`DiagnosticLineKey`），改名或漏写都会在编译期报错。缓冲区占用的百分比和 teardown 的时限也写在事件里，旧记录里没有的由 operord 读回时补上（5.4），页面不用自己算，也不用补；失败的运行没有错误名时，和 `operor attach` 一样用 `run_failed_unknown` 那一行。页面的渲染代码对事件的每个类型和 `kind` 做穷尽的 switch，类型来自生成的协议类型（8.3.8），新增事件时少写一种，TypeScript 就编译不过。
 

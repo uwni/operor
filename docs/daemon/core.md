@@ -35,14 +35,14 @@ pub fn unsubscribeFrames(run: *Run, subscription: *Subscription) void;
 
 | 事件 | 内容 | `operor run` 打印的文本 |
 |---|---|---|
-| `plan` | 预计迭代次数（可能未知）和数据文件（可能没有）；运行准备好之后才发 | `[PLAN] Expected iterations: …`、`[PLAN] Data file: …` |
+| `plan` | 预计迭代次数（可能未知）、数据文件与数据库表（可选）；运行准备好之后才发 | `[PLAN] Expected iterations: …`、`[PLAN] Data file: …`、`[PLAN] Database table: …` |
 | `task` | 任务序号和名字 | `[task] <name>` |
 | `dry_run` | 适配器名和渲染后的命令 | `[dry-run] psu.yaml -> VOLT 5,(@1,2)` |
 | `live` | 当前任务和 echo 变量的值 | 终端底部的实时显示区 |
-| `warning` | 缓冲区使用率过高、帧溢出、帧缓冲已满、事件丢失 | `[WARN] …`，有的附带 `[HINT] …` |
-| `setup_error` | 打不开适配器目录、加载不了 VISA、打不开仪器、仪器被别的运行或会话占用、数据文件已存在或建不了 | `error: …` |
+| `warning` | 缓冲区使用率过高、帧溢出、帧缓冲已满、事件丢失、数据库连接断开/恢复/缓冲满、采样线程提权被拒、缓冲大小自动调整 | `[WARN] …` / `[INFO] …`，有的附带 `[HINT] …` |
+| `setup_error` | 打不开适配器目录、加载不了 VISA、打不开仪器、仪器被别的运行或会话占用、数据文件已存在或建不了、未配置数据库或数据库准备失败 | `error: …` |
 | `diagnostic` | recipe 或适配器的问题（见 4.4） | `error: '<file>' …` |
-| `run_error` | 运行中的错误：文件 sink 写入失败、teardown 的步骤出错或超时 | `[ERROR] …` |
+| `run_error` | 运行中的错误：文件/数据库 sink 写入失败、teardown 的步骤出错或超时 | `[ERROR] …` |
 | `summary` | 缓冲区容量、最大和当前使用量、溢出次数 | `[SUMMARY] …` |
 | `teardown` | recipe 的 teardown 开始执行（第 7 节） | `[teardown]` |
 | `state` | 新状态；运行的最后一个事件总是终态 | 无 |

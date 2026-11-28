@@ -2,8 +2,8 @@
 // runs, `#/runs/<id>` for one run, `#/recipes?dir=<dir>` for choosing a
 // recipe, `#/recipe?path=<path>&adapters=<dir>` for editing one,
 // `#/instruments?adapters=<dir>` for choosing an instrument,
-// `#/panel?adapters=<dir>&adapter=<file>&resource=<address>` for its panel
-// and `#/repl` for the REPL.
+// `#/panel?adapters=<dir>&adapter=<file>&resource=<address>` for its panel,
+// `#/repl` for the REPL, and `#/settings` for settings.
 
 type Route =
   | { name: "runs" }

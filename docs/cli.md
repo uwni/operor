@@ -1,16 +1,16 @@
 # CLI
 
 ```text
-operor run -d <adapter_dir> <recipe> [--preview] [--dry-run] [--visa-lib <path>]
-operor repl [-r <resource>] [--visa-lib <path>]
-operor submit -d <adapter_dir> <recipe> [--dry-run] [--attach]
-operor ps [--json]
-operor attach <run> [--json]
-operor stop <run>
-operor rm <run>...
-operor daemon start|stop [--cancel-runs]|status|install|uninstall
-operor web [--port <port>] [--no-browser]
-operord [--visa-lib <path>] [--idle-timeout <seconds>]
+operor [--config <path>] run -d <adapter_dir> <recipe> [--preview] [--dry-run] [--note <str>] [--visa-lib <path>]
+operor [--config <path>] repl [-r <resource>] [--visa-lib <path>]
+operor [--config <path>] submit -d <adapter_dir> <recipe> [--dry-run] [--note <str>] [--attach]
+operor [--config <path>] ps [--json]
+operor [--config <path>] attach <run> [--json]
+operor [--config <path>] stop <run>
+operor [--config <path>] rm <run>...
+operor [--config <path>] daemon start|stop [--cancel-runs]|status|install|uninstall
+operor [--config <path>] web [--port <port>] [--no-browser]
+operord [--config <path>] [--visa-lib <path>] [--idle-timeout <seconds>]
 ```
 
 Command behavior:
@@ -28,10 +28,10 @@ Command behavior:
 
 ```sh
 operor submit -d test-data/adapters test-data/recipes/phase_power.yaml
-operor ps                                  # list runs and their status
-operor attach 20261118-153012-1            # show a run's output, as `run` would
-operor stop 20261118-153012-1              # stop it like Ctrl-C stops `run`
-operor rm 20261118-153012-1                # delete the record of a finished run
+operor ps                                       # list runs and their status
+operor attach 20261127_032055_123_a4f9          # show a run's output, as `run` would
+operor stop 20261127_032055_123_a4f9            # stop it like Ctrl-C stops `run`
+operor rm 20261127_032055_123_a4f9              # delete the record of a finished run
 ```
 
 - `submit` prints the run's ID; `submit --attach` shows the output right away. Run IDs are the start time in UTC and a number.
@@ -65,7 +65,7 @@ It serves a page on `127.0.0.1`, opens it in your default browser, and keeps run
 
 - Only this computer can reach the page. `operor web` prints the page's address, which ends with a token made at every start; the page works only with the token, so other users of the computer and other web pages cannot use it. Open the printed address again after restarting `operor web`.
 - `--port` picks the port; by default the system picks a free one. `--no-browser` only prints the address.
-- The plot shows the frames produced while the page is open. All data are in the run's data file (`pipeline.file_path`), which the run's page names under Files, next to the recipe and adapters as the run used them, to view or download.
+- While a run is active, the plot streams live frames; for any run with a persisted CSV file or PostgreSQL table, reloading or opening an ended run also plots downsampled historical data and offers a paginated Results table. The run's Files tab lists the data path and the compiled recipe/adapter snapshots for viewing or downloading.
 - Recipes can be edited as flowcharts: open Recipes in the page, choose or create one, and save, dry-run or run it from there ([the design](daemon/web-ui-pages.md), section 8.3.5). The page lists the recipes in YAML (`.yaml`, in any case); recipes in TOML run with `operor run` but are not listed, since the editor writes YAML. Single instruments can be controlled from panels: open Instruments, choose an adapter and an address, and open the panel, which has a control for each command that only writes and a reading for each command that reads, shown as digits, a seven-segment display, a gauge, a bar, a trend or a light. While a panel is open it holds its instrument, so runs cannot use it; Release lets it go. Edited layouts are kept next to the adapter in `<adapter>.panel.json`, for all instruments of that model (section 8.3.6).
 - The REPL page runs [`operor repl`](repl.md) in a terminal, with `operord` opening the instruments: the same commands, line editing and history. It keeps running, and keeps its instruments, while other pages show; `quit`, reloading or closing the page gives them back.
 
@@ -103,7 +103,7 @@ A run opens the instruments of its recipe when it starts and closes them when it
 - The runs of `operord` and the REPLs that go through it check with each other. The one that comes second fails and says who has the instrument:
 
   ```text
-  error: cannot use instrument 'psu' at 'TCPIP0::192.168.1.20::5025::SOCKET': run 20261119-092230-1 is using it
+  error: cannot use instrument 'psu' at 'TCPIP0::192.168.1.20::5025::SOCKET': run 20261127_032055_123_a4f9 is using it
   ```
 
 - Other programs, such as NI MAX, a pyvisa script, or `operor run` in another terminal, are kept out by the instrument's VISA lock, which is held while the instrument is open:

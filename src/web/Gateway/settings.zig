@@ -9,16 +9,11 @@ const serde = @import("serde");
 const api = @import("../api.zig");
 const Gateway = @import("../Gateway.zig");
 const auth = @import("auth.zig");
+const http = @import("http.zig");
 
 const Config = protocol.Config;
 
-const max_settings_len = 64 * 1024;
 const max_request_len = 128 * 1024;
-
-const text_type: std.http.Header = .{ .name = "content-type", .value = "text/plain; charset=utf-8" };
-const json_type: std.http.Header = .{ .name = "content-type", .value = "application/json" };
-const no_store: std.http.Header = .{ .name = "cache-control", .value = "no-store" };
-const no_sniff: std.http.Header = .{ .name = "x-content-type-options", .value = "nosniff" };
 
 pub fn handle(
     gateway: *const Gateway,
@@ -27,49 +22,49 @@ pub fn handle(
     arena: std.mem.Allocator,
 ) !bool {
     if (identity.role == .user) {
-        return respondText(arena, request, .forbidden, "only administrators can view or edit settings");
+        return http.respondText(request, .forbidden, "only administrators can view or edit settings");
     }
     const method = request.head.method;
-    if (method == .GET or method == .HEAD) {
+    if (http.isRead(method)) {
         const body = try readJson(gateway, arena);
-        return respondJson(request, body);
+        return http.respondJson(request, body);
     }
     if (method == .PUT) {
         const path = gateway.options.config_path orelse {
-            return respondText(arena, request, .bad_request, "no settings file path is available");
+            return http.respondText(request, .bad_request, "no settings file path is available");
         };
         var body_buffer: [8192]u8 = undefined;
         const body_reader = try request.readerExpectContinue(&body_buffer);
         const raw_body = body_reader.allocRemaining(arena, .limited(max_request_len + 1)) catch |err| switch (err) {
-            error.StreamTooLong => return respondText(arena, request, .payload_too_large, "settings request is too large"),
+            error.StreamTooLong => return http.respondText(request, .payload_too_large, "settings request is too large"),
             else => |e| return e,
         };
         const req = serde.json.fromSlice(api.SettingsWriteRequest, arena, raw_body) catch {
-            return respondText(arena, request, .bad_request, "invalid settings payload");
+            return http.respondText(request, .bad_request, "invalid settings payload");
         };
         const toml_text = if (req.raw) |r|
             r
         else if (req.config) |cfg|
             try formatToml(arena, cfg)
         else
-            return respondText(arena, request, .bad_request, "either 'raw' or 'config' is required");
+            return http.respondText(request, .bad_request, "either 'raw' or 'config' is required");
 
-        if (toml_text.len > max_settings_len) {
-            return respondText(arena, request, .payload_too_large, "settings file exceeds 64 KiB limit");
+        if (toml_text.len > Config.max_file_size) {
+            return http.respondText(request, .payload_too_large, "settings file exceeds 64 KiB limit");
         }
         var problem: Config.Problem = .{ .path = path };
         const parsed = Config.parse(arena, toml_text, &problem) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => {
                 const msg = try formatProblem(arena, problem, err);
-                return respondText(arena, request, .bad_request, msg);
+                return http.respondText(request, .bad_request, msg);
             },
         };
         writeAtomic(gateway.io, path, toml_text) catch |err| switch (err) {
-            error.AccessDenied, error.PermissionDenied => return respondText(arena, request, .forbidden, "permission denied writing settings file"),
+            error.AccessDenied, error.PermissionDenied => return http.respondText(request, .forbidden, "permission denied writing settings file"),
             else => {
                 const msg = try arena.print("could not write settings file: {t}", .{err});
-                return respondText(arena, request, .internal_server_error, msg);
+                return http.respondText(request, .internal_server_error, msg);
             },
         };
         const response_json = try serde.json.toSlice(arena, api.SettingsResponse{
@@ -81,14 +76,9 @@ pub fn handle(
             .parse_error = null,
             .pg_enabled = gateway.options.pg_enabled,
         });
-        return respondJson(request, response_json);
+        return http.respondJson(request, response_json);
     }
-    try request.respond("method not allowed\n", .{
-        .status = .method_not_allowed,
-        .keep_alive = request.head.keep_alive,
-        .extra_headers = &.{ .{ .name = "allow", .value = "GET, HEAD, PUT" }, text_type },
-    });
-    return request.head.keep_alive;
+    return http.respondMethodNotAllowed(request, "GET, HEAD, PUT");
 }
 
 fn readJson(gateway: *const Gateway, arena: std.mem.Allocator) ![]u8 {
@@ -104,7 +94,7 @@ fn readJson(gateway: *const Gateway, arena: std.mem.Allocator) ![]u8 {
             .pg_enabled = gateway.options.pg_enabled,
         });
     }
-    const raw = std.Io.Dir.cwd().readFileAlloc(gateway.io, path.?, arena, .limited(max_settings_len)) catch |err| switch (err) {
+    const raw = std.Io.Dir.cwd().readFileAlloc(gateway.io, path.?, arena, .limited(Config.max_file_size)) catch |err| switch (err) {
         error.FileNotFound => {
             return serde.json.toSlice(arena, api.SettingsResponse{
                 .path = path,
@@ -147,7 +137,7 @@ fn readJson(gateway: *const Gateway, arena: std.mem.Allocator) ![]u8 {
 
 /// Formats a structured `Config` into clean TOML, omitting unset fields and
 /// default-valued optional sections so `config.toml` stays concise.
-pub fn formatToml(allocator: std.mem.Allocator, config: Config) ![]u8 {
+fn formatToml(allocator: std.mem.Allocator, config: Config) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(allocator);
     errdefer out.deinit();
     const w = &out.writer;
@@ -253,24 +243,6 @@ fn formatProblem(arena: std.mem.Allocator, problem: Config.Problem, err: anyerro
     var out: std.Io.Writer.Allocating = .init(arena);
     try Config.writeProblem(&out.writer, problem, err);
     return out.toOwnedSlice();
-}
-
-fn respondJson(request: *std.http.Server.Request, json: []const u8) !bool {
-    try request.respond(json, .{
-        .keep_alive = request.head.keep_alive,
-        .extra_headers = &.{ json_type, no_store, no_sniff },
-    });
-    return request.head.keep_alive;
-}
-
-fn respondText(arena: std.mem.Allocator, request: *std.http.Server.Request, status: std.http.Status, text: []const u8) !bool {
-    const body = try arena.print("{s}\n", .{text});
-    try request.respond(body, .{
-        .status = status,
-        .keep_alive = false,
-        .extra_headers = &.{ text_type, no_store, no_sniff },
-    });
-    return false;
 }
 
 test "formatToml round-trips through Config.parse and escapes paths cleanly" {

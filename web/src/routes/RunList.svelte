@@ -25,7 +25,7 @@
   import * as Tooltip from "$lib/components/ui/tooltip";
   import RemoveRunDialog from "../components/RemoveRunDialog.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
-  import { app, hasEnded, info, rpc, setRunArchived, stopRun, token } from "../lib/app.svelte";
+  import { app, hasEnded, info, removeRun, setRunArchived, stopRun, token } from "../lib/app.svelte";
   import { baseName, dateTime, duration } from "../lib/format";
   import { downloadRunArchive } from "../lib/gateway";
   import type { RunInfo } from "../lib/protocol.gen";
@@ -115,7 +115,7 @@
   async function confirmRemove(id: string): Promise<void> {
     pendingRemove = null;
     try {
-      await rpc().call("run.remove", { run: id });
+      await removeRun(id);
       toast.success(`Deleted ${id}`);
     } catch (error) {
       problem = `Could not delete ${id}: ${errorText(error)}`;

@@ -10,7 +10,6 @@ const EventArchive = @This();
 const std = @import("std");
 const serde = @import("serde");
 const messages = @import("messages");
-const tty = @import("../tty.zig");
 const event = @import("../executor/event.zig");
 const TextRenderer = @import("../executor/TextRenderer.zig");
 
@@ -76,23 +75,12 @@ pub const Record = struct {
     ) !?Record {
         if (ev.* == .live) return null;
 
-        var styled: std.Io.Writer.Allocating = .init(allocator);
-        defer styled.deinit();
-        try TextRenderer.write(&styled.writer, ev.*);
-
         var plain: std.Io.Writer.Allocating = .init(allocator);
-        errdefer plain.deinit();
-        try tty.writeWithoutStyles(&plain.writer, styled.written());
+        defer plain.deinit();
+        try TextRenderer.writePlain(allocator, &plain.writer, ev.*);
 
-        const trimmed = std.mem.trimEnd(u8, plain.written(), "\n");
-        const message = if (trimmed.len > 0)
-            try allocator.dupe(u8, trimmed)
-        else switch (ev.*) {
-            .state => |s| try allocator.print("state: {s}", .{@tagName(s.status)}),
-            else => try allocator.dupe(u8, ""),
-        };
+        const message = try allocator.dupe(u8, std.mem.trimEnd(u8, plain.written(), "\n"));
         errdefer allocator.free(message);
-        plain.deinit();
 
         const payload = try serde.json.toSlice(allocator, ev.*);
         errdefer allocator.free(payload);

@@ -5,12 +5,10 @@ const Context = @import("Context.zig");
 const args_mod = @import("args.zig");
 const daemon_client = @import("daemon_client.zig");
 
-/// Parser table for the `repl` command.
 const parsers = .{
     .str = clap.parsers.string,
 };
 
-/// Parameter definitions for the `repl` command.
 const params = clap.parseParamsComptime(
     \\-h, --help              Display this help and exit.
     \\    --visa-lib <str>    Path to VISA shared library (overrides platform default).
@@ -18,7 +16,6 @@ const params = clap.parseParamsComptime(
     \\
 );
 
-/// Parsed result type for the `repl` command.
 const Args = clap.ResultEx(clap.Help, &params, parsers);
 
 /// Parses and executes the `repl` command. When operord is running, or the

@@ -118,7 +118,6 @@ pub const TemplateIterator = struct {
         }
         if (brace == '}') return error.UnmatchedClosingBrace;
 
-        // Opening '{': find its closing '}'.
         var end = start + 1;
         while (end < self.fmt.len and self.fmt[end] != '}') : (end += 1) {
             if (self.fmt[end] == '{') return error.UnsupportedPlaceholder;

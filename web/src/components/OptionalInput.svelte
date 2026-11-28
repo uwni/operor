@@ -3,7 +3,6 @@
   import type { Snippet } from "svelte";
   import type { HTMLInputAttributes } from "svelte/elements";
   import * as InputGroup from "$lib/components/ui/input-group";
-  import { cn } from "$lib/utils";
 
   let {
     id,
@@ -13,9 +12,7 @@
     list,
     inputmode,
     clearLabel = "Clear",
-    clearTitle = "Clear (omit from file)",
     live = false,
-    class: className,
     trailing,
     oncommit,
   }: {
@@ -26,10 +23,8 @@
     list?: string;
     inputmode?: HTMLInputAttributes["inputmode"];
     clearLabel?: string;
-    clearTitle?: string;
     /** Emit `oncommit` on every input event instead of only on change/blur. */
     live?: boolean;
-    class?: string;
     trailing?: Snippet;
     oncommit: (value: string) => void;
   } = $props();
@@ -39,7 +34,7 @@
   <InputGroup.Input
     {id}
     {type}
-    class={cn("font-mono", className)}
+    class="font-mono"
     {value}
     {placeholder}
     {list}
@@ -57,7 +52,7 @@
           type="button"
           size="icon-xs"
           aria-label={clearLabel}
-          title={clearTitle}
+          title="Clear (omit from file)"
           onclick={() => oncommit("")}
         >
           <XIcon />

@@ -28,7 +28,8 @@ io: std.Io,
 /// The runs directory. Owned.
 dir: std.Io.Dir,
 activity: *Activity,
-/// Optional storage backend used to mark interrupted runs failed on startup.
+/// Optional storage backend used to mark interrupted runs failed on startup
+/// and to serve persisted `run.data` queries.
 store: ?RunStore = null,
 mutex: std.Io.Mutex = .init,
 records: std.array_hash_map.String(*Record) = .empty,

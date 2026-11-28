@@ -165,6 +165,20 @@ pub fn writeRunFailed(writer: *std.Io.Writer, err: ?[]const u8) !void {
     try writer.print(line(messages.run_failed_unknown), .{});
 }
 
+/// Renders `ev` as plain text (without ANSI styles) for persisted logs
+/// (`run_events` and ZIP `log.txt`). Non-failed `.state` transitions produce
+/// `"state: <status>\n"` so lifecycle transitions remain visible in logs.
+pub fn writePlain(allocator: std.mem.Allocator, writer: *std.Io.Writer, ev: event.Event) !void {
+    var styled: std.Io.Writer.Allocating = .init(allocator);
+    defer styled.deinit();
+    try write(&styled.writer, ev);
+    if (styled.written().len > 0) {
+        try tty.writeWithoutStyles(writer, styled.written());
+    } else if (ev == .state) {
+        try writer.print("state: {s}\n", .{@tagName(ev.state.status)});
+    }
+}
+
 /// `text` as the terminal shows it: its leading tag, "error: " or
 /// "warning: " colored by `messages.lineLevel`, and a newline.
 fn line(comptime text: []const u8) []const u8 {

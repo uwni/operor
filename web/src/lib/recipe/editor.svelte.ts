@@ -110,8 +110,8 @@ export class RecipeEditor {
 
   /**
    * Uses the first directory operord can describe: the one asked for, the one
-   * used last for this recipe or by its last run, or an `adapters` directory
-   * next to the recipe or where `operor web` runs.
+   * used last for this recipe or by its last run, `adapter_dir` from
+   * `config.toml`, or an `adapters` directory next to the recipe or cwd.
    */
   async findAdapters(preferred: string | null): Promise<void> {
     const recipeDir = dirName(this.path);
@@ -290,7 +290,7 @@ export class RecipeEditor {
     else this.#addTaskWith(step);
   }
 
-  /** Adds a task at the end, with `step` in it when given. */
+  /** Adds an empty task at the end. */
   addTask(): void {
     this.#addTaskWith(null);
   }

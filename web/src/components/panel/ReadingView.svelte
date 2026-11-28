@@ -32,7 +32,7 @@
       .map(([name, value]) => `${name} ${value}`)
       .join(", "),
   );
-  /** The scale of bars: the reading's, or from 0 to what it read. */
+  /** The scale for gauge and bar readings: explicit bounds, or from 0 to observed values. */
   const scale = $derived.by(() => {
     const seen = typeof shown === "number" ? [...request.history, shown] : request.history;
     const bottom = reading.min ?? Math.min(0, ...seen);

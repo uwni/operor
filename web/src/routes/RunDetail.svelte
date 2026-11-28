@@ -29,14 +29,13 @@
   import RunPlotCard, { type PlotMeta } from "../components/RunPlotCard.svelte";
   import RunResults from "../components/RunResults.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
-  import { app, hasEnded, info, rpc, setRunArchived, stopRun, token } from "../lib/app.svelte";
-  import { logLines, type LogLine, type Texts } from "../lib/events";
+  import { app, hasEnded, info, removeRun, rpc, setRunArchived, stopRun, token } from "../lib/app.svelte";
+  import { isIssueLine, logLines, type LogLine, type Texts } from "../lib/events";
   import { baseName, dateTime, duration } from "../lib/format";
   import { FrameSeries } from "../lib/frames";
   import { downloadRunArchive } from "../lib/gateway";
   import {
     Code,
-    finalStatuses,
     type ActualDataSource,
     type DataSource,
     type Live,
@@ -79,7 +78,7 @@
   /** The next event to ask for when subscribing (again). */
   let nextSeq = 1;
   const texts: Texts = $derived(info());
-  const issueCount = $derived(lines.filter((line) => line.level === "warning" || line.level === "error").length);
+  const issueCount = $derived(lines.filter(isIssueLine).length);
   const hasPersisted = $derived(dataFile !== null || databaseTable !== null);
 
   $effect(() => {
@@ -92,7 +91,7 @@
       }
       if (params.seq < nextSeq) return;
       nextSeq = params.seq + 1;
-      if (params.event.type === "state" && finalStatuses.includes(params.event.data.status)) {
+      if (params.event.type === "state" && hasEnded(params.event.data)) {
         live = null;
         if (dataFile !== null || databaseTable !== null) resultsRefreshKey++;
       }
@@ -119,7 +118,7 @@
       databaseTable = got.database_table ?? null;
       files = got.files ?? [];
       const persisted = dataFile !== null || databaseTable !== null;
-      const ended = finalStatuses.includes(got.run.status);
+      const ended = hasEnded(got.run);
 
       if (!tabInitialized) {
         tabInitialized = true;
@@ -246,7 +245,7 @@
   async function confirmRemove(): Promise<void> {
     confirmRemoveOpen = false;
     try {
-      await rpc().call("run.remove", { run: id });
+      await removeRun(id);
       toast.success(`Deleted ${id}`);
       location.hash = "#/";
     } catch (error) {

@@ -7,6 +7,7 @@
   import { argText, parseList, scalarType } from "../../lib/args";
   import { getEditor, scalarVarsList } from "../../lib/recipe/context";
   import type { CrossJoinAxis, Path } from "../../lib/recipe/model";
+  import { errorText } from "../../lib/rpc";
 
   let { taskPath, index, axis, top }: { taskPath: Path; index: number; axis: CrossJoinAxis; top: number } = $props();
   const editor = getEditor();
@@ -50,7 +51,7 @@
       editor.setCrossJoinValues(taskPath, index, parseList(event.currentTarget.value, item));
       valuesProblem = null;
     } catch (error) {
-      valuesProblem = error instanceof Error ? error.message : String(error);
+      valuesProblem = errorText(error);
     }
   }
 </script>

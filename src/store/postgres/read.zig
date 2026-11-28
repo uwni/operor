@@ -15,15 +15,15 @@ const Config = protocol.Config;
 const RunStore = operor.RunStore;
 
 /// Maximum time a single `readRows` call waits for PostgreSQL.
-pub const read_timeout: std.Io.Duration = .fromSeconds(5);
+const read_timeout: std.Io.Duration = .fromSeconds(5);
 
-pub const TableRef = struct {
+const TableRef = struct {
     schema_name: []const u8,
     table_name: []const u8,
 };
 
 /// Parses `<schema>.<table>` into validated PostgreSQL identifiers.
-pub fn parseTableRef(table_ref: []const u8) error{InvalidTableRef}!TableRef {
+fn parseTableRef(table_ref: []const u8) error{InvalidTableRef}!TableRef {
     const dot = std.mem.findScalar(u8, table_ref, '.') orelse return error.InvalidTableRef;
     if (std.mem.findScalarPos(u8, table_ref, dot + 1, '.') != null) return error.InvalidTableRef;
     const schema_name = table_ref[0..dot];
@@ -34,14 +34,14 @@ pub fn parseTableRef(table_ref: []const u8) error{InvalidTableRef}!TableRef {
     return .{ .schema_name = schema_name, .table_name = table_name };
 }
 
-pub fn writeColumnsQuery(w: *std.Io.Writer) std.Io.Writer.Error!void {
+fn writeColumnsQuery(w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.writeAll(
         "select column_name from information_schema.columns " ++
             "where table_schema = $1 and table_name = $2 order by ordinal_position",
     );
 }
 
-pub fn writeCountQuery(w: *std.Io.Writer, ref: TableRef) std.Io.Writer.Error!void {
+fn writeCountQuery(w: *std.Io.Writer, ref: TableRef) std.Io.Writer.Error!void {
     try w.writeAll("select count(*) from ");
     try schema.writeTableRef(w, ref.schema_name, ref.table_name);
 }
@@ -49,7 +49,7 @@ pub fn writeCountQuery(w: *std.Io.Writer, ref: TableRef) std.Io.Writer.Error!voi
 /// Builds the bounded `SELECT` query with every column cast to `::text`.
 /// - `stride == 1`: parameters `($1 = limit, $2 = offset)`.
 /// - `stride > 1`: parameters `($1 = offset, $2 = stride, $3 = limit)`.
-pub fn writeSelectRows(
+fn writeSelectRows(
     w: *std.Io.Writer,
     ref: TableRef,
     columns: []const []const u8,
@@ -227,15 +227,9 @@ fn executeRead(
         }
         const cells = try arena.alloc(?[]const u8, columns.items.len);
         for (0..columns.items.len) |col_i| {
-            if (try row.get(?[]const u8, col_i)) |text| {
-                cells[col_i] = try arena.dupe(u8, text);
-                used_bytes += text.len + 4;
-            } else {
-                cells[col_i] = null;
-                used_bytes += 5;
-            }
+            cells[col_i] = if (try row.get(?[]const u8, col_i)) |text| try arena.dupe(u8, text) else null;
         }
-        used_bytes += 4;
+        used_bytes += RunStore.estimateRowBytes(cells);
         try rows.append(arena, cells);
     }
     try res.drain();

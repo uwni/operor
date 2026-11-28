@@ -62,8 +62,8 @@ pub const WebUser = struct {
     user: []const u8,
     /// Secret bearer/URL token for this user (at least 16 URL-safe bytes).
     token: []const u8,
-    /// `user` (default) can cancel/remove only their own runs; `admin` can
-    /// manage any run.
+    /// `user` (default) can cancel/archive/remove only their own runs and
+    /// cannot view or edit `/api/settings`; `admin` can manage any run and settings.
     role: Role = .user,
 };
 
@@ -90,7 +90,7 @@ pub const Database = struct {
     /// The most connections operord keeps to the server.
     pool_size: u16 = 4,
     /// Schema for shared metadata tables (`recipes`, `adapters`, `runs`,
-    /// `run_adapters`).
+    /// `run_adapters`, `run_events`).
     meta_schema: []const u8 = "operor",
     /// Default schema for per-run measurement data tables.
     data_schema: []const u8 = "runs",
@@ -176,7 +176,7 @@ pub fn defaultPath(io: std.Io, allocator: std.mem.Allocator, environ: *const std
     return try std.Io.Dir.path.join(allocator, &.{ base, "operor", file_name });
 }
 
-const max_file_size = 64 * 1024;
+pub const max_file_size = 64 * 1024;
 
 /// True when `name` is a valid PostgreSQL identifier (non-empty, at most
 /// 63 bytes, and free of NUL bytes).

@@ -1,6 +1,6 @@
 //! The HTTP and WebSocket interface of `operor web` (docs/daemon/web-ui.md,
 //! 8.3.2 & 8.3.4): endpoints, query parameters, token format, client-name
-//! conventions, and the JSON types of `/api/info` and `/api/files`.
+//! conventions, and the JSON types of `/api/info`, `/api/files`, and `/api/settings`.
 //! `src/web/gateway_ts.zig` generates `web/src/lib/gateway.gen.ts` from here,
 //! so the gateway and the page cannot drift.
 const std = @import("std");

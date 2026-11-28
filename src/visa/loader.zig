@@ -6,10 +6,7 @@ const platform = if (builtin.os.tag == .windows)
 else
     @import("loader/posix.zig");
 
-// ---------------------------------------------------------------------------
-// Vtable — resolved by `load()` at run time; `Env` does so on first use.
-// ---------------------------------------------------------------------------
-
+/// Resolved by `load()` at run time; `Env` does so on first use.
 pub const Vtable = struct {
     // Required — every VISA implementation must provide these.
     viOpenDefaultRM: *const fn (c.ViPSession) callconv(.c) c.ViStatus,

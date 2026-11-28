@@ -41,11 +41,6 @@ pub fn format(t: Utc, w: *std.Io.Writer) std.Io.Writer.Error!void {
 /// `YYYYMMDD_HHMMSS_mmm_xxxx` (24 ASCII characters).
 pub const run_id_len = 24;
 
-/// Writes the time as "20261118-153012", for `std.fmt.alt(t, .formatCompact)`.
-pub fn formatCompact(t: Utc, w: *std.Io.Writer) std.Io.Writer.Error!void {
-    try w.print("{d:0>4}{d:0>2}{d:0>2}-{d:0>2}{d:0>2}{d:0>2}", .{ t.year, t.month, t.day, t.hour, t.minute, t.second });
-}
-
 /// Writes the time as "20261118_153012_345", the prefix of a run ID.
 pub fn formatRunStamp(t: Utc, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("{d:0>4}{d:0>2}{d:0>2}_{d:0>2}{d:0>2}{d:0>2}_{d:0>3}", .{
@@ -84,7 +79,6 @@ test "times are split into UTC date and time of day" {
     }, t);
     var buffer: [32]u8 = undefined;
     try std.testing.expectEqualStrings("2026-11-18 15:30:12 UTC", try std.mem.print(&buffer, "{f}", .{t}));
-    try std.testing.expectEqualStrings("20261118-153012", try std.mem.print(&buffer, "{f}", .{std.fmt.alt(t, .formatCompact)}));
     try std.testing.expectEqualStrings("20261118_153012_345", try std.mem.print(&buffer, "{f}", .{std.fmt.alt(t, .formatRunStamp)}));
 
     var id_buf: [run_id_len]u8 = undefined;

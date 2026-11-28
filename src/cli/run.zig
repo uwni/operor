@@ -5,15 +5,12 @@ const settings_mod = @import("settings");
 const Context = @import("Context.zig");
 const args_mod = @import("args.zig");
 
-/// Parser table for the `run` command.
 const parsers = .{
     .adapter_dir = clap.parsers.string,
     .recipe = clap.parsers.string,
-    .u64 = clap.parsers.int(u64, 10),
     .str = clap.parsers.string,
 };
 
-/// Parameter definitions for the `run` command.
 const params = clap.parseParamsComptime(
     \\-h, --help                          Display this help and exit.
     \\-d, --adapter-dir <adapter_dir>       Path to adapter directory.
@@ -25,7 +22,6 @@ const params = clap.parseParamsComptime(
     \\
 );
 
-/// Parsed result type for the `run` command.
 const Args = clap.ResultEx(clap.Help, &params, parsers);
 
 /// Parses and executes the `run` command, including preview mode.

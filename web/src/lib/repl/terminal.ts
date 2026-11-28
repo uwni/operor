@@ -50,7 +50,7 @@ const palettes: Record<"light" | "dark", ITheme> = {
 
 const darkScheme = matchMedia("(prefers-color-scheme: dark)");
 
-/** A color or font of the page (src/app.css). */
+/** A CSS custom property from the document root (e.g. `--font-mono`). */
 function pageValue(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }

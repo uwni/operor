@@ -79,10 +79,7 @@ fn readFromReader(
             continue;
         }
         if (collect) {
-            for (cells) |cell| {
-                used_bytes += if (cell) |s| s.len + 4 else 5;
-            }
-            used_bytes += 4;
+            used_bytes += RunStore.estimateRowBytes(cells);
             try rows.append(arena, cells);
         }
     }

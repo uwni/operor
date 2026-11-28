@@ -9,7 +9,7 @@
 import type { ArgScalar, ArgType, ArgValue } from "./protocol.gen";
 
 /** The scalar types a recipe variable or typed list item can have. */
-export type ScalarArgType = Exclude<ArgType, "list" | "option">;
+type ScalarArgType = Exclude<ArgType, "list" | "option">;
 
 /** The scalar type of `value`, or null when `value` is a list. */
 export function scalarType(value: ArgValue): ScalarArgType | null {
