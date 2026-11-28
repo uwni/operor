@@ -19,6 +19,7 @@ export interface Methods {
   "run.cancel": { params: RunRef; result: Empty };
   "run.subscribe": { params: RunSubscribeParams; result: RunSubscribeResult };
   "run.unsubscribe": { params: RunRef; result: Empty };
+  "run.archive": { params: RunArchiveParams; result: Empty };
   "run.remove": { params: RunRef; result: Empty };
   "run.file": { params: RunFileParams; result: RunFileResult };
   "run.data": { params: RunDataParams; result: RunDataResult };
@@ -470,6 +471,7 @@ export interface RunInfo {
   err: string | null;
   owner?: string | null;
   note?: string | null;
+  archived?: boolean;
 }
 
 export interface RunRef {
@@ -504,6 +506,11 @@ export interface RunSubscribeParams {
 
 export interface RunSubscribeResult {
   seq: number;
+}
+
+export interface RunArchiveParams {
+  run: string;
+  archived?: boolean;
 }
 
 export interface RunFileParams {

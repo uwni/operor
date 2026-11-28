@@ -24,6 +24,8 @@ dry_run: bool,
 owner: ?[]const u8 = null,
 /// Optional human note attached to the run.
 note: ?[]const u8 = null,
+/// True once archived (hidden from the default list, kept on disk).
+archived: bool = false,
 /// The files kept in the run's directory (see `snapshot.zig`).
 files: []const []const u8,
 /// Milliseconds since the Unix epoch.
@@ -104,6 +106,7 @@ pub fn liveInfo(record: *Record) api.RunInfo {
         .err = if (log.final) |state| state.err else null,
         .owner = record.owner,
         .note = record.note,
+        .archived = record.archived,
     };
 }
 
@@ -135,6 +138,22 @@ pub fn recordEnd(record: *Record, dir: std.Io.Dir) !void {
         record.final_result = final;
     }
     try writeFile(record.io, dir, record.id, final);
+}
+
+/// Marks a finished run as archived or unarchived, in memory and in `run.json`.
+pub fn setArchived(record: *Record, dir: std.Io.Dir, archived: bool) !void {
+    record.ended.waitUncancelable(record.io);
+    const updated: api.run_get.Result = blk: {
+        record.mutex.lockUncancelable(record.io);
+        defer record.mutex.unlock(record.io);
+        record.archived = archived;
+        if (record.final_result) |*final| {
+            final.run.archived = archived;
+            break :blk final.*;
+        }
+        return error.RunActive;
+    };
+    try writeFile(record.io, dir, record.id, updated);
 }
 
 /// The name of a run's record in its directory.

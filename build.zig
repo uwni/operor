@@ -114,10 +114,6 @@ fn addModules(b: *std.Build, cfg: BuildConfig) Modules {
         },
     });
     operor_mod.addIncludePath(b.path("include/"));
-    if (cfg.target.result.os.tag == .macos) {
-        operor_mod.linkFramework("IOKit", .{});
-        operor_mod.linkFramework("CoreFoundation", .{});
-    }
 
     const translate_c = b.dependency("translate_c", .{});
     const visa_c: Translator = .init(translate_c, .{

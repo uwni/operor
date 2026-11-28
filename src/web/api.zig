@@ -31,6 +31,7 @@ pub const paths = .{
     .info = "/api/info",
     .files = "/api/files",
     .file = "/api/file",
+    .run_archive = "/api/run-archive",
     .settings = "/api/settings",
     .rpc = "/rpc",
     .repl = "/repl",
@@ -40,6 +41,7 @@ pub const paths = .{
 pub const params = .{
     .dir = "dir",
     .path = "path",
+    .run = "run",
     .token = "token",
 };
 

@@ -1,7 +1,10 @@
 <script lang="ts">
   import ActivityIcon from "@lucide/svelte/icons/activity";
+  import ArchiveIcon from "@lucide/svelte/icons/archive";
+  import ArchiveRestoreIcon from "@lucide/svelte/icons/archive-restore";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import CopyIcon from "@lucide/svelte/icons/copy";
+  import DownloadIcon from "@lucide/svelte/icons/download";
   import EllipsisVerticalIcon from "@lucide/svelte/icons/ellipsis-vertical";
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import FileCode2Icon from "@lucide/svelte/icons/file-code-2";
@@ -22,13 +25,14 @@
   import * as Tooltip from "$lib/components/ui/tooltip";
   import RemoveRunDialog from "../components/RemoveRunDialog.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
-  import { app, hasEnded, info, rpc, stopRun } from "../lib/app.svelte";
+  import { app, hasEnded, info, rpc, setRunArchived, stopRun, token } from "../lib/app.svelte";
   import { baseName, dateTime, duration } from "../lib/format";
+  import { downloadRunArchive } from "../lib/gateway";
   import type { RunInfo } from "../lib/protocol.gen";
   import { href } from "../lib/route.svelte";
   import { errorText } from "../lib/rpc";
 
-  type Filter = "all" | "active" | "finished" | "failed";
+  type Filter = "all" | "active" | "finished" | "failed" | "archived";
 
   const runs = $derived([...app.runs].reverse());
   const showOwner = $derived(runs.some((run) => run.owner != null));
@@ -38,23 +42,35 @@
   let pendingRemove = $state<string | null>(null);
 
   const counts = $derived.by(() => {
+    let all = 0;
     let active = 0;
     let finished = 0;
     let failed = 0;
+    let archived = 0;
     for (const run of runs) {
+      if (run.archived) {
+        archived++;
+        continue;
+      }
+      all++;
       if (!hasEnded(run)) active++;
       else if (run.status === "finished") finished++;
       else if (run.status === "failed") failed++;
     }
-    return { all: runs.length, active, finished, failed };
+    return { all, active, finished, failed, archived };
   });
 
   const filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
     return runs.filter((run) => {
-      if (filter === "active" && hasEnded(run)) return false;
-      if (filter === "finished" && run.status !== "finished") return false;
-      if (filter === "failed" && run.status !== "failed") return false;
+      if (filter === "archived") {
+        if (!run.archived) return false;
+      } else {
+        if (run.archived) return false;
+        if (filter === "active" && hasEnded(run)) return false;
+        if (filter === "finished" && run.status !== "finished") return false;
+        if (filter === "failed" && run.status !== "failed") return false;
+      }
       if (
         q !== "" &&
         !run.id.toLowerCase().includes(q) &&
@@ -77,13 +93,32 @@
     }
   }
 
+  async function toggleArchive(run: RunInfo): Promise<void> {
+    const next = !(run.archived ?? false);
+    try {
+      await setRunArchived(run.id, next);
+      toast.success(next ? `Archived ${run.id}` : `Unarchived ${run.id}`);
+    } catch (error) {
+      problem = `Could not ${next ? "archive" : "unarchive"} ${run.id}: ${errorText(error)}`;
+    }
+  }
+
+  async function downloadBundle(id: string): Promise<void> {
+    try {
+      await downloadRunArchive(token(), id);
+      toast.success(`Downloaded ${id}.zip`);
+    } catch (error) {
+      problem = `Could not download ${id}: ${errorText(error)}`;
+    }
+  }
+
   async function confirmRemove(id: string): Promise<void> {
     pendingRemove = null;
     try {
       await rpc().call("run.remove", { run: id });
-      toast.success(`Removed ${id}`);
+      toast.success(`Deleted ${id}`);
     } catch (error) {
-      problem = `Could not remove ${id}: ${errorText(error)}`;
+      problem = `Could not delete ${id}: ${errorText(error)}`;
     }
   }
 
@@ -140,7 +175,9 @@
       <Tabs.Root
         value={filter}
         onValueChange={(next) => {
-          if (next === "all" || next === "active" || next === "finished" || next === "failed") filter = next;
+          if (next === "all" || next === "active" || next === "finished" || next === "failed" || next === "archived") {
+            filter = next;
+          }
         }}
       >
         <Tabs.List
@@ -168,6 +205,12 @@
             Failed
             {#if counts.failed > 0}
               <Badge variant="secondary">{counts.failed}</Badge>
+            {/if}
+          </Tabs.Trigger>
+          <Tabs.Trigger value="archived">
+            Archived
+            {#if counts.archived > 0}
+              <Badge variant="secondary">{counts.archived}</Badge>
             {/if}
           </Tabs.Trigger>
         </Tabs.List>
@@ -296,11 +339,24 @@
                         </Button>
                       {/snippet}
                     </DropdownMenu.Trigger>
-                    <DropdownMenu.Content align="end" class="w-44">
+                    <DropdownMenu.Content align="end" class="w-48">
                       <DropdownMenu.Group>
                         <DropdownMenu.Item onSelect={() => (location.hash = href({ name: "run", id: run.id }))}>
                           <ExternalLinkIcon />
                           Inspect run
+                        </DropdownMenu.Item>
+                        <DropdownMenu.Item onSelect={() => void downloadBundle(run.id)}>
+                          <DownloadIcon />
+                          Download bundle
+                        </DropdownMenu.Item>
+                        <DropdownMenu.Item onSelect={() => void toggleArchive(run)}>
+                          {#if run.archived}
+                            <ArchiveRestoreIcon />
+                            Unarchive run
+                          {:else}
+                            <ArchiveIcon />
+                            Archive run
+                          {/if}
                         </DropdownMenu.Item>
                         <DropdownMenu.Item onSelect={() => (location.hash = href({ name: "recipe", path: run.recipe, adapters: run.adapter_dir }))}>
                           <FileCode2Icon />
@@ -315,7 +371,7 @@
                       <DropdownMenu.Group>
                         <DropdownMenu.Item variant="destructive" onSelect={() => (pendingRemove = run.id)}>
                           <Trash2Icon />
-                          Remove run
+                          Delete run…
                         </DropdownMenu.Item>
                       </DropdownMenu.Group>
                     </DropdownMenu.Content>

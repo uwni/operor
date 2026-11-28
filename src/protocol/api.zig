@@ -27,6 +27,7 @@ pub const Method = enum {
     @"run.cancel",
     @"run.subscribe",
     @"run.unsubscribe",
+    @"run.archive",
     @"run.remove",
     @"run.file",
     @"run.data",
@@ -72,6 +73,7 @@ pub const Method = enum {
             .@"run.list" => run_list,
             .@"run.get" => run_get,
             .@"run.cancel", .@"run.unsubscribe", .@"run.remove" => run_action,
+            .@"run.archive" => run_archive,
             .@"run.subscribe" => run_subscribe,
             .@"run.file" => run_file,
             .@"run.data" => run_data,
@@ -390,6 +392,16 @@ pub const run_action = struct {
     pub const Result = Empty;
 };
 
+/// Marks an ended run as archived (or unarchived). Archived runs keep all
+/// files and data on disk, but are hidden from the default run list.
+pub const run_archive = struct {
+    pub const Params = struct {
+        run: []const u8,
+        archived: bool = true,
+    };
+    pub const Result = Empty;
+};
+
 pub const run_subscribe = struct {
     pub const Params = struct {
         run: []const u8,
@@ -433,6 +445,8 @@ pub const RunInfo = struct {
     owner: ?[]const u8 = null,
     /// Optional human note attached to the run.
     note: ?[]const u8 = null,
+    /// True when the run has been archived (hidden from the default list).
+    archived: bool = false,
 };
 
 /// Values of one frame, in column order. Columns without a value are left out.

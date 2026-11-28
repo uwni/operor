@@ -233,6 +233,17 @@ pub fn remove(runs: *Runs, id: []const u8) !void {
     std.log.info("run {s} removed", .{record.id});
 }
 
+/// Marks a run that has ended as archived or unarchived, updating `run.json`
+/// and notifying list followers.
+pub fn setArchived(runs: *Runs, id: []const u8, archived: bool) !void {
+    const record = runs.get(id) orelse return error.RunNotFound;
+    defer record.release();
+    if (!record.hasStopped()) return error.RunActive;
+    try record.setArchived(runs.dir, archived);
+    runs.changed(record.id);
+    std.log.info("run {s} {s}", .{ record.id, if (archived) "archived" else "unarchived" });
+}
+
 /// Describes every run, oldest first. Strings are copied into `arena`.
 pub fn list(runs: *Runs, arena: std.mem.Allocator) ![]api.RunInfo {
     runs.mutex.lockUncancelable(runs.io);
@@ -421,6 +432,7 @@ fn loadRecord(runs: *Runs, name: []const u8) !void {
         .dry_run = result.run.dry_run,
         .owner = result.run.owner,
         .note = result.run.note,
+        .archived = result.run.archived,
         .files = result.files,
         .created_at = result.run.created_at,
         .run = null,

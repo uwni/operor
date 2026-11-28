@@ -61,7 +61,7 @@ Set `OPEROR_RUNTIME_DIR` to move the socket and lock, and `OPEROR_STATE_DIR` to 
 operor web
 ```
 
-It serves a page on `127.0.0.1`, opens it in your default browser, and keeps running until Ctrl-C; the runs in `operord` keep going without it. The page lists the runs, including those started with `operor submit`, and shows a run's output, its live values and a plot of its data as it is produced. Runs can be stopped and removed there.
+It serves a page on `127.0.0.1`, opens it in your default browser, and keeps running until Ctrl-C; the runs in `operord` keep going without it. The page lists the runs, including those started with `operor submit`, and shows a run's output, its live values and a plot of its data as it is produced. Ended runs can be downloaded as a complete ZIP bundle (metadata, logs, snapshots, and CSV data), archived out of the default list, or permanently deleted from the Danger Zone with confirmation.
 
 - Only this computer can reach the page. `operor web` prints the page's address, which ends with a token made at every start; the page works only with the token, so other users of the computer and other web pages cannot use it. Open the printed address again after restarting `operor web`.
 - `--port` picks the port; by default the system picks a free one. `--no-browser` only prints the address.

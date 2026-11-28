@@ -1,6 +1,9 @@
 <script lang="ts">
+  import ArchiveIcon from "@lucide/svelte/icons/archive";
+  import ArchiveRestoreIcon from "@lucide/svelte/icons/archive-restore";
   import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
+  import DownloadIcon from "@lucide/svelte/icons/download";
   import FileCode2Icon from "@lucide/svelte/icons/file-code-2";
   import FolderArchiveIcon from "@lucide/svelte/icons/folder-archive";
   import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
@@ -8,6 +11,7 @@
   import SquareIcon from "@lucide/svelte/icons/square";
   import Table2Icon from "@lucide/svelte/icons/table-2";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
+  import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import { toast } from "svelte-sonner";
   import * as Alert from "$lib/components/ui/alert";
   import { Badge } from "$lib/components/ui/badge";
@@ -25,10 +29,11 @@
   import RunPlotCard, { type PlotMeta } from "../components/RunPlotCard.svelte";
   import RunResults from "../components/RunResults.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
-  import { app, hasEnded, info, rpc, stopRun } from "../lib/app.svelte";
+  import { app, hasEnded, info, rpc, setRunArchived, stopRun, token } from "../lib/app.svelte";
   import { logLines, type LogLine, type Texts } from "../lib/events";
   import { baseName, dateTime, duration } from "../lib/format";
   import { FrameSeries } from "../lib/frames";
+  import { downloadRunArchive } from "../lib/gateway";
   import {
     Code,
     finalStatuses,
@@ -66,6 +71,8 @@
   let databaseTable = $state<string | null>(null);
   let files = $state<string[]>([]);
   let confirmRemoveOpen = $state(false);
+  let downloading = $state(false);
+  let archiving = $state(false);
   let activeTab = $state<"results" | "log" | "files">("log");
   let tabInitialized = false;
   let plotRequestSeq = 0;
@@ -209,11 +216,38 @@
     }
   }
 
+  async function downloadBundle(): Promise<void> {
+    if (downloading) return;
+    downloading = true;
+    try {
+      await downloadRunArchive(token(), id);
+      toast.success(`Downloaded ${id}.zip`);
+    } catch (error) {
+      problem = errorText(error);
+    } finally {
+      downloading = false;
+    }
+  }
+
+  async function toggleArchive(): Promise<void> {
+    if (!run || archiving) return;
+    const next = !(run.archived ?? false);
+    archiving = true;
+    try {
+      await setRunArchived(id, next);
+      toast.success(next ? `Archived ${id}` : `Unarchived ${id}`);
+    } catch (error) {
+      problem = errorText(error);
+    } finally {
+      archiving = false;
+    }
+  }
+
   async function confirmRemove(): Promise<void> {
     confirmRemoveOpen = false;
     try {
       await rpc().call("run.remove", { run: id });
-      toast.success(`Removed ${id}`);
+      toast.success(`Deleted ${id}`);
       location.hash = "#/";
     } catch (error) {
       problem = errorText(error);
@@ -237,21 +271,38 @@
 
     {#if run}
       <StatusBadge status={run.status} />
+      {#if run.archived}
+        <Badge variant="secondary" class="px-1.5">Archived</Badge>
+      {/if}
       {#if run.dry_run}
         <Badge variant="outline" class="px-1.5 text-muted-foreground">Dry run</Badge>
       {/if}
       {#if run.owner}
         <Badge variant="outline" class="px-1.5 text-muted-foreground">{run.owner}</Badge>
       {/if}
-      <div class="ml-auto flex items-center gap-2">
+      <div class="ml-auto flex flex-wrap items-center gap-2">
         <Button href={href({ name: "recipe", path: run.recipe, adapters: run.adapter_dir })} variant="outline" size="sm">
           <FileCode2Icon data-icon="inline-start" />
           Open in flowchart
         </Button>
         {#if hasEnded(run)}
-          <Button variant="destructive" size="sm" onclick={() => (confirmRemoveOpen = true)}>
-            <Trash2Icon data-icon="inline-start" />
-            Remove
+          <Button variant="outline" size="sm" onclick={() => void downloadBundle()} disabled={downloading}>
+            {#if downloading}
+              <Spinner data-icon="inline-start" />
+              Preparing…
+            {:else}
+              <DownloadIcon data-icon="inline-start" />
+              Download
+            {/if}
+          </Button>
+          <Button variant="outline" size="sm" onclick={() => void toggleArchive()} disabled={archiving}>
+            {#if run.archived}
+              <ArchiveRestoreIcon data-icon="inline-start" />
+              Unarchive
+            {:else}
+              <ArchiveIcon data-icon="inline-start" />
+              Archive
+            {/if}
           </Button>
         {:else}
           <Button variant="outline" size="sm" onclick={() => void stop()} disabled={run.status === "stopping"}>
@@ -429,6 +480,29 @@
         <RunFiles runId={id} dryRun={run?.dry_run ?? false} {dataFile} {databaseTable} {files} onproblem={(msg) => (problem = msg)} />
       </Tabs.Content>
     </Tabs.Root>
+
+    {#if run && hasEnded(run)}
+      <Card.Root class="border-destructive/40">
+        <Card.Header>
+          <Card.Title class="flex items-center gap-2 text-sm text-destructive">
+            <TriangleAlertIcon class="size-4" />
+            Danger Zone
+          </Card.Title>
+          <Card.Description>
+            Deleting permanently removes this run record, event log, and compiled snapshots. Use <strong>Archive</strong> above if you only want to hide it from the main list.
+          </Card.Description>
+        </Card.Header>
+        <Card.Content class="flex items-center justify-between gap-4">
+          <div class="text-xs text-muted-foreground">
+            Run <code class="font-mono text-foreground">{id}</code> cannot be recovered after deletion.
+          </div>
+          <Button variant="destructive" size="sm" onclick={() => (confirmRemoveOpen = true)}>
+            <Trash2Icon data-icon="inline-start" />
+            Delete run
+          </Button>
+        </Card.Content>
+      </Card.Root>
+    {/if}
   {/if}
 </div>
 

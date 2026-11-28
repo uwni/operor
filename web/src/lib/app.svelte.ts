@@ -106,3 +106,8 @@ export function hasEnded(run: RunInfo): boolean {
 export async function stopRun(id: string): Promise<void> {
   await rpc().call("run.cancel", { run: id });
 }
+
+/** Marks an ended run as archived or unarchived. */
+export async function setRunArchived(id: string, archived: boolean): Promise<void> {
+  await rpc().call("run.archive", { run: id, archived });
+}

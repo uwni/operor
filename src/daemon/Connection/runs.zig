@@ -87,6 +87,22 @@ pub fn cancelRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef
     return .{ .result = .{} };
 }
 
+pub fn archiveRun(conn: *Connection, arena: std.mem.Allocator, params: api.run_archive.Params) !api.Reply(.@"run.archive") {
+    {
+        const record = conn.server.runs.get(params.run) orelse return .{ .failure = try Connection.runNotFound(arena, params.run) };
+        defer record.release();
+        if (!canManageRun(conn.owner, conn.role, record.owner)) {
+            return .{ .failure = try permissionDenied(arena, params.run, record.owner.?) };
+        }
+    }
+    conn.server.runs.setArchived(params.run, params.archived) catch |err| switch (err) {
+        error.RunNotFound => return .{ .failure = try Connection.runNotFound(arena, params.run) },
+        error.RunActive => return .{ .failure = .{ .code = .run_active, .message = "the run has not finished; cancel it first" } },
+        else => |e| return e,
+    };
+    return .{ .result = .{} };
+}
+
 pub fn removeRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef) !api.Reply(.@"run.remove") {
     {
         const record = conn.server.runs.get(params.run) orelse return .{ .failure = try Connection.runNotFound(arena, params.run) };

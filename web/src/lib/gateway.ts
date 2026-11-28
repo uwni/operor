@@ -150,3 +150,16 @@ export async function saveSettings(token: string, payload: SettingsWriteRequest)
   if (!response.ok) throw new FileFailure(response.status, (await response.text()).trim() || `${paths.settings} answered ${response.status}`);
   return (await response.json()) as SettingsResponse;
 }
+
+/** Downloads a ZIP bundle of all artifacts, snapshots, and logs for an ended run. */
+export async function downloadRunArchive(token: string, runId: string): Promise<void> {
+  const url = `${paths.run_archive}?${params.run}=${encodeURIComponent(runId)}`;
+  const response = await fileRequest(token, url);
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = `${runId}.zip`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(objectUrl));
+}

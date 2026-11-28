@@ -24,6 +24,7 @@ const auth = @import("Gateway/auth.zig");
 const bridge = @import("Gateway/bridge.zig");
 const files = @import("Gateway/files.zig");
 const repl = @import("Gateway/repl.zig");
+const run_archive = @import("Gateway/run_archive.zig");
 const settings = @import("Gateway/settings.zig");
 
 const Config = protocol.Config;
@@ -240,6 +241,9 @@ fn handleApi(gateway: *Gateway, request: *std.http.Server.Request, path: []const
     }
     if (std.mem.eql(u8, path, api.paths.settings)) {
         return settings.handle(gateway, request, identity, arena);
+    }
+    if (std.mem.eql(u8, path, api.paths.run_archive)) {
+        return run_archive.handle(gateway, request, identity, query, arena);
     }
     if (std.mem.eql(u8, path, api.paths.files)) {
         if (!isRead(method)) return respondMethodNotAllowed(request, "GET, HEAD");

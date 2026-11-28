@@ -146,3 +146,60 @@ test "dry runs keep their files but write no data, and a run never overwrites da
     // The run that was refused is not listed.
     try std.testing.expectEqual(@as(usize, 1), (try client.call(arena, .@"run.list", .{})).result.runs.len);
 }
+
+test "ended runs can be archived and unarchived, broadcast run.updated, and survive restart" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    fake.reset();
+    defer fake.reset();
+    var t: TestServer = undefined;
+    try t.init();
+    defer t.deinit();
+    t.visa = .{ .functions = &fake.vtable };
+    try t.workspace.writeFile("adapters/psu.yaml", adapter);
+    try t.workspace.writeFile("recipes/sweep.yaml", recipe("data/{recipe}-{run}.csv"));
+
+    try t.start(null);
+    const run_id = run_id: {
+        var client = try t.connect();
+        defer client.deinit();
+        var observer = try t.connect();
+        defer observer.deinit();
+        _ = (try observer.call(arena, .@"runs.subscribe", .{})).result;
+
+        const run_id = try runToEnd(&t, &client, arena, "recipes/sweep.yaml", false);
+        try std.testing.expect(!(try client.call(arena, .@"run.get", .{ .run = run_id })).result.run.archived);
+
+        // Drain observer notifications from start/finish before archiving.
+        while (true) {
+            const note = (try observer.next(arena)) orelse return error.UnexpectedEof;
+            switch (note) {
+                .@"run.updated" => |u| if (u.run.status.isFinal()) break,
+                else => {},
+            }
+        }
+
+        _ = (try client.call(arena, .@"run.archive", .{ .run = run_id, .archived = true })).result;
+        try std.testing.expect((try client.call(arena, .@"run.get", .{ .run = run_id })).result.run.archived);
+
+        const archived_note = (try observer.next(arena)) orelse return error.UnexpectedEof;
+        try std.testing.expectEqual(std.meta.Tag(protocol.api.Notification).@"run.updated", std.meta.activeTag(archived_note));
+        try std.testing.expect(archived_note.@"run.updated".run.archived);
+
+        try std.testing.expectEqual(Code.run_not_found, (try client.call(arena, .@"run.archive", .{ .run = "missing", .archived = true })).failure.code);
+        break :run_id run_id;
+    };
+    try t.stop();
+
+    // Archived flag persists across operord restart, and can be cleared back to false.
+    try t.start(null);
+    defer t.stop() catch |err| std.debug.panic("server failed: {s}", .{@errorName(err)});
+    var client = try t.connect();
+    defer client.deinit();
+    try std.testing.expect((try client.call(arena, .@"run.get", .{ .run = run_id })).result.run.archived);
+
+    _ = (try client.call(arena, .@"run.archive", .{ .run = run_id, .archived = false })).result;
+    try std.testing.expect(!(try client.call(arena, .@"run.get", .{ .run = run_id })).result.run.archived);
+}
