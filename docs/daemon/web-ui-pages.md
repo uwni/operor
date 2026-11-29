@@ -69,8 +69,8 @@
 
 REPL 页面（`#/repl`）是 `operor repl`，放在页面上的终端里：命令、行编辑（左右键、Home/End、Ctrl+A/E/U/K/L）和上下键的历史都和终端里一样。
 
-- **网关运行 REPL**：页面的终端（xterm.js）把按键原样发进 WebSocket `/repl`，网关用 `operor repl` 的代码运行 REPL：`LineEditor` 从这些按键编辑每一行（和终端一样，只是不用切换终端的模式），`RemoteBackend` 让 operord 打开仪器。会话属于网关为这个 WebSocket 连的那条连接，所以 `quit`、刷新或关掉页面时随之关闭。不在页面上另写一个行编辑器：提前输入、粘贴多行和 Ctrl 快捷键因此和终端里完全一样。
-- **输出**：REPL 每次 flush（等下一行之前，处理完一批按键之后），网关把这之间打印的内容用一条二进制消息发回，由 xterm.js 解码和显示：仪器的回答可能不是 UTF-8，文本消息装不下。REPL 的行只以 `\n` 结尾，终端按 `convertEol` 换行。
+- **网关运行 REPL**：页面的终端（ghostty-web）把按键原样发进 WebSocket `/repl`，网关用 `operor repl` 的代码运行 REPL：`LineEditor` 从这些按键编辑每一行（和终端一样，只是不用切换终端的模式），`RemoteBackend` 让 operord 打开仪器。会话属于网关为这个 WebSocket 连的那条连接，所以 `quit`、刷新或关掉页面时随之关闭。不在页面上另写一个行编辑器：提前输入、粘贴多行和 Ctrl 快捷键因此和终端里完全一样。
+- **输出**：REPL 每次 flush（等下一行之前，处理完一批按键之后），网关把这之间打印的内容用一条二进制消息发回，由 ghostty-web 解码和显示：仪器的回答可能不是 UTF-8，文本消息装不下。REPL 的行只以 `\n` 结尾，终端按 `convertEol`（以及对原始字节的 `\n` → `\r\n` 转换）换行。
 - 页面只有一个 REPL：切到别的页面时它还在，打开的仪器也一直占着，和面板一样，冲突信息是 `session N (operor web REPL …)`。REPL 结束（`quit`、空行上的 Ctrl+D，或者连接断了）后页面说明原因，可以再开一个。历史和 `operor repl` 一样只在这个 REPL 里，不存。
 - 代码：`src/web/Gateway/repl.zig` 是网关这边；页面在 `web/src/lib/repl/`，`session.svelte.ts` 在终端和 WebSocket 之间传递，`terminal.ts` 是终端和它的配色。（2026-11-25）
 

@@ -12,12 +12,11 @@
   },
   "dependencies": {
     "@lucide/svelte": "^1.82.0",
-    "@xterm/addon-fit": "0.11.0",
-    "@xterm/xterm": "6.0.0",
     "@xyflow/svelte": "1.7.1",
     "bits-ui": "^2.22.0",
     "clsx": "^2.1.1",
     "echarts": "6.1.0",
+    "ghostty-web": "^0.4.0",
     "shiki": "^3.23.0",
     "tailwind-merge": "^3.7.1",
     "tailwind-variants": "^3.3.1",
@@ -40,5 +39,8 @@
     "typescript": "6.0.3",
     "vite": "8.3.8",
     "vitest": "5.1.1"
+  },
+  "allowScripts": {
+    "ghostty-web@0.4.0": true
   }
 }

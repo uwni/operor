@@ -373,9 +373,24 @@ fn findAsset(gateway: *const Gateway, path: []const u8) ?Asset {
 /// Styles may be inline because components set them on elements.
 fn contentSecurityPolicy(buffer: []u8, host: []const u8, allow_wss: bool) []const u8 {
     if (allow_wss) {
-        return std.mem.print(buffer, "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " ++
-            "img-src 'self' data:; connect-src 'self' ws://{s} wss://{s}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", .{ host, host }) catch unreachable;
+        return std.mem.print(buffer,
+            \\default-src 'self'; 
+            \\script-src 'self' 'wasm-unsafe-eval';
+            \\style-src 'self' 'unsafe-inline'; 
+            \\img-src 'self' data:; 
+            \\connect-src 'self' ws://{s} wss://{s}; 
+            \\base-uri 'none'; 
+            \\form-action 'none'; 
+            \\frame-ancestors 'none'
+        , .{ host, host }) catch unreachable;
     }
-    return std.mem.print(buffer, "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " ++
-        "img-src 'self' data:; connect-src 'self' ws://{s}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", .{host}) catch unreachable;
+    return std.mem.print(buffer,
+        \\default-src 'self'; 
+        \\script-src 'self' 'wasm-unsafe-eval';
+        \\style-src 'self' 'unsafe-inline';
+        \\img-src 'self' data:; 
+        \\connect-src 'self' ws://{s}; base-uri 'none'; 
+        \\form-action 'none'; 
+        \\frame-ancestors 'none'
+    , .{host}) catch unreachable;
 }

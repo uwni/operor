@@ -3,7 +3,7 @@
 // the keys typed, and the REPL edits its lines from them as `operor repl`
 // does on a terminal, so the page passes keys one way and what the REPL
 // draws the other.
-import type { Terminal } from "@xterm/xterm";
+import type { Terminal } from "ghostty-web";
 import { exeName } from "../gateway.gen";
 
 type ReplState =

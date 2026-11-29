@@ -29,9 +29,9 @@ export default defineConfig({
     cssCodeSplit: false,
     modulePreload: { polyfill: false },
     // Everything the page needs is in the three files, so the script is
-    // large; most of it is ECharts' gauge and xterm.js, the REPL's terminal.
+    // large; most of it is ECharts' gauge and ghostty-web, the REPL's terminal.
     assetsInlineLimit: () => true,
-    chunkSizeWarningLimit: 2200,
+    chunkSizeWarningLimit: 2600,
     rolldownOptions: {
       output: {
         entryFileNames: "assets/index.js",

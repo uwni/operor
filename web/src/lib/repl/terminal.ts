@@ -1,12 +1,10 @@
-// The terminal of the REPL page (xterm.js), in the page's colors, and the
+// The terminal of the REPL page (ghostty-web), in the page's colors, and the
 // page's REPL in it. Both stay while other pages show, so the instruments
 // the REPL opened stay open until `quit`, a reload or closing the page.
-import "@xterm/xterm/css/xterm.css";
-import { FitAddon } from "@xterm/addon-fit";
-import { Terminal, type ITheme } from "@xterm/xterm";
+import { FitAddon, init, Terminal, type IDisposable, type ITheme } from "ghostty-web";
 import { info, token } from "../app.svelte";
 import { replUrl } from "../gateway";
-import { Repl } from "./session.svelte";
+import { Repl, type ReplTerminal } from "./session.svelte";
 
 /** The 16 terminal colors on light and dark pages; the REPL uses a few of them (src/tty.zig). */
 const palettes: Record<"light" | "dark", ITheme> = {
@@ -66,14 +64,100 @@ function theme(): ITheme {
   };
 }
 
+let ready: Promise<void> | null = null;
+
+/** Loads ghostty-web's WASM module once for the page. */
+function ensureInit(): Promise<void> {
+  return (ready ??= init());
+}
+
+/** Replaces `\n` with `\r\n` in raw bytes; ghostty-web's `convertEol` only handles strings. */
+export function convertEolBytes(bytes: Uint8Array): Uint8Array {
+  let newlines = 0;
+  for (const byte of bytes) if (byte === 0x0a) newlines++;
+  if (newlines === 0) return bytes;
+  const out = new Uint8Array(bytes.length + newlines);
+  let i = 0;
+  for (const byte of bytes) {
+    if (byte === 0x0a) out[i++] = 0x0d;
+    out[i++] = byte;
+  }
+  return out;
+}
+
+type PendingWrite = { data: string | Uint8Array; callback?: () => void };
+type ListenerEntry = { listener: (keys: string) => void; subscription: IDisposable | null };
+
+interface PageTerminal extends ReplTerminal {
+  clear(): void;
+  focus(): void;
+}
+
 class TerminalView {
-  readonly terminal: Terminal;
+  readonly terminal: PageTerminal;
+  #inner: Terminal | null = null;
   #fit = new FitAddon();
+  #pending: PendingWrite[] = [];
+  #listeners = new Set<ListenerEntry>();
   /** Holds the terminal, and moves into the REPL page while it shows. */
   #element = document.createElement("div");
 
   constructor() {
-    this.terminal = new Terminal({
+    this.#element.className = "repl-terminal";
+    const view = this;
+    this.terminal = {
+      buffer: {
+        active: {
+          get cursorX(): number {
+            return view.#inner?.buffer.active.cursorX ?? 0;
+          },
+        },
+      },
+      write(data: string | Uint8Array, callback?: () => void): void {
+        const normalized = data instanceof Uint8Array ? convertEolBytes(data) : data;
+        if (view.#inner?.element) {
+          view.#inner.write(normalized, callback);
+        } else {
+          view.#pending.push({ data: normalized, callback });
+        }
+      },
+      onData(listener: (keys: string) => void): IDisposable {
+        const entry: ListenerEntry = {
+          listener,
+          subscription: view.#inner ? view.#inner.onData(listener) : null,
+        };
+        view.#listeners.add(entry);
+        return {
+          dispose() {
+            view.#listeners.delete(entry);
+            entry.subscription?.dispose();
+            entry.subscription = null;
+          },
+        };
+      },
+      clear(): void {
+        if (view.#inner?.element) {
+          view.#inner.clear();
+        } else {
+          view.#pending.length = 0;
+        }
+      },
+      focus(): void {
+        view.#inner?.focus();
+      },
+    };
+    darkScheme.addEventListener("change", () => {
+      if (!this.#inner) return;
+      const next = theme();
+      this.#inner.renderer?.setTheme(next);
+      if (this.#inner.wasmTerm) {
+        this.#inner.renderer?.render(this.#inner.wasmTerm, true, this.#inner.viewportY, this.#inner);
+      }
+    });
+  }
+
+  #open(): void {
+    const inner = new Terminal({
       fontFamily: pageValue("--font-mono") || "ui-monospace, monospace",
       fontSize: 13,
       scrollback: 5000,
@@ -82,23 +166,40 @@ class TerminalView {
       convertEol: true,
       theme: theme(),
     });
-    this.terminal.loadAddon(this.#fit);
-    this.#element.className = "repl-terminal";
-    darkScheme.addEventListener("change", () => {
-      this.terminal.options.theme = theme();
-    });
+    inner.loadAddon(this.#fit);
+    for (const entry of this.#listeners) {
+      entry.subscription = inner.onData(entry.listener);
+    }
+    inner.open(this.#element);
+    this.#inner = inner;
+    for (const item of this.#pending.splice(0)) {
+      inner.write(item.data, item.callback);
+    }
   }
 
   /** Shows the terminal in `host`, sized to it, until the function returned takes it out. */
   attach(host: HTMLElement): () => void {
+    let detached = false;
+    let resize: ResizeObserver | null = null;
     host.append(this.#element);
-    // xterm.js measures its font in the page, so it opens there.
-    if (this.terminal.element === undefined) this.terminal.open(this.#element);
-    const resize = new ResizeObserver(() => this.#fit.fit());
-    resize.observe(host);
-    this.terminal.focus();
+    const mount = () => {
+      resize = new ResizeObserver(() => this.#fit.fit());
+      resize.observe(host);
+      this.#fit.fit();
+      this.#inner?.focus();
+    };
+    if (this.#inner?.element) {
+      mount();
+    } else {
+      void ensureInit().then(() => {
+        if (detached) return;
+        if (!this.#inner) this.#open();
+        mount();
+      });
+    }
     return () => {
-      resize.disconnect();
+      detached = true;
+      resize?.disconnect();
       this.#element.remove();
     };
   }
