@@ -47,7 +47,7 @@
 - 每个请求都检查 `Host` 是 `127.0.0.1:<端口>` 或 `localhost:<端口>`，挡住 DNS rebinding；WebSocket 握手还检查 `Origin` 是 `http://` 加上同一个 `Host`。
 - 页面、脚本和样式不要求 token：它们和源代码一样，不含任何数据。
 - 打开浏览器时，带 token 的地址不出现在命令行上，因为其他用户用 `ps` 能看到。网关在运行时目录（0700）里写一个跳转到这个地址的 HTML 文件，打开这个文件，退出时删掉；Jupyter 的 `use_redirect_file` 也是这样做的。终端里照常打印完整地址，方便复制。
-- 响应带 `Content-Security-Policy`，只允许本源的脚本。仪器或 recipe 里的文字一律当作文本插入页面。
+- 响应带 `Content-Security-Policy`，只允许本源的脚本，网络连接只允许这个网关：CSP Level 3 的 `'self'` 也匹配同主机、同端口的 WebSocket（http 页面的 `ws:`，https 页面的 `wss:`），所以策略是固定的，不含 `Host`，经反向代理时也一样。WebAssembly 编译另需 `'wasm-unsafe-eval'`；ghostty-web 从 `data:` URL 取内嵌的 WASM，因此 `connect-src` 也允许 `data:`。仪器或 recipe 里的文字一律当作文本插入页面。
 
 ## 8.3.3 `operor web`
 

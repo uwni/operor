@@ -36,7 +36,10 @@ test "the page and the API answer only to their own host, and the API only with 
     const page = try g.roundTrip(gpa, "GET / HTTP/1.1\r\nHost: {s}\r\nConnection: close\r\n\r\n", .{host});
     defer gpa.free(page);
     try std.testing.expect(std.mem.startsWith(u8, page, "HTTP/1.1 200"));
-    try std.testing.expect(std.mem.find(u8, page, "connect-src 'self' ws://127.0.0.1:") != null);
+    // The whole policy on one header line: browsers end a header at a bare \n too.
+    try std.testing.expect(std.mem.find(u8, page, "\r\ncontent-security-policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; " ++
+        "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' data:; base-uri 'none'; form-action 'none'; " ++
+        "frame-ancestors 'none'\r\n") != null);
     try std.testing.expect(std.mem.endsWith(u8, page, "<p>page</p>"));
 
     const script = try g.roundTrip(gpa, "GET /assets/index.js HTTP/1.1\r\nHost: {s}\r\nConnection: close\r\n\r\n", .{g.gateway.hosts[1]});

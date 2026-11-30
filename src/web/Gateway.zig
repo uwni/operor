@@ -207,12 +207,11 @@ fn handle(gateway: *Gateway, request: *std.http.Server.Request) !bool {
     const asset_path = if (std.mem.eql(u8, path, "/")) "index.html" else path[1..];
     const asset = gateway.findAsset(asset_path) orelse return http.respondText(request, .not_found, "not found");
     if (std.mem.eql(u8, asset.path, "index.html")) {
-        var policy_buffer: [512]u8 = undefined;
         try request.respond(asset.data, .{
             .keep_alive = request.head.keep_alive,
             .extra_headers = &.{
                 .{ .name = "content-type", .value = asset.content_type },
-                .{ .name = "content-security-policy", .value = contentSecurityPolicy(&policy_buffer, host, gateway.options.trusted_user_header != null) },
+                content_security_policy,
                 .{ .name = "referrer-policy", .value = "no-referrer" },
                 http.no_cache,
                 http.no_sniff,
@@ -370,27 +369,15 @@ fn findAsset(gateway: *const Gateway, path: []const u8) ?Asset {
 }
 
 /// The page runs only its own scripts and connects only to this server.
-/// Styles may be inline because components set them on elements.
-fn contentSecurityPolicy(buffer: []u8, host: []const u8, allow_wss: bool) []const u8 {
-    if (allow_wss) {
-        return std.mem.print(buffer,
-            \\default-src 'self'; 
-            \\script-src 'self' 'wasm-unsafe-eval';
-            \\style-src 'self' 'unsafe-inline'; 
-            \\img-src 'self' data:; 
-            \\connect-src 'self' ws://{s} wss://{s}; 
-            \\base-uri 'none'; 
-            \\form-action 'none'; 
-            \\frame-ancestors 'none'
-        , .{ host, host }) catch unreachable;
-    }
-    return std.mem.print(buffer,
-        \\default-src 'self'; 
-        \\script-src 'self' 'wasm-unsafe-eval';
-        \\style-src 'self' 'unsafe-inline';
-        \\img-src 'self' data:; 
-        \\connect-src 'self' ws://{s}; base-uri 'none'; 
-        \\form-action 'none'; 
-        \\frame-ancestors 'none'
-    , .{host}) catch unreachable;
-}
+/// `'self'` covers its WebSockets too: CSP Level 3 lets it match ws: from an
+/// http page and wss: from an https one, on the page's own host and port, so
+/// the policy names no host, behind a proxy too. It may compile WebAssembly,
+/// and fetch it from `data:` URLs, because ghostty-web, the REPL's terminal,
+/// carries its WebAssembly as one. Styles may be inline because components
+/// set them on elements. One line, as a header must be: browsers end a header
+/// at a bare `\n` too.
+const content_security_policy: std.http.Header = .{
+    .name = "content-security-policy",
+    .value = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " ++
+        "connect-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+};
