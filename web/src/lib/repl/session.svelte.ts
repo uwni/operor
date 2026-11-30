@@ -12,8 +12,9 @@ type ReplState =
   /** `reason` says why, in the gateway's words when it closed the WebSocket; null after `quit`. */
   | { status: "ended"; reason: string | null };
 
-/** What the REPL needs of the terminal. */
-export type ReplTerminal = Pick<Terminal, "write" | "onData"> & {
+/** What the REPL needs of the terminal: part of ghostty-web's `Terminal`. */
+export type ReplTerminal = Pick<Terminal, "onData" | "clear"> & {
+  write(data: string | Uint8Array): void;
   readonly buffer: { readonly active: { readonly cursorX: number } };
 };
 
@@ -48,14 +49,18 @@ export class Repl {
     socket.onclose = (event) => {
       if (this.#socket !== socket) return;
       this.#socket = null;
-      // The next REPL starts on a line of its own, once the terminal drew
-      // what came before, which it does later.
-      this.terminal.write("", () => {
-        if (this.terminal.buffer.active.cursorX > 0) this.terminal.write("\r\n");
-      });
       // 1000: the REPL ended, as it does after `quit`.
       const reason = event.code === 1000 ? null : event.reason || `the connection to ${this.gatewayExeName} web broke`;
       this.state = { status: "ended", reason };
+      // The next REPL starts on a line of its own. ghostty-web draws each
+      // write before it returns, so the cursor is past all the REPL sent.
+      if (this.terminal.buffer.active.cursorX > 0) this.terminal.write("\r\n");
     };
+  }
+
+  /** Clears the screen: an open REPL does it as for Ctrl+L, so its line editor draws the line being typed again. */
+  clear(): void {
+    if (this.state.status === "open") this.#socket?.send("\x0c");
+    else this.terminal.clear();
   }
 }

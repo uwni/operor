@@ -13,7 +13,9 @@
   - YAML：`yaml`，能在保留注释的情况下修改文档。
   - 曲线：uPlot。
   - 指针表盘：ECharts 的 gauge，只打包 gauge 和 canvas 渲染的部分。
-  - 终端：ghostty-web（`ghostty-web`，自带 `FitAddon` 和编译成 WASM 的 Ghostty VT 解析器），MIT 许可。
+  - 终端：ghostty-web（`ghostty-web`，自带 `FitAddon` 和编译成 WASM 的 Ghostty VT 解析器），MIT 许可。0.4.0 有两处限制决定了页面的写法：
+    - 终端打开时的配色写进 WASM，每个格子（包括空格子）都按当时的配色存成 RGB，之后换 `theme` 或者用 OSC 4/10/11 都改不了。页面在浅色和深色之间切换时（跟随 `mode-watcher` 的 `mode.current`，和曲线、表盘一样），`terminal.ts` 用新配色另开一个终端，把 REPL 画过的内容（最后至多 2 MiB，从一行的开头算起）再画一遍。
+    - `write` 写空内容会抛 `RangeError`（WASM 分配 0 字节时返回 -1），所以页面不写空内容；`write` 当场画完，回调则要等下一帧。
   - 页面的脚本因此约 2.4 MB（gzip 后 ~720 KB），大部分是表盘、终端（含 WASM）、语法高亮引擎和无障碍组件原语，Vite 的分块大小警告调到 2600 KB。
 - 构建：`zig build` 调用 `npm ci` 和 `npm run build`，把产物（`index.html`、`assets/index.js`、`assets/index.css`，文件名固定，不拆分代码）用 `@embedFile` 编进 `operor`。`npm ci` 只在 `package-lock.json` 变了时重跑；Vite 的那一步把 `web/src` 下的每个文件和各个配置文件登记为输入，因为构建系统只按路径、不按内容缓存目录参数。`-Dweb=false` 时跳过，`operor web` 会说明这个版本没有页面。`zig build test` 用的是不带页面的版本，不需要 Node；CI 和发布构建要装 Node。
 - 开发：`operor web --port 7070 --no-browser` 加上 `web/` 里的 `npm run dev`。Vite 的开发服务器把 `/api`、`/rpc` 和 `/repl` 转给 `operor web`，并把 WebSocket 的 `Origin` 改成 `operor web` 自己的，所以鉴权照常生效。

@@ -46,32 +46,39 @@ const palettes: Record<"light" | "dark", ITheme> = {
   },
 };
 
-const darkScheme = matchMedia("(prefers-color-scheme: dark)");
-
 /** A CSS custom property from the document root (e.g. `--font-mono`). */
 function pageValue(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
-function theme(): ITheme {
-  const dark = darkScheme.matches;
+/** The terminal's colors on a light or dark page. */
+export function terminalTheme(dark: boolean): ITheme {
+  const background = dark ? "#262626" : "#f5f5f5";
+  const foreground = dark ? "#fafafa" : "#0a0a0a";
   return {
     ...palettes[dark ? "dark" : "light"],
-    background: dark ? "#262626" : "#f5f5f5",
-    foreground: dark ? "#fafafa" : "#0a0a0a",
-    cursor: dark ? "#fafafa" : "#0a0a0a",
+    background,
+    foreground,
+    cursor: foreground,
+    cursorAccent: background,
     selectionBackground: dark ? "#404040" : "#e5e5e5",
+    // ghostty-web draws all selected text in this one color, #1e1e1e unless set.
+    selectionForeground: foreground,
   };
 }
 
 let ready: Promise<void> | null = null;
 
-/** Loads ghostty-web's WASM module once for the page. */
+/** Loads ghostty-web's WebAssembly, once for the page; after a failure, the next call tries again. */
 function ensureInit(): Promise<void> {
-  return (ready ??= init());
+  ready ??= init().catch((error: unknown) => {
+    ready = null;
+    throw error;
+  });
+  return ready;
 }
 
-/** Replaces `\n` with `\r\n` in raw bytes; ghostty-web's `convertEol` only handles strings. */
+/** Replaces `\n` with `\r\n`: the REPL ends its lines with `\n` alone, as a terminal not in raw mode takes them. */
 export function convertEolBytes(bytes: Uint8Array): Uint8Array {
   let newlines = 0;
   for (const byte of bytes) if (byte === 0x0a) newlines++;
@@ -85,123 +92,194 @@ export function convertEolBytes(bytes: Uint8Array): Uint8Array {
   return out;
 }
 
-type PendingWrite = { data: string | Uint8Array; callback?: () => void };
+/**
+ * The last of what the REPL drew, to draw again in a terminal in new colors:
+ * at most `limit` bytes, from the start of a line unless one line is longer.
+ * Past the limit it keeps the newer half, so that it moves the bytes it
+ * keeps only once in a while.
+ */
+export class Transcript {
+  #bytes = new Uint8Array(0);
+  #length = 0;
+
+  constructor(readonly limit: number) {}
+
+  /** What it keeps, oldest first, until the next `append`. */
+  get bytes(): Uint8Array {
+    return this.#bytes.subarray(0, this.#length);
+  }
+
+  append(data: Uint8Array): void {
+    let length = this.#length + data.length;
+    if (length > this.#bytes.length) {
+      const grown = new Uint8Array(Math.max(length, 2 * this.#bytes.length));
+      grown.set(this.bytes);
+      this.#bytes = grown;
+    }
+    this.#bytes.set(data, this.#length);
+    if (length > this.limit) {
+      const keepFrom = length - Math.floor(this.limit / 2);
+      // From the first line that starts there or later, before the end; in a
+      // line too long for that, from there.
+      const newline = this.#bytes.subarray(0, length - 1).indexOf(0x0a, keepFrom - 1);
+      const start = newline === -1 ? keepFrom : newline + 1;
+      this.#bytes.copyWithin(0, start, length);
+      length -= start;
+    }
+    this.#length = length;
+  }
+}
+
+/** What the REPL drew that a terminal in new colors draws again: more than its 5000 lines of scrollback usually take. */
+const transcriptLimit = 2 * 1024 * 1024;
+
+const encoder = new TextEncoder();
+/** Clears the screen and puts the cursor at its top left, as ghostty-web's `clear()` does. */
+const clearScreen = encoder.encode("\x1b[2J\x1b[H");
+
 type ListenerEntry = { listener: (keys: string) => void; subscription: IDisposable | null };
 
 interface PageTerminal extends ReplTerminal {
-  clear(): void;
   focus(): void;
 }
 
+/** A page that shows the terminal, and hears why it could not start. */
+type Shown = { problem: (error: unknown) => void };
+
+/** An element for a terminal to open in; the REPL page sizes it. */
+function terminalElement(): HTMLDivElement {
+  const element = document.createElement("div");
+  element.className = "repl-terminal";
+  return element;
+}
+
+/**
+ * The page's terminal. ghostty-web (0.4.0) keeps each cell in the RGB colors
+ * of the theme the terminal opened with, and changes none of them for a new
+ * theme or for OSC 4/10/11, so the view keeps what the REPL drew and draws it
+ * again in a new terminal when the page turns light or dark.
+ */
 class TerminalView {
   readonly terminal: PageTerminal;
-  #inner: Terminal | null = null;
-  #fit = new FitAddon();
-  #pending: PendingWrite[] = [];
+  /** The terminal, in `#dark`'s colors, once ghostty-web has loaded and a page showed it. */
+  #inner: { terminal: Terminal; fit: FitAddon } | null = null;
+  #dark = false;
+  #transcript = new Transcript(transcriptLimit);
   #listeners = new Set<ListenerEntry>();
+  #shown: Shown | null = null;
   /** Holds the terminal, and moves into the REPL page while it shows. */
-  #element = document.createElement("div");
+  #element = terminalElement();
 
   constructor() {
-    this.#element.className = "repl-terminal";
     const view = this;
     this.terminal = {
       buffer: {
         active: {
           get cursorX(): number {
-            return view.#inner?.buffer.active.cursorX ?? 0;
+            return view.#inner?.terminal.buffer.active.cursorX ?? 0;
           },
         },
       },
-      write(data: string | Uint8Array, callback?: () => void): void {
-        const normalized = data instanceof Uint8Array ? convertEolBytes(data) : data;
-        if (view.#inner?.element) {
-          view.#inner.write(normalized, callback);
-        } else {
-          view.#pending.push({ data: normalized, callback });
-        }
-      },
-      onData(listener: (keys: string) => void): IDisposable {
-        const entry: ListenerEntry = {
-          listener,
-          subscription: view.#inner ? view.#inner.onData(listener) : null,
-        };
-        view.#listeners.add(entry);
+      write: (data) => this.#write(typeof data === "string" ? encoder.encode(data) : data),
+      onData: (listener) => {
+        const entry: ListenerEntry = { listener, subscription: this.#inner?.terminal.onData(listener) ?? null };
+        this.#listeners.add(entry);
         return {
-          dispose() {
-            view.#listeners.delete(entry);
+          dispose: () => {
+            this.#listeners.delete(entry);
             entry.subscription?.dispose();
             entry.subscription = null;
           },
         };
       },
-      clear(): void {
-        if (view.#inner?.element) {
-          view.#inner.clear();
-        } else {
-          view.#pending.length = 0;
-        }
-      },
-      focus(): void {
-        view.#inner?.focus();
-      },
+      // Through the transcript, so that a terminal in new colors clears it too.
+      clear: () => this.#write(clearScreen),
+      focus: () => this.#inner?.terminal.focus(),
     };
-    darkScheme.addEventListener("change", () => {
-      if (!this.#inner) return;
-      const next = theme();
-      this.#inner.renderer?.setTheme(next);
-      if (this.#inner.wasmTerm) {
-        this.#inner.renderer?.render(this.#inner.wasmTerm, true, this.#inner.viewportY, this.#inner);
-      }
-    });
   }
 
+  #write(data: Uint8Array): void {
+    const bytes = convertEolBytes(data);
+    // ghostty-web cannot write nothing: its WebAssembly has no memory to give for 0 bytes.
+    if (bytes.length === 0) return;
+    this.#transcript.append(bytes);
+    this.#inner?.terminal.write(bytes);
+  }
+
+  /** Shows the terminal in a light or a dark page's colors. */
+  setDark(dark: boolean): void {
+    if (dark === this.#dark) return;
+    this.#dark = dark;
+    if (this.#inner === null) return;
+    this.#close();
+    if (this.#shown !== null) void this.#show(this.#shown);
+  }
+
+  /** Shows the terminal in `host`, sized to it, until the function returned takes it out. */
+  attach(host: HTMLElement, problem: (error: unknown) => void): () => void {
+    const shown: Shown = { problem };
+    this.#shown = shown;
+    host.append(this.#element);
+    const resize = new ResizeObserver(() => this.#inner?.fit.fit());
+    resize.observe(host);
+    void this.#show(shown);
+    return () => {
+      if (this.#shown === shown) this.#shown = null;
+      resize.disconnect();
+      this.#element.remove();
+    };
+  }
+
+  /** Opens the terminal for the page that shows it, once ghostty-web has loaded, or sizes it to the page. */
+  async #show(shown: Shown): Promise<void> {
+    try {
+      await ensureInit();
+      if (this.#shown !== shown) return;
+      if (this.#inner === null) this.#open();
+      else this.#inner.fit.fit();
+      this.#inner?.terminal.focus();
+    } catch (error) {
+      if (this.#shown === shown) shown.problem(error);
+    }
+  }
+
+  /** Opens a terminal in `#dark`'s colors, sized to the page, and draws in it what the REPL drew. */
   #open(): void {
-    const inner = new Terminal({
+    // A new element for each terminal: ghostty-web leaves listeners on the one it opened in.
+    const element = terminalElement();
+    this.#element.replaceWith(element);
+    this.#element = element;
+    const terminal = new Terminal({
       fontFamily: pageValue("--font-mono") || "ui-monospace, monospace",
       fontSize: 13,
       scrollback: 5000,
       cursorBlink: true,
-      // The REPL ends its lines with \n alone, as a terminal not in raw mode takes them.
-      convertEol: true,
-      theme: theme(),
+      theme: terminalTheme(this.#dark),
     });
-    inner.loadAddon(this.#fit);
-    for (const entry of this.#listeners) {
-      entry.subscription = inner.onData(entry.listener);
+    const fit = new FitAddon();
+    terminal.loadAddon(fit);
+    try {
+      terminal.open(element);
+    } catch (error) {
+      terminal.dispose();
+      throw error;
     }
-    inner.open(this.#element);
-    this.#inner = inner;
-    for (const item of this.#pending.splice(0)) {
-      inner.write(item.data, item.callback);
-    }
+    this.#inner = { terminal, fit };
+    fit.fit();
+    // Before the REPL listens: the terminal answers some sequences it draws,
+    // and the REPL must not hear those answers again.
+    const drawn = this.#transcript.bytes;
+    if (drawn.length > 0) terminal.write(drawn);
+    for (const entry of this.#listeners) entry.subscription = terminal.onData(entry.listener);
   }
 
-  /** Shows the terminal in `host`, sized to it, until the function returned takes it out. */
-  attach(host: HTMLElement): () => void {
-    let detached = false;
-    let resize: ResizeObserver | null = null;
-    host.append(this.#element);
-    const mount = () => {
-      resize = new ResizeObserver(() => this.#fit.fit());
-      resize.observe(host);
-      this.#fit.fit();
-      this.#inner?.focus();
-    };
-    if (this.#inner?.element) {
-      mount();
-    } else {
-      void ensureInit().then(() => {
-        if (detached) return;
-        if (!this.#inner) this.#open();
-        mount();
-      });
+  #close(): void {
+    for (const entry of this.#listeners) {
+      entry.subscription?.dispose();
+      entry.subscription = null;
     }
-    return () => {
-      detached = true;
-      resize?.disconnect();
-      this.#element.remove();
-    };
+    this.#inner?.terminal.dispose();
+    this.#inner = null;
   }
 }
 

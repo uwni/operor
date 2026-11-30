@@ -4,6 +4,7 @@
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import EraserIcon from "@lucide/svelte/icons/eraser";
   import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
+  import { mode } from "mode-watcher";
   import * as Alert from "$lib/components/ui/alert";
   import { Button } from "$lib/components/ui/button";
   import * as Card from "$lib/components/ui/card";
@@ -12,13 +13,34 @@
   import StatusBadge from "../components/StatusBadge.svelte";
   import { info } from "../lib/app.svelte";
   import { pageRepl } from "../lib/repl/terminal";
+  import { errorText } from "../lib/rpc";
 
   const { repl, view } = pageRepl();
   const ended = $derived(repl.state.status === "ended");
+  /** Why the terminal could not start, until it is tried again. */
+  let terminalProblem = $state<string | null>(null);
+  /** Each try shows the terminal in a new host. */
+  let terminalTries = $state(0);
+
+  // In the colors mode-watcher gives the page, as the charts are.
+  $effect(() => {
+    view.setDark(mode.current === "dark");
+  });
 
   function startAgain(): void {
     repl.start();
     view.terminal.focus();
+  }
+
+  function showTerminal(host: HTMLElement): () => void {
+    return view.attach(host, (error) => {
+      terminalProblem = errorText(error);
+    });
+  }
+
+  function tryTerminalAgain(): void {
+    terminalProblem = null;
+    terminalTries += 1;
   }
 </script>
 
@@ -38,7 +60,7 @@
         </Button>
       {/if}
       <Tooltip.Root>
-        <Tooltip.Trigger onclick={() => view.terminal.clear()}>
+        <Tooltip.Trigger onclick={() => repl.clear()}>
           {#snippet child({ props })}
             <Button variant="outline" size="sm" {...props}>
               <EraserIcon data-icon="inline-start" />
@@ -56,6 +78,17 @@
       </Tooltip.Root>
     </div>
   </div>
+
+  {#if terminalProblem !== null}
+    <Alert.Root variant="destructive">
+      <CircleAlertIcon />
+      <Alert.Title>Terminal could not start</Alert.Title>
+      <Alert.Description>{terminalProblem}</Alert.Description>
+      <Alert.Action>
+        <Button size="xs" onclick={tryTerminalAgain}>Retry</Button>
+      </Alert.Action>
+    </Alert.Root>
+  {/if}
 
   {#if repl.state.status === "ended"}
     <Alert.Root>
@@ -75,7 +108,9 @@
 
   <Card.Root class="flex min-h-0 flex-1 flex-col">
     <Card.Content class="flex min-h-0 flex-1 flex-col">
-      <div class="terminal-host min-h-0 flex-1 overflow-hidden rounded-lg bg-muted p-2.5" {@attach (host) => view.attach(host)}></div>
+      {#key terminalTries}
+        <div class="terminal-host min-h-0 flex-1 overflow-hidden rounded-lg bg-muted p-2.5" {@attach showTerminal}></div>
+      {/key}
     </Card.Content>
   </Card.Root>
 </section>

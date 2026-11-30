@@ -17,13 +17,18 @@ class FakeSocket {
 /** A terminal that keeps what was written to it, and types keys. */
 class FakeTerminal implements ReplTerminal {
   written: (string | Uint8Array)[] = [];
+  cleared = 0;
   buffer = { active: { cursorX: 0 } };
   #typed: ((keys: string) => void) | null = null;
 
-  /** Draws at once, so `drawn` is called at once. */
-  write(data: string | Uint8Array, drawn?: () => void): void {
-    if (data.length > 0) this.written.push(data);
-    drawn?.();
+  write(data: string | Uint8Array): void {
+    // As ghostty-web's, whose WebAssembly has no memory to give for 0 bytes.
+    if (data.length === 0) throw new RangeError("offset is out of bounds");
+    this.written.push(data);
+  }
+
+  clear(): void {
+    this.cleared++;
   }
 
   onData(listener: (keys: string) => void): { dispose(): void } {
@@ -89,5 +94,19 @@ describe("the REPL", () => {
     repl.start();
     sockets[2]!.onclose?.({ code: 1006, reason: "" });
     expect(repl.state).toEqual({ status: "ended", reason: "the connection to operor web broke" });
+  });
+
+  it("clears the screen through an open REPL, which draws its prompt again, and the terminal otherwise", () => {
+    const { repl, terminal, sockets } = startRepl();
+    sockets[0]!.onopen?.();
+    repl.clear();
+    // Ctrl+L, for the REPL's line editor.
+    expect(sockets[0]!.sent).toEqual(["\x0c"]);
+    expect(terminal.cleared).toBe(0);
+
+    sockets[0]!.onclose?.({ code: 1000, reason: "the REPL ended" });
+    repl.clear();
+    expect(sockets[0]!.sent).toEqual(["\x0c"]);
+    expect(terminal.cleared).toBe(1);
   });
 });
