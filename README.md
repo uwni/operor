@@ -4,31 +4,9 @@
 
 Operor loads instrument adapters and recipes from YAML, precompiles command templates and expressions, and executes scheduled tasks with optional preview, dry-run, CSV data files, optional PostgreSQL storage, and live frames over HTTP/WebSocket (`api_port`).
 
-## Requirements
-
-- Instruments with VISA interface
-- A VISA implementation to talk to instruments at runtime, such as [NI-VISA](https://www.ni.com/en/support/downloads/drivers/download.ni-visa.html) or Keysight IO Libraries[^1]. If it is not installed in a standard location, pass its path with `--visa-lib <path>`.
-- On Windows, Windows 10 version 1803 or later
-
-[^1]: `--preview` does not open VISA sessions, so it can be used without a VISA library installed.
-
 ## Installation
-- For **Linux** or **macOS** users, Run
-  ```sh
-  # download and install operor via a install script
-  curl -fsSL https://raw.githubusercontent.com/uwni/operor/main/install.sh | sh
-  # or use wget instead via
-  wget -qO- https://raw.githubusercontent.com/uwni/operor/main/install.sh | sh
-  ```
 
-> [!NOTE]
-> **macOS** users may get a Gatekeeper warning because the binary is not signed/notarized. If that happens, allow it manually in **System Settings -> Privacy & Security**.
-  
-- For **Microsoft Windows** users, Run
-
- ```ps
- powershell -ExecutionPolicy Bypass -NoProfile -Command "iwr https://raw.githubusercontent.com/uwni/operor/main/install.ps1 | iex"
- ```
+See [Deployment](docs/deploy.md): the requirements, a [minimal installation](docs/deploy.md#minimal-deployment) on your own computer, and a [full one](docs/deploy.md#full-deployment) on the lab's instrument host.
 
 ## Quick Start
 
@@ -65,6 +43,7 @@ Operor has two configuration layers:
 
 ## Documentation
 
+- [Deployment](docs/deploy.md): requirements, installing on your own computer, and setting up the lab's instrument host
 - [CLI](docs/cli.md): the commands, background runs with `operord`, the web UI, instruments in use, preview and dry-run
 - [Settings](docs/config.md): `config.toml`, `--config`, multi-user web access, and optional PostgreSQL storage
 - [REPL](docs/repl.md): sending commands to instruments by hand
