@@ -54,18 +54,15 @@ pub fn resolvePipelineConfig(
     pipeline.record = .{ .explicit = record.columns };
 
     const record_types = try resolveColumnTypes(arena, record.bindings, slot_map);
-    if (pipeline.database) |db_cfg| if (db_cfg.isEnabled()) {
+    if (pipeline.database orelse true) {
         for (record.columns) |column| {
             const col_diag = diag.withContext(.{ .variable_name = column });
             if (database.isFixedColumn(column)) {
                 try col_diag.add(.fatal, null, .{ .database_column_reserved = .{ .column = column } });
                 has_error = true;
-            } else if (column.len > database.max_name_len) {
-                try col_diag.add(.fatal, null, .{ .database_column_too_long = .{ .column = column } });
-                has_error = true;
             }
         }
-    };
+    }
 
     const echo_bindings: []const expr.VariableBinding = if (pipeline_cfg.echo) |echo_cfg| blk: {
         const echo = try resolveColumnConfig(scratch_alloc, arena, echo_cfg, slot_map, diag);
@@ -144,6 +141,7 @@ pub fn resolveColumnSource(
 
 pub fn validatePipelineConfig(cfg: *const recipe_ir.PipelineConfig, diag: diagnostic.Reporter) !void {
     var has_error = false;
+    if (cfg.batch_size == 0 or cfg.interval_ms == 0 or cfg.buffer_mib == 0) has_error = true;
     if (cfg.buffer_size) |size| {
         if (size == 0 or size > recipe_ir.PipelineConfig.max_buffer_size) has_error = true;
     }
@@ -158,16 +156,6 @@ pub fn validatePipelineConfig(cfg: *const recipe_ir.PipelineConfig, diag: diagno
     if (cfg.file_path) |path| if (data_file.unknownPlaceholder(path)) |placeholder| {
         try diag.add(.fatal, null, .{ .unknown_file_path_placeholder = .{ .placeholder = placeholder } });
         has_error = true;
-    };
-    if (cfg.database) |db_cfg| if (db_cfg.isEnabled()) {
-        if (db_cfg.schema()) |s| if (!database.isValidSchema(s)) {
-            try diag.add(.fatal, null, .{ .invalid_database_schema = .{ .schema = s } });
-            has_error = true;
-        };
-        if (db_cfg.prefix()) |p| if (!database.isValidPrefix(p)) {
-            try diag.add(.fatal, null, .{ .invalid_database_prefix = .{ .prefix = p } });
-            has_error = true;
-        };
     };
     if (has_error) return error.AnalysisFail;
 }

@@ -123,8 +123,7 @@ test "run.data supports dual database+CSV runs and falls back to CSV when store 
         \\pipeline:
         \\  record: [x]
         \\  file_path: "dual-{run}.csv"
-        \\  database:
-        \\    prefix: dual
+        \\  database: true
         \\vars:
         \\  x: 0
         \\tasks:

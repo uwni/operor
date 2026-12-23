@@ -8,7 +8,7 @@
 | Linux | `$XDG_CONFIG_HOME/operor/config.toml` (`~/.config/operor/config.toml`) |
 | Windows | `%LOCALAPPDATA%\operor\config.toml` |
 
-`--config <file>` reads another file instead, for example in scripts and tests; it goes before the command, as in `operor --config ./test.toml submit …`, and `operord --config <file>` takes it too. A file given this way must exist. `operor daemon install` passes it on to the `operord` that the service manager starts, and `operor` passes it to the `operord` it starts on Windows, so both read the same settings. `operor daemon status` shows the settings file `operord` read and the configured database target (if any).
+`--config <file>` reads another file instead, for example in scripts and tests; it goes before the command, as in `operor --config ./test.toml submit …`, and `operord --config <file>` takes it too. A file given this way must exist. `operor daemon install` passes it on to the `operord` that the service manager starts, and `operor` passes it to the `operord` it starts on Windows, so both read the same settings. `operor daemon status` shows the settings file `operord` read.
 
 ```toml
 # Directories. Relative paths are resolved relative to this file's directory.
@@ -39,11 +39,6 @@ port = 7070                          # port of operor web
 [api]
 host = "127.0.0.1"                   # bind address for pipeline.api_port frame servers
 
-[database]
-url = "postgresql://operor:secret@db.lab:5432/measurements"
-pool_size = 4
-meta_schema = "operor"               # metadata & content-addressed recipe/adapter snapshots
-data_schema = "runs"                 # default schema for per-run measurement tables
 ```
 
 Windows paths are easiest in single quotes, which TOML takes literally: `visa_lib = 'C:\Windows\System32\visa64.dll'`.
@@ -62,10 +57,6 @@ Windows paths are easiest in single quotes, which TOML takes literally: `visa_li
 | `web.trusted_user_header` | `operor web` | none | — |
 | `web.users` | `operor web` | empty (random token) | — |
 | `api.host` | `operor run`, `operord` | `127.0.0.1` | — |
-| `database.url` | `operor run`, `operord` | none | — |
-| `database.pool_size` | `operor run`, `operord` | `4` | — |
-| `database.meta_schema` | `operor run`, `operord` | `"operor"` | — |
-| `database.data_schema` | `operor run`, `operord` | `"runs"` | `pipeline.database.schema` |
 
 - `runtime_dir` holds `operord.sock`. Socket paths have an OS limit (103 bytes on macOS, 107 on Linux), so scripts and tests should pick a short directory.
 - Settings are read at startup. After changing `config.toml`, run `operor daemon stop` so the next client starts `operord` with the new file. After changing `runtime_dir` or `--config`, re-run `operor daemon install`.
@@ -83,12 +74,42 @@ For shared lab machines or reverse-proxy setups:
 
 The gateway enforces identity on every `/rpc` and `/repl` WebSocket connection: it replaces any browser-supplied identity in `hello` with the authenticated user and role. Regular users can view runs and stop/remove their own runs; admins can manage any run.
 
-## PostgreSQL Storage
+## SQLite storage
 
-Recipes with `pipeline.database` store metadata and frames in the PostgreSQL server configured under `[database]` (see [Recipe files](recipes.md#database-storage)).
+Operor loads the system SQLite library. Use the operating system library on
+macOS or Windows and install libsqlite3 on Linux. Remove the old `[database]`
+section. See [per-run storage](recipes.md#database-storage) for recipe settings.
 
-- `url` uses standard PostgreSQL URI syntax: `postgresql://user:password@host:port/database` (percent-encode special characters like `@` or `:` in passwords). Supported query parameters are `tcp_user_timeout` (milliseconds) and `sslmode=disable`. TLS (`sslmode=require` / `verify-full`) is not supported because the PostgreSQL driver is built without OpenSSL; use it on a trusted network or through an SSH/WireGuard tunnel.
-- Protect `config.toml` with restrictive permissions (`chmod 600` on Unix) because it contains the database password.
-- `meta_schema` (default `operor`) stores content-addressed snapshots, run metadata, and asynchronously archived run events (`recipes`, `adapters`, `runs`, `run_adapters`, `run_events`). `data_schema` (default `runs`) holds one unquoted timestamped measurement table per run. Both schema names must be valid PostgreSQL identifiers (at most 63 bytes).
-- `operord` initializes its pool lazily and probes reachability in the background on startup. An unreachable database does not prevent `operord` from starting; only runs with `pipeline.database` enabled fail until the database is reachable.
-- PostgreSQL support is optional at build time: building with `zig build -Dpg=false` omits the `pg` driver completely. Any run that configures `[database]` in a `-Dpg=false` build reports that PostgreSQL support was disabled at build time.
+```toml
+# Optional top-level path. Use an existing mounted directory.
+backup_dir = "/Volumes/Lab/Operor"
+
+[storage]
+buffer_mib = 128
+global_buffer_mib = 512
+overflow = "drop_newest"
+disk_full = "retry"
+batch_size = 1000
+interval_ms = 1000
+```
+
+The values above show the storage defaults. Omit `backup_dir` to disable
+automatic copying. Recipe `pipeline` values override the storage settings
+except for the process-wide `global_buffer_mib`. The limits cover queued
+frames and retained batches, not total process memory. SQLite commits when
+either the batch size or the time since the first buffered frame reaches
+its limit. The final flush commits a partial batch.
+
+- `overflow` accepts `drop_newest`, `drop_oldest` or `abort`. If the consumer
+  is taking the oldest frame, the sampler can drop the incoming frame to avoid waiting.
+- `disk_full` accepts `retry` within the buffer budget, `disable` for the
+  affected sink, or `abort` to stop the run. A failed final flush can leave
+  incomplete data.
+
+The daemon queues ZIP creation after each run and backs up the same ZIP
+when idle. A backup gets three attempts, with manual retry in Runs.
+Archiving verifies the ZIP before removing the expanded directory.
+Unarchive to query measurements again. Removing a run leaves independent
+backups and external CSV files intact. Direct CLI runs use `cli-runs/`
+and finish packaging and backup before the command returns. Separate
+processes do not share a scheduler or memory budget.

@@ -12,6 +12,11 @@ const api = protocol.api;
 
 gpa: std.mem.Allocator,
 io: std.Io,
+files_lock: std.Io.Mutex = .init,
+storage: std.Io.Mutex = .init,
+removed: bool = false,
+backup: std.atomic.Value(@import("../../archive/backup.zig").State) = .init(.off),
+pack: std.atomic.Value(@import("packaging.zig").State) = .init(.pending),
 refs: std.atomic.Value(u32) = .init(1),
 /// Holds the strings below and `final_result`.
 arena: std.heap.ArenaAllocator,
@@ -72,7 +77,16 @@ pub fn hasStopped(record: *Record) bool {
 
 /// Describes the run, with strings copied into `arena`.
 pub fn info(record: *Record, arena: std.mem.Allocator) !api.RunInfo {
-    if (record.finalResult()) |final| return protocol.value.clone(api.RunInfo, arena, final.run);
+    if (record.finalResult()) |final| {
+        var output = try protocol.value.clone(api.RunInfo, arena, final.run);
+        if (final.summary) |summary| output.missing_frames = summary.frame_buffer_overflows;
+        if (final.run.err) |err| {
+            output.storage_incomplete = std.mem.eql(u8, err, "OperordExited") or std.mem.eql(u8, err, "FileSinkFailed") or std.mem.eql(u8, err, "DatabaseWriteFailed");
+        }
+        output.packaging = try arena.dupe(u8, @tagName(record.pack.load(.acquire)));
+        output.backup = try arena.dupe(u8, @tagName(record.backup.load(.acquire)));
+        return output;
+    }
     return protocol.value.clone(api.RunInfo, arena, record.liveInfo());
 }
 
@@ -123,7 +137,7 @@ pub fn liveResult(record: *Record, allocator: std.mem.Allocator) !api.run_get.Re
         .latest_frame = if (latest) |*frame| try frame.toApi(allocator, columns) else null,
         .summary = record.log.lastSummary(),
         .data_file = try protocol.value.clone(?[]const u8, allocator, run.file_path),
-        .database_table = try protocol.value.clone(?[]const u8, allocator, run.databaseTable()),
+        .database_file = try protocol.value.clone(?[]const u8, allocator, run.databaseFile()),
         .files = try protocol.value.clone([]const []const u8, allocator, record.files),
     };
 }
@@ -138,22 +152,6 @@ pub fn recordEnd(record: *Record, dir: std.Io.Dir) !void {
         record.final_result = final;
     }
     try writeFile(record.io, dir, record.id, final);
-}
-
-/// Marks a finished run as archived or unarchived, in memory and in `run.json`.
-pub fn setArchived(record: *Record, dir: std.Io.Dir, archived: bool) !void {
-    record.ended.waitUncancelable(record.io);
-    const updated: api.run_get.Result = blk: {
-        record.mutex.lockUncancelable(record.io);
-        defer record.mutex.unlock(record.io);
-        record.archived = archived;
-        if (record.final_result) |*final| {
-            final.run.archived = archived;
-            break :blk final.*;
-        }
-        return error.RunActive;
-    };
-    try writeFile(record.io, dir, record.id, updated);
 }
 
 /// The name of a run's record in its directory.

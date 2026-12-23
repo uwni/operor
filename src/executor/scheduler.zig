@@ -143,23 +143,17 @@ fn runTask(
         );
     }
 
-    if (emit_frame) {
-        if (try captureRecordFrame(allocator, compiled_recipe.record_bindings, ctx)) |frame| {
-            var owned_frame = frame;
-            if (!pipeline_runtime.publish(&owned_frame)) {
-                stop_requested.store(true, .release);
-                return;
-            }
-            // After push, ownership has moved to the ring buffer slot.
-        }
+    if (emit_frame and !try pipeline_runtime.record(ctx, compiled_recipe.record_bindings)) {
+        stop_requested.store(true, .release);
+        return;
     }
 
-    emitLiveValues(allocator, compiled_recipe, task_idx, ctx, pipeline_runtime);
+    emitLiveValues(scratch, compiled_recipe, task_idx, ctx, pipeline_runtime);
 }
 
 /// Reports the current values of the recipe's echo variables.
 fn emitLiveValues(
-    allocator: std.mem.Allocator,
+    workspace: *step_mod.StepScratch,
     compiled_recipe: *const recipe_mod.PrecompiledRecipe,
     task_idx: usize,
     ctx: *const session.Context,
@@ -169,9 +163,9 @@ fn emitLiveValues(
     const columns = compiled_recipe.pipeline.echo.?.explicit;
     if (columns.len == 0) return;
 
-    var arena: std.heap.ArenaAllocator = .init(allocator);
-    defer arena.deinit();
-    const scratch = arena.allocator();
+    // EventQueue owns a copy before the next step resets this storage.
+    workspace.reset();
+    const scratch = workspace.tempAllocator();
 
     const values = scratch.alloc(event.Live.Value, columns.len) catch return;
     for (columns, compiled_recipe.echo_bindings, values) |name, binding, *value| {
@@ -185,33 +179,6 @@ fn emitLiveValues(
         .task_name = compiled_recipe.tasks[task_idx].name,
         .values = values,
     } });
-}
-
-fn captureRecordFrame(
-    allocator: std.mem.Allocator,
-    bindings: []const expr.VariableBinding,
-    ctx: *const session.Context,
-) !?pipeline_mod.Frame {
-    if (bindings.len == 0) return null;
-
-    const values = try allocator.alloc(?pipeline_mod.Value, bindings.len);
-    var cloned: usize = 0;
-    errdefer {
-        for (values[0..cloned]) |*value| {
-            if (value.*) |*owned| owned.free(allocator);
-        }
-        allocator.free(values);
-    }
-
-    for (bindings, values) |binding, *dst| {
-        dst.* = try ctx.resolveBinding(binding).dupe(allocator);
-        cloned += 1;
-    }
-
-    return .{
-        .time_us = @intCast(@divFloor(std.Io.Clock.real.now(ctx.io).nanoseconds, std.time.ns_per_us)),
-        .values = values,
-    };
 }
 
 test "record frame samples bindings in column order" {
@@ -231,7 +198,11 @@ test "record frame samples bindings in column order" {
         .{ .slot = 1 },
         .{ .builtin = .task_idx },
     };
-    var frame = (try captureRecordFrame(gpa, &bindings, &ctx)).?;
+    var pipeline = try pipeline_mod.Runtime.init(gpa, std.testing.io, .{ .buffer_size = 4, .warn_usage_percent = 90 }, &.{ "a", "iter", "b", "task" }, undefined);
+    defer pipeline.deinit();
+    try std.testing.expect(try pipeline.record(&ctx, &bindings));
+    var frame: pipeline_mod.Frame = undefined;
+    try std.testing.expect(pipeline.frame_queue.pop(&frame));
     defer frame.deinit(gpa);
 
     try std.testing.expect(frame.time_us > 0);
@@ -246,7 +217,10 @@ test "record frame is omitted when no columns are configured" {
     var ctx: session.Context = try .init(std.testing.allocator, std.testing.io, &.{}, &.{});
     defer ctx.deinit();
 
-    try std.testing.expect(try captureRecordFrame(std.testing.allocator, &.{}, &ctx) == null);
+    var pipeline = try pipeline_mod.Runtime.init(std.testing.allocator, std.testing.io, .{ .buffer_size = 4, .warn_usage_percent = 90 }, &.{}, undefined);
+    defer pipeline.deinit();
+    try std.testing.expect(try pipeline.record(&ctx, &.{}));
+    try std.testing.expectEqual(0, pipeline.frame_queue.usage());
 }
 
 /// How long a run's teardown may take. It is checked between steps; an

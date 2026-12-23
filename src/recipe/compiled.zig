@@ -2,10 +2,8 @@ const std = @import("std");
 const instrument = @import("../instrument.zig");
 const expr = @import("../expr.zig");
 const command_mod = @import("command.zig");
-const database_mod = @import("database.zig");
 
 pub const ResponseSpec = instrument.ResponseSpec;
-pub const DatabaseConfig = database_mod.DatabaseConfig;
 
 /// Column type inferred for a recorded variable from its initial value in
 /// `vars` (or fixed integer type for built-ins like `$ITER`).
@@ -223,6 +221,7 @@ pub const Value = union(enum) {
 
 /// Recipe instrument bound to a adapter and the subset of commands it actually uses.
 pub const PrecompiledInstrument = struct {
+    name: []const u8,
     /// Adapter name resolved during precompile.
     adapter_name: []const u8,
     /// VISA resource address for opening the instrument.
@@ -243,7 +242,7 @@ pub const Step = struct {
     /// Step payload: either an instrument call or a local compute expression.
     action: Action,
     /// Optional guard expression; when present, the step is skipped if the expression evaluates to 0.0.
-    @"if": ?expr.Expression = null,
+    @"if": ?*const expr.Expression = null,
 
     pub const Action = union(enum) {
         /// Send a command to an instrument and optionally save the response.
@@ -265,10 +264,6 @@ pub const Step = struct {
     };
 
     pub const InstrumentCall = struct {
-        /// Adapter command name preserved for preview and diagnostics.
-        call: []const u8,
-        /// Recipe instrument name preserved for preview and diagnostics.
-        instrument: []const u8,
         /// Zero-based position into the executor runtime array.
         instrument_idx: usize,
         /// The instrument the command goes to: the write termination, bool
@@ -279,7 +274,7 @@ pub const Step = struct {
         /// Compiled argument values aligned to `command.args`.
         args: []const command_mod.StepArg,
         /// Where to store the parsed response, if the recipe requests it.
-        save_result: ?SaveResult = null,
+        save_result: ?*const SaveResult = null,
     };
 
     pub const Compute = struct {
@@ -389,8 +384,12 @@ pub const PipelineConfig = struct {
     warn_usage_percent: ?u8 = null,
     /// Optional CSV file sink written by the consumer thread.
     file_path: ?[]const u8 = null,
-    /// Optional PostgreSQL storage (`true`, `false`, or `{ schema, prefix }`).
-    database: ?DatabaseConfig = null,
+    database: ?bool = null,
+    batch_size: ?u32 = null,
+    interval_ms: ?u32 = null,
+    buffer_mib: ?u32 = null,
+    overflow: ?@import("protocol").Config.Overflow = null,
+    disk_full: ?@import("protocol").Config.DiskFull = null,
     /// Optional port for the HTTP/WebSocket API server.
     api_port: ?u16 = null,
     /// Declares which runtime variables to record as frame columns.
@@ -434,7 +433,12 @@ pub const PipelineConfig = struct {
             .buffer_size = cfg.buffer_size,
             .warn_usage_percent = cfg.warn_usage_percent,
             .file_path = if (cfg.file_path) |path| try allocator.dupe(u8, path) else null,
-            .database = if (cfg.database) |db| try db.clone(allocator) else null,
+            .database = cfg.database,
+            .batch_size = cfg.batch_size,
+            .interval_ms = cfg.interval_ms,
+            .buffer_mib = cfg.buffer_mib,
+            .overflow = cfg.overflow,
+            .disk_full = cfg.disk_full,
             .api_port = cfg.api_port,
             .record = if (cfg.record) |r| try r.clone(allocator) else null,
             .echo = if (cfg.echo) |r| try r.clone(allocator) else null,

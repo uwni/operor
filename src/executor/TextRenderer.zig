@@ -102,7 +102,7 @@ pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
                 try writer.print(line(messages.plan_unbounded), .{});
             }
             if (plan.data_file) |path| try writer.print(line(messages.plan_data_file), .{ .path = path });
-            if (plan.database_table) |table| try writer.print(line(messages.plan_database_table), .{ .table = table });
+            if (plan.database_file) |table| try writer.print(line(messages.plan_database_file), .{ .table = table });
         },
         .task => |task| try writer.print(line(messages.task), .{ .name = task.name }),
         .dry_run => |dry_run| try writer.print(line(messages.dry_run), .{ .adapter = dry_run.adapter, .command = dry_run.command }),
@@ -147,7 +147,7 @@ pub fn write(writer: *std.Io.Writer, ev: event.Event) !void {
         },
         .teardown => try writer.print(line(messages.teardown), .{}),
         .summary => |s| {
-            try writer.print(line(messages.summary_strategy), .{});
+            try writer.print(line(messages.summary_strategy), .{ .policy = s.overflow_policy });
             try writer.print(line(messages.summary_capacity), .{ .capacity = s.buffer_capacity });
             try writer.print(line(messages.summary_max_usage), .{ .used = s.max_buffer_usage, .capacity = s.buffer_capacity, .percent = s.max_usage_percent });
             try writer.print(line(messages.summary_current_usage), .{ .used = s.current_buffer_usage, .capacity = s.buffer_capacity, .percent = s.current_usage_percent });

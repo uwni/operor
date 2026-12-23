@@ -256,21 +256,13 @@ test "csv_read round-trips FileSink quotes, newlines, empty strings, and null ce
 
     // Row 0: float, escaped string with comma/quote/newline, empty string
     {
-        const vals = try gpa.alloc(?pipeline.Value, 3);
-        vals[0] = .{ .float = 1.25 };
-        vals[1] = try (pipeline.Value{ .string = .borrow("a,\"b\"\nc") }).dupe(gpa);
-        vals[2] = try (pipeline.Value{ .string = .borrow("") }).dupe(gpa);
-        var frame: pipeline.Frame = .{ .values = vals };
+        var frame = try pipeline.Frame.fromValues(gpa, &.{ .{ .float = 1.25 }, .{ .string = .borrow("a,\"b\"\nc") }, .{ .string = .borrow("") } });
         defer frame.deinit(gpa);
         try sink.writeFrame(&frame);
     }
     // Row 1: null, null, float
     {
-        const vals = try gpa.alloc(?pipeline.Value, 3);
-        vals[0] = null;
-        vals[1] = null;
-        vals[2] = .{ .int = 42 };
-        var frame: pipeline.Frame = .{ .values = vals };
+        var frame = try pipeline.Frame.fromValues(gpa, &.{ null, null, .{ .int = 42 } });
         defer frame.deinit(gpa);
         try sink.writeFrame(&frame);
     }

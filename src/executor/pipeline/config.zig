@@ -5,14 +5,19 @@ const FrameSink = @import("FrameSink.zig");
 
 /// Fully resolved runtime configuration for the sampling pipeline.
 pub const ResolvedConfig = struct {
+    limit: usize = 128 << 20,
+    global_limit: usize = 512 << 20,
+    overflow: @import("protocol").Config.Overflow = .drop_newest,
+    disk_full: @import("protocol").Config.DiskFull = .retry,
     buffer_size: usize,
+    row_hint: usize = 0,
     warn_usage_percent: u8,
     file_path: ?[]const u8 = null,
     api_host: []const u8 = "127.0.0.1",
     api_port: ?u16 = null,
     /// Whether frames can be subscribed to even without `api_port`.
     frame_subscriptions: bool = false,
-    /// Optional external frame sink (for example PostgreSQL), owned by `Runtime`
+    /// Optional external frame sink (for example SQLite), owned by `Runtime`
     /// once `Runtime.init` succeeds.
     extra_sink: ?FrameSink = null,
 };

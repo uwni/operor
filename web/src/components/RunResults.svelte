@@ -32,7 +32,7 @@
     runId,
     running,
     dataFile,
-    databaseTable,
+    databaseFile,
     refreshKey = 0,
     onSourceChange,
     onTotalRows,
@@ -40,7 +40,7 @@
     runId: string;
     running: boolean;
     dataFile: string | null;
-    databaseTable: string | null;
+    databaseFile: string | null;
     refreshKey?: number;
     onSourceChange?: (source: ActualDataSource) => void;
     onTotalRows?: (total: number) => void;
@@ -59,10 +59,10 @@
   let requestSeq = 0;
 
   const hasBothSources = $derived(
-    (result?.available_sources?.length ?? 0) > 1 || (dataFile !== null && databaseTable !== null),
+    (result?.available_sources?.length ?? 0) > 1 || (dataFile !== null && databaseFile !== null),
   );
   const activeSource = $derived<ActualDataSource>(
-    result?.source ?? (requestedSource === "auto" ? (databaseTable !== null ? "database" : "csv") : requestedSource),
+    result?.source ?? (requestedSource === "auto" ? (databaseFile !== null ? "database" : "csv") : requestedSource),
   );
   const showRowIndex = $derived(result !== null && result.columns[0] !== "seq");
 
@@ -96,13 +96,13 @@
     void page;
     void pageSize;
     void dataFile;
-    void databaseTable;
+    void databaseFile;
     void refreshKey;
     void loadPage();
   });
 
   async function loadPage(): Promise<void> {
-    if (dataFile === null && databaseTable === null) return;
+    if (dataFile === null && databaseFile === null) return;
     const seq = ++requestSeq;
     loading = true;
     try {
@@ -141,11 +141,11 @@
   }
 
   async function copyLocation(): Promise<void> {
-    const target = result?.location ?? (activeSource === "database" ? databaseTable : dataFile);
+    const target = result?.location ?? (activeSource === "database" ? databaseFile : dataFile);
     if (!target) return;
     try {
       await navigator.clipboard.writeText(target);
-      toast.success(activeSource === "database" ? "Table name copied" : "Data path copied");
+      toast.success(activeSource === "database" ? "Path copied" : "Data path copied");
     } catch (err) {
       toast.error(errorText(err));
     }
@@ -196,7 +196,7 @@
       {/if}
     </div>
     <Card.Description class="flex items-center gap-1.5 font-mono text-xs">
-      {@const loc = result?.location ?? (activeSource === "database" ? databaseTable : dataFile) ?? ""}
+      {@const loc = result?.location ?? (activeSource === "database" ? databaseFile : dataFile) ?? ""}
       <Tooltip.Root>
         <Tooltip.Trigger>
           {#snippet child({ props })}

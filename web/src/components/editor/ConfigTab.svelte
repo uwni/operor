@@ -21,14 +21,6 @@
   const echo = $derived(formatColumnList(recipe?.pipeline.echo));
   const db = $derived(readPipelineDatabase(recipe?.pipeline.database));
 
-  function updateDatabase(patch: { enabled?: boolean; schema?: string; prefix?: string }): void {
-    const next = {
-      enabled: patch.enabled ?? db.enabled,
-      schema: patch.schema ?? db.schema,
-      prefix: patch.prefix ?? db.prefix,
-    };
-    editor.change((doc) => setPipelineDatabase(doc, next));
-  }
 </script>
 
 {#if recipe}
@@ -117,38 +109,14 @@
 
           <Field.Field>
             <div class="flex items-center justify-between gap-2">
-              <Field.FieldLabel for="pipe-db" class="text-xs">Database (PostgreSQL)</Field.FieldLabel>
+              <Field.FieldLabel for="pipe-db" class="text-xs">SQLite</Field.FieldLabel>
               <Switch
                 id="pipe-db"
                 size="sm"
-                checked={db.enabled}
-                onCheckedChange={(checked) => updateDatabase({ enabled: checked })}
+                checked={db}
+                onCheckedChange={(checked) => editor.change((doc) => setPipelineDatabase(doc, checked))}
               />
             </div>
-            {#if db.enabled}
-              <div class="grid grid-cols-2 gap-2 pt-1">
-                <Field.Field>
-                  <Field.FieldLabel for="pipe-db-schema" class="text-xs text-muted-foreground">Schema</Field.FieldLabel>
-                  <OptionalInput
-                    id="pipe-db-schema"
-                    value={db.schema}
-                    placeholder="default"
-                    clearLabel="Clear database schema"
-                    oncommit={(value) => updateDatabase({ schema: value })}
-                  />
-                </Field.Field>
-                <Field.Field>
-                  <Field.FieldLabel for="pipe-db-prefix" class="text-xs text-muted-foreground">Table prefix</Field.FieldLabel>
-                  <OptionalInput
-                    id="pipe-db-prefix"
-                    value={db.prefix}
-                    placeholder="default (r_)"
-                    clearLabel="Clear table prefix"
-                    oncommit={(value) => updateDatabase({ prefix: value })}
-                  />
-                </Field.Field>
-              </div>
-            {/if}
           </Field.Field>
 
           <div class="grid grid-cols-2 gap-2">

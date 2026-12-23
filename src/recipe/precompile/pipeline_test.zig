@@ -313,7 +313,7 @@ test "precompile rejects file_path placeholders other than run and recipe" {
     });
 }
 
-test "precompile accepts pipeline.database boolean and object forms and infers column types" {
+test "precompile accepts pipeline.database boolean and default forms and infers column types" {
     const gpa = std.testing.allocator;
     var workspace: testing.TestWorkspace = .init(gpa);
     defer workspace.deinit();
@@ -335,9 +335,6 @@ test "precompile accepts pipeline.database boolean and object forms and infers c
         \\instruments: {}
         \\pipeline:
         \\  record: [v]
-        \\  database:
-        \\    schema: optical
-        \\    prefix: phase_power
         \\vars:
         \\  v: 0.0
         \\tasks: []
@@ -352,9 +349,7 @@ test "precompile accepts pipeline.database boolean and object forms and infers c
     defer gpa.free(bool_path);
     var compiled_bool = try precompilePath(gpa, std.testing.io, bool_path, dir, null);
     defer compiled_bool.deinit();
-    try std.testing.expect(compiled_bool.pipeline.database.?.isEnabled());
-    try std.testing.expectEqual(@as(?[]const u8, null), compiled_bool.pipeline.database.?.schema());
-    try std.testing.expectEqual(@as(?[]const u8, null), compiled_bool.pipeline.database.?.prefix());
+    try std.testing.expect(compiled_bool.pipeline.database orelse true);
     const ColumnType = @import("../compiled.zig").ColumnType;
     try std.testing.expectEqualSlices(ColumnType, &.{ .float, .int, .bool, .string, .float_list, .int }, compiled_bool.record_types);
 
@@ -362,12 +357,10 @@ test "precompile accepts pipeline.database boolean and object forms and infers c
     defer gpa.free(opts_path);
     var compiled_opts = try precompilePath(gpa, std.testing.io, opts_path, dir, null);
     defer compiled_opts.deinit();
-    try std.testing.expect(compiled_opts.pipeline.database.?.isEnabled());
-    try std.testing.expectEqualStrings("optical", compiled_opts.pipeline.database.?.schema().?);
-    try std.testing.expectEqualStrings("phase_power", compiled_opts.pipeline.database.?.prefix().?);
+    try std.testing.expect(compiled_opts.pipeline.database orelse true);
 }
 
-test "precompile rejects reserved database columns and invalid database schema or prefix" {
+test "precompile rejects reserved database columns" {
     const gpa = std.testing.allocator;
     var workspace: testing.TestWorkspace = .init(gpa);
     defer workspace.deinit();
@@ -390,24 +383,6 @@ test "precompile rejects reserved database columns and invalid database schema o
     try expectPrecompileAnalysisFail(gpa, adapter_dir, reserved_path, &.{
         "recorded variable '\x1b[4mseq\x1b[0m' conflicts with a reserved database table column (seq, recorded_at)",
         "recorded variable '\x1b[4mrecorded_at\x1b[0m' conflicts with a reserved database table column (seq, recorded_at)",
-    });
-
-    try workspace.writeFile("recipes/bad_opts.yaml",
-        \\instruments: {}
-        \\pipeline:
-        \\  record: [v]
-        \\  database:
-        \\    schema: ""
-        \\    prefix: "___"
-        \\vars:
-        \\  v: 0.0
-        \\tasks: []
-    );
-    const bad_opts_path = try workspace.realpathAlloc("recipes/bad_opts.yaml");
-    defer gpa.free(bad_opts_path);
-    try expectPrecompileAnalysisFail(gpa, adapter_dir, bad_opts_path, &.{
-        "pipeline database schema '\x1b[4m\x1b[0m' is not a valid PostgreSQL identifier",
-        "pipeline database prefix '\x1b[4m___\x1b[0m' cannot be used in a PostgreSQL table name",
     });
 
     // Without pipeline.database enabled, variables named `seq` are still allowed.

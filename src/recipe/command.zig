@@ -101,6 +101,9 @@ pub const CommandArg = struct {
 /// run's step sends it to the step's instrument, an interactive session to
 /// its own.
 pub const PrecompiledCommand = struct {
+    /// Borrows the key in the instrument's command table. Standalone
+    /// templates used by interactive sessions have no table entry.
+    name: []const u8 = "",
     /// Response parsing spec declared by the source adapter command.
     response: ?ResponseSpec,
     /// Allocator-owned compiled render segments used at execution time.

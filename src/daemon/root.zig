@@ -2,6 +2,7 @@
 //! that runs survive client crashes (docs/daemon.md).
 const std = @import("std");
 
+pub const LocalRun = @import("LocalRun.zig");
 pub const Server = @import("Server.zig");
 pub const RuntimeDir = @import("RuntimeDir.zig");
 pub const LogFile = @import("LogFile.zig");
@@ -18,6 +19,7 @@ test {
     _ = @import("EventLog.zig");
     _ = @import("peer_user.zig");
     _ = @import("Runs.zig");
+    _ = @import("Runs/packaging.zig");
     _ = @import("Runs/csv_read.zig");
     _ = @import("run_data_test.zig");
     _ = @import("run_files_test.zig");

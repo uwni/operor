@@ -33,6 +33,7 @@ const StoredSummary = struct {
     pub fn deserialize(comptime _: type, allocator: std.mem.Allocator, d: anytype) @TypeOf(d.*).Error!event.Summary {
         // The percentages came later.
         const stored = try serde.deserialize(struct {
+            overflow_policy: []const u8 = "warn_and_stop",
             buffer_capacity: usize,
             max_buffer_usage: usize,
             current_buffer_usage: usize,
@@ -41,6 +42,7 @@ const StoredSummary = struct {
             current_usage_percent: ?u8 = null,
         }, allocator, d, .{});
         return .{
+            .overflow_policy = stored.overflow_policy,
             .buffer_capacity = stored.buffer_capacity,
             .max_buffer_usage = stored.max_buffer_usage,
             .current_buffer_usage = stored.current_buffer_usage,

@@ -137,10 +137,11 @@ fn run(init: std.process.Init) !void {
 
     const runs_dir = paths.runsDir(io, gpa, init.environ_map, config) catch |err| return reportPathError(err, paths.state_dir_env);
     defer gpa.free(runs_dir);
-    var env = try settings_mod.env(gpa, io, &loaded_settings, .{ .library = args.args.@"visa-lib" orelse config.visa_lib });
+    var env = try settings_mod.env(gpa, io, &loaded_settings, .{ .library = args.args.@"visa-lib" orelse config.visa_lib }, runs_dir);
     defer env.deinit();
     var server: Server = try .init(gpa, io, &env, listener, .{
         .runs_dir = runs_dir,
+        .backup_dir = config.backup_dir,
         .log_file = log_path,
         .settings_file = loaded_settings.path orelse "",
         .version = build_options.version,

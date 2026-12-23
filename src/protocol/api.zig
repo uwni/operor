@@ -313,9 +313,11 @@ pub const run_get = struct {
         summary: ?event.Summary,
         /// The file the run writes its frames to; null when it writes none.
         data_file: ?[]const u8 = null,
-        /// The PostgreSQL table (`<schema>.<table>`) the run writes its
+        /// The SQLite file the run writes its
         /// frames to; null when database storage is not enabled.
-        database_table: ?[]const u8 = null,
+        database_file: ?[]const u8 = null,
+        archive_file: ?[]const u8 = null,
+        archive_error: bool = false,
         /// The files kept with the run, which `run.file` reads: the recipe
         /// as `recipe/<file name>` and the adapters it uses as
         /// `adapters/<file name>`, as they were compiled for the run.
@@ -337,7 +339,7 @@ pub const run_file = struct {
 
 /// Which persisted output of a run to read in `run.data`.
 pub const DataSource = enum {
-    /// Prefer PostgreSQL when configured and present; otherwise fall back to CSV.
+    /// Prefer SQLite when configured and present; otherwise fall back to CSV.
     auto,
     database,
     csv,
@@ -350,7 +352,7 @@ pub const ActualDataSource = enum {
 };
 
 /// Reads a bounded page or strided sample of persisted rows from a run's CSV
-/// file or PostgreSQL data table.
+/// file or SQLite data table.
 pub const run_data = struct {
     pub const max_limit: u32 = 2000;
 
@@ -366,7 +368,7 @@ pub const run_data = struct {
     };
     pub const Result = struct {
         source: ActualDataSource,
-        /// File path (for CSV) or `<schema>.<table>` (for PostgreSQL).
+        /// Path of the CSV or SQLite file.
         location: []const u8,
         /// Column names in order.
         columns: []const []const u8,
@@ -400,6 +402,7 @@ pub const run_archive = struct {
     pub const Params = struct {
         run: []const u8,
         archived: bool = true,
+        retry: bool = false,
     };
     pub const Result = Empty;
 };
@@ -449,6 +452,10 @@ pub const RunInfo = struct {
     note: ?[]const u8 = null,
     /// True when the run has been archived (hidden from the default list).
     archived: bool = false,
+    missing_frames: u64 = 0,
+    storage_incomplete: bool = false,
+    packaging: ?[]const u8 = null,
+    backup: ?[]const u8 = null,
 };
 
 /// Values of one frame, in column order. Columns without a value are left out.

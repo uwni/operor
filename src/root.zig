@@ -4,6 +4,7 @@ pub const tty = @import("tty.zig");
 /// Recipe execution engine.
 pub const executor = @import("executor/root.zig");
 /// Abstract optional run-storage boundary (`RunStore`).
+pub const SQLiteStore = @import("store/sqlite/Store.zig");
 pub const RunStore = @import("store/RunStore.zig");
 /// Recipe parsing and precompilation APIs.
 pub const recipe = @import("recipe/root.zig");

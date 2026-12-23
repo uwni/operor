@@ -1,6 +1,6 @@
 //! operor's settings file (docs/config.md): where operord keeps its files,
-//! the VISA library and adapters to use, web auth, API bind address, and the
-//! optional PostgreSQL database. `operor` and `operord` read it when they
+//! the VISA library and adapters to use, web auth and API bind address.
+//! `operor` and `operord` read it when they
 //! start. Environment variables take precedence over the file for runtime and
 //! state directories, command-line options over the file, and the file over
 //! the platform defaults.
@@ -20,9 +20,6 @@ pub const file_name = "config.toml";
 /// Minimum length of a configured `[[web.users]]` token.
 pub const min_user_token_len = 16;
 
-/// Maximum length of a PostgreSQL identifier (`NAMEDATALEN - 1`).
-pub const max_pg_identifier_len = 63;
-
 /// Access role for multi-user authentication.
 pub const Role = enum {
     user,
@@ -35,6 +32,7 @@ pub const Role = enum {
 runtime_dir: ?[]const u8 = null,
 /// The directory of operord's log; the runs' records go into its `runs`.
 state_dir: ?[]const u8 = null,
+backup_dir: ?[]const u8 = null,
 /// Where the web UI starts choosing recipes; `operor web`'s working
 /// directory without it.
 recipe_dir: ?[]const u8 = null,
@@ -44,12 +42,21 @@ adapter_dir: ?[]const u8 = null,
 /// The VISA library: a path, or a name the system looks up. The platform's
 /// library without it.
 visa_lib: ?[]const u8 = null,
+storage: Storage = .{},
 operord: Operord = .{},
 web: Web = .{},
 api: Api = .{},
-/// Optional PostgreSQL server for recipes with `pipeline.database`.
-database: ?Database = null,
 
+pub const Overflow = enum { drop_newest, drop_oldest, abort };
+pub const DiskFull = enum { retry, disable, abort };
+pub const Storage = struct {
+    buffer_mib: u32 = 128,
+    global_buffer_mib: u32 = 512,
+    overflow: Overflow = .drop_newest,
+    disk_full: DiskFull = .retry,
+    batch_size: u32 = 1000,
+    interval_ms: u32 = 1000,
+};
 pub const Operord = struct {
     /// Seconds without clients and runs after which operord exits; 0:
     /// never. Without it operord exits after 10 minutes when the service
@@ -84,18 +91,6 @@ pub const Api = struct {
     host: []const u8 = "127.0.0.1",
 };
 
-pub const Database = struct {
-    /// `postgresql://user:password@host:port/database`.
-    url: []const u8,
-    /// The most connections operord keeps to the server.
-    pool_size: u16 = 4,
-    /// Schema for shared metadata tables (`recipes`, `adapters`, `runs`,
-    /// `run_adapters`, `run_events`).
-    meta_schema: []const u8 = "operor",
-    /// Default schema for per-run measurement data tables.
-    data_schema: []const u8 = "runs",
-};
-
 /// The settings and the file they come from.
 pub const Loaded = struct {
     config: Config = .{},
@@ -127,10 +122,6 @@ pub const LoadError = error{
     MissingSetting,
     /// `api.host` is not an IP address.
     InvalidAddress,
-    /// `database.url` is not a `postgresql://` URL.
-    InvalidUrl,
-    /// A PostgreSQL identifier setting (`meta_schema`, `data_schema`) is invalid.
-    InvalidIdentifier,
     /// `web.trusted_user_header` is not a valid HTTP header name.
     InvalidHeader,
     /// A `web.users` entry has an invalid username or token.
@@ -177,13 +168,6 @@ pub fn defaultPath(io: std.Io, allocator: std.mem.Allocator, environ: *const std
 }
 
 pub const max_file_size = 64 * 1024;
-
-/// True when `name` is a valid PostgreSQL identifier (non-empty, at most
-/// 63 bytes, and free of NUL bytes).
-pub fn isValidPgIdentifier(name: []const u8) bool {
-    if (name.len == 0 or name.len > max_pg_identifier_len) return false;
-    return std.mem.findScalar(u8, name, 0) == null;
-}
 
 /// True when `name` is a valid RFC 9110 HTTP header field name.
 pub fn isValidHeaderName(name: []const u8) bool {
@@ -264,24 +248,10 @@ pub fn parse(arena: std.mem.Allocator, text: []const u8, problem: *Problem) (Loa
             }
         }
     }
-    if (config.database) |database| {
-        const uri = std.Uri.parse(database.url) catch null;
-        const scheme_ok = if (uri) |u| std.mem.eql(u8, u.scheme, "postgresql") or std.mem.eql(u8, u.scheme, "postgres") else false;
-        if (!scheme_ok) {
-            problem.key = "database.url";
-            return error.InvalidUrl;
-        }
-        if (database.pool_size == 0) {
-            problem.key = "database.pool_size";
+    inline for (.{ "buffer_mib", "global_buffer_mib", "batch_size", "interval_ms" }) |key| {
+        if (@field(config.storage, key) == 0) {
+            problem.key = "storage." ++ key;
             return error.OutOfRange;
-        }
-        if (!isValidPgIdentifier(database.meta_schema)) {
-            problem.key = "database.meta_schema";
-            return error.InvalidIdentifier;
-        }
-        if (!isValidPgIdentifier(database.data_schema)) {
-            problem.key = "database.data_schema";
-            return error.InvalidIdentifier;
         }
     }
     return config;
@@ -373,7 +343,7 @@ fn qualified(arena: std.mem.Allocator, section: []const u8, key: []const u8) ![]
 /// library is left alone: a name without a directory is the system's to
 /// look up.
 fn resolvePaths(arena: std.mem.Allocator, config: *Config, dir: []const u8) !void {
-    inline for (.{ "runtime_dir", "state_dir", "recipe_dir", "adapter_dir" }) |name| {
+    inline for (.{ "runtime_dir", "state_dir", "backup_dir", "recipe_dir", "adapter_dir" }) |name| {
         if (@field(config, name)) |path| {
             @field(config, name) = try std.Io.Dir.path.resolveAlloc(arena, &.{ dir, path });
         }
@@ -392,12 +362,9 @@ pub fn writeProblem(w: *std.Io.Writer, problem: Problem, err: anyerror) std.Io.W
         error.OutOfRange => try w.print("'{s}': '{s}' is out of range", .{ problem.path, problem.key }),
         error.MissingSetting => try w.print("'{s}': '{s}' is missing", .{ problem.path, problem.key }),
         error.InvalidAddress => try w.print("'{s}': '{s}' must be an IP address, such as 127.0.0.1", .{ problem.path, problem.key }),
-        error.InvalidUrl => try w.print("'{s}': '{s}' must be a URL such as postgresql://user@host/database", .{ problem.path, problem.key }),
-        error.InvalidIdentifier => try w.print("'{s}': '{s}' must be a non-empty PostgreSQL identifier (at most 63 bytes)", .{ problem.path, problem.key }),
         error.InvalidHeader => try w.print("'{s}': '{s}' must be a valid HTTP header name", .{ problem.path, problem.key }),
         error.InvalidUser => try w.print("'{s}': '{s}' has an invalid user name or token (tokens must be at least 16 URL-safe characters)", .{ problem.path, problem.key }),
         error.DuplicateToken => try w.print("'{s}': '{s}' has a duplicate token", .{ problem.path, problem.key }),
-        error.PostgresDisabled => try w.print("'{s}': '{s}' is set, but this binary was built without PostgreSQL support (-Dpg=false)", .{ problem.path, problem.key }),
         else => if (problem.key.len > 0)
             try w.print("'{s}': '{s}' cannot be used: {t}", .{ problem.path, problem.key, err })
         else

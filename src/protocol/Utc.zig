@@ -50,7 +50,7 @@ pub fn formatRunStamp(t: Utc, w: *std.Io.Writer) std.Io.Writer.Error!void {
 
 /// Formats a 24-character UTC timestamped run ID (`YYYYMMDD_HHMMSS_mmm_xxxx`)
 /// from milliseconds since the Unix epoch and 2 random bytes. Safe for
-/// filenames, URLs, and unquoted PostgreSQL table names (`r_<id>`).
+/// filenames and URLs.
 pub fn formatRunId(created_at_ms: i64, random_bytes: [2]u8, buf: *[run_id_len]u8) []const u8 {
     const t: Utc = .fromMilliseconds(created_at_ms);
     const suffix = std.fmt.bytesToHex(random_bytes, .lower);

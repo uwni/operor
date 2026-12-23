@@ -1,5 +1,6 @@
 //! Run lifecycle RPC handlers and ownership checks for a daemon `Connection`.
 const std = @import("std");
+const Bundle = @import("../../archive/Bundle.zig");
 const protocol = @import("protocol");
 const Connection = @import("../Connection.zig");
 const EventLog = @import("../EventLog.zig");
@@ -16,6 +17,9 @@ const max_data_bytes: usize = protocol.rpc.max_message_len / 2;
 pub fn startRun(conn: *Connection, arena: std.mem.Allocator, params: api.run_start.Params) !api.Reply(.@"run.start") {
     if (try Connection.relativePath(arena, &.{ params.adapter_dir, params.recipe })) |failure| return .{ .failure = failure };
     const server = conn.server;
+    // Cover setup too. watch() takes over before this scope exits.
+    server.activity.runStarted(server.io);
+    defer server.activity.runEnded(server.io);
 
     const log = try server.gpa.create(EventLog);
     log.* = .init(server.gpa, server.io);
@@ -73,7 +77,18 @@ pub fn startRun(conn: *Connection, arena: std.mem.Allocator, params: api.run_sta
 pub fn getRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef) !api.Reply(.@"run.get") {
     const record = conn.server.runs.get(params.run) orelse return .{ .failure = try Connection.runNotFound(arena, params.run) };
     defer record.release();
-    return .{ .result = try record.result(arena) };
+    var result = try record.result(arena);
+    if (result.run.archived) {
+        result.files = &.{};
+        result.data_file = null;
+        result.database_file = null;
+    }
+    switch (record.pack.load(.acquire)) {
+        .ready => result.archive_file = try conn.server.runs.dir.realPathFileAlloc(conn.server.io, try arena.print(Bundle.name_format, .{record.id}), arena),
+        .failed => result.archive_error = true,
+        else => {},
+    }
+    return .{ .result = result };
 }
 
 pub fn cancelRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef) !api.Reply(.@"run.cancel") {
@@ -93,6 +108,19 @@ pub fn archiveRun(conn: *Connection, arena: std.mem.Allocator, params: api.run_a
         if (!canManageRun(conn.owner, conn.role, record.owner)) {
             return .{ .failure = try permissionDenied(arena, params.run, record.owner.?) };
         }
+    }
+    if (params.retry) {
+        const r = conn.server.runs.get(params.run) orelse return .{ .failure = try Connection.runNotFound(arena, params.run) };
+        defer r.release();
+        try r.storage.lock(conn.server.io);
+        defer r.storage.unlock(conn.server.io);
+        if (r.pack.load(.acquire) == .failed) r.pack.store(.pending, .release);
+        if (r.backup.load(.acquire) == .failed) {
+            if (conn.server.runs.catalog) |c| try c.setAttempts(r.id, 0);
+            r.backup.store(.pending, .release);
+        }
+        conn.server.runs.changed(r.id);
+        return .{ .result = .{} };
     }
     conn.server.runs.setArchived(params.run, params.archived) catch |err| switch (err) {
         error.RunNotFound => return .{ .failure = try Connection.runNotFound(arena, params.run) },
@@ -118,9 +146,22 @@ pub fn removeRun(conn: *Connection, arena: std.mem.Allocator, params: api.RunRef
     return .{ .result = .{} };
 }
 
+/// Call with files_lock held through the read so archiving cannot remove the directory.
+fn readFailure(arena: std.mem.Allocator, record: *@import("../Runs/Record.zig")) !?Failure {
+    if (record.removed) return try Connection.runNotFound(arena, record.id);
+    if (record.finalResult()) |final| if (final.run.archived) return .{
+        .code = .invalid_params,
+        .message = "Unarchive this run to read its files and measurements",
+    };
+    return null;
+}
+
 pub fn readRunFile(conn: *Connection, arena: std.mem.Allocator, params: api.run_file.Params) !api.Reply(.@"run.file") {
     const record = conn.server.runs.get(params.run) orelse return .{ .failure = try Connection.runNotFound(arena, params.run) };
     defer record.release();
+    try record.files_lock.lock(conn.server.io);
+    defer record.files_lock.unlock(conn.server.io);
+    if (try readFailure(arena, record)) |failure| return .{ .failure = failure };
     const bytes = conn.server.runs.readFile(arena, record, params.name) catch |err| switch (err) {
         error.FileNotFound => return .{ .failure = .{ .code = .invalid_params, .message = try arena.print("run '{s}' keeps no file '{s}'", .{ params.run, params.name }) } },
         else => |e| return e,
@@ -135,11 +176,14 @@ pub fn readRunData(conn: *Connection, arena: std.mem.Allocator, params: api.run_
 
     const record = conn.server.runs.get(params.run) orelse return .{ .failure = try Connection.runNotFound(arena, params.run) };
     defer record.release();
+    try record.files_lock.lock(conn.server.io);
+    defer record.files_lock.unlock(conn.server.io);
+    if (try readFailure(arena, record)) |failure| return .{ .failure = failure };
     const got = try record.result(arena);
 
     var sources_buf: [2]api.ActualDataSource = undefined;
     var sources_len: usize = 0;
-    if (got.database_table != null) {
+    if (got.database_file != null) {
         sources_buf[sources_len] = .database;
         sources_len += 1;
     }
@@ -150,20 +194,20 @@ pub fn readRunData(conn: *Connection, arena: std.mem.Allocator, params: api.run_
     const available_sources = try arena.dupe(api.ActualDataSource, sources_buf[0..sources_len]);
 
     const chosen: api.ActualDataSource = switch (params.source) {
-        .auto => if (got.database_table != null and conn.server.runs.store != null)
+        .auto => if (got.database_file != null and conn.server.runs.store != null)
             .database
         else if (got.data_file != null)
             .csv
-        else if (got.database_table) |table| return .{ .failure = .{
+        else if (got.database_file) |table| return .{ .failure = .{
             .code = .internal_error,
             .message = try arena.print("database is not configured in operord; cannot read '{s}'", .{table}),
         } } else return .{ .failure = .{
             .code = .invalid_params,
             .message = try arena.print("run '{s}' has no persisted data", .{params.run}),
         } },
-        .database => if (got.database_table != null) .database else return .{ .failure = .{
+        .database => if (got.database_file != null) .database else return .{ .failure = .{
             .code = .invalid_params,
-            .message = try arena.print("run '{s}' has no database table", .{params.run}),
+            .message = try arena.print("run '{s}' has no database file", .{params.run}),
         } },
         .csv => if (got.data_file != null) .csv else return .{ .failure = .{
             .code = .invalid_params,
@@ -173,14 +217,14 @@ pub fn readRunData(conn: *Connection, arena: std.mem.Allocator, params: api.run_
 
     switch (chosen) {
         .database => {
-            const table = got.database_table.?;
+            const table = got.database_file.?;
             const store = conn.server.runs.store orelse return .{ .failure = .{
                 .code = .internal_error,
                 .message = try arena.print("database is not configured in operord; cannot read '{s}'", .{table}),
             } };
             var problem: RunStore.ReadProblem = .{};
             const page = store.readRows(arena, &.{
-                .table_name = table,
+                .run_id = got.run.id,
                 .offset = params.offset,
                 .limit = limit,
                 .stride = params.stride,
@@ -189,7 +233,7 @@ pub fn readRunData(conn: *Connection, arena: std.mem.Allocator, params: api.run_
                 const reason = if (problem.message.len > 0) problem.message else @errorName(err);
                 return .{ .failure = .{
                     .code = .internal_error,
-                    .message = try arena.print("could not read database table '{s}': {s}", .{ table, reason }),
+                    .message = try arena.print("could not read database file '{s}': {s}", .{ table, reason }),
                 } };
             };
             return .{ .result = .{

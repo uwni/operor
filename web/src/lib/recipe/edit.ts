@@ -62,36 +62,8 @@ export function columnListValue(input: string): string | string[] {
   return names.length === 0 ? "" : names;
 }
 
-/**
- * Updates `pipeline.database`: disabled deletes the key; enabled writes
- * `true` when both `schema` and `prefix` are empty, or `{ schema?, prefix? }`
- * otherwise, keeping comments on untouched sibling keys.
- */
-export function setPipelineDatabase(doc: Document, next: { enabled: boolean; schema?: string; prefix?: string }): void {
-  if (!next.enabled) {
-    setValue(doc, ["pipeline", "database"], null);
-    return;
-  }
-  const schema = (next.schema ?? "").trim();
-  const prefix = (next.prefix ?? "").trim();
-  if (schema === "" && prefix === "") {
-    setValue(doc, ["pipeline", "database"], true);
-    return;
-  }
-  const current = doc.getIn(["pipeline", "database"], true);
-  if (!isMap(current)) {
-    openUp(doc.getIn(["pipeline"], true));
-    const map = new YAMLMap();
-    if (schema !== "") map.items.push(doc.createPair("schema", createValue(doc, schema)));
-    if (prefix !== "") map.items.push(doc.createPair("prefix", createValue(doc, prefix)));
-    doc.setIn(["pipeline", "database"], map);
-    return;
-  }
-  openUp(current);
-  if (schema === "") doc.deleteIn(["pipeline", "database", "schema"]);
-  else doc.setIn(["pipeline", "database", "schema"], createValue(doc, schema));
-  if (prefix === "") doc.deleteIn(["pipeline", "database", "prefix"]);
-  else doc.setIn(["pipeline", "database", "prefix"], createValue(doc, prefix));
+export function setPipelineDatabase(doc: Document, enabled: boolean): void {
+  setValue(doc, ["pipeline", "database"], enabled);
 }
 
 /** Inserts `step` at `index` of the step list at `listPath`, which is created when missing. */

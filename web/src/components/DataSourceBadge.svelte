@@ -10,7 +10,7 @@
 <Badge variant="outline" class="px-1.5 text-muted-foreground">
   {#if source === "database"}
     <DatabaseIcon />
-    PostgreSQL
+    SQLite
   {:else}
     <FileSpreadsheetIcon />
     CSV

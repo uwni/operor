@@ -172,11 +172,11 @@ test "ended runs can be archived and unarchived, broadcast run.updated, and surv
         const run_id = try runToEnd(&t, &client, arena, "recipes/sweep.yaml", false);
         try std.testing.expect(!(try client.call(arena, .@"run.get", .{ .run = run_id })).result.run.archived);
 
-        // Drain observer notifications from start/finish before archiving.
+        // Packaging also broadcasts run.updated before the archive transition.
         while (true) {
             const note = (try observer.next(arena)) orelse return error.UnexpectedEof;
             switch (note) {
-                .@"run.updated" => |u| if (u.run.status.isFinal()) break,
+                .@"run.updated" => |u| if (u.run.status.isFinal() and std.mem.eql(u8, u.run.packaging orelse "", "ready")) break,
                 else => {},
             }
         }

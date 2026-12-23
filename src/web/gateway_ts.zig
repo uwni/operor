@@ -35,8 +35,10 @@ const renames = .{
     .{ Config.Web, "SettingsWeb" },
     .{ Config.WebUser, "SettingsWebUser" },
     .{ Config.Api, "SettingsApi" },
-    .{ Config.Database, "SettingsDatabase" },
     .{ Config.Role, "SettingsRole" },
+    .{ Config.Storage, "StorageSettings" },
+    .{ Config.DiskFull, "DiskFull" },
+    .{ Config.Overflow, "OverflowPolicy" },
 };
 
 const emit = ts.Emitter(renames);

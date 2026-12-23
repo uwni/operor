@@ -3,7 +3,7 @@
 Operor is two programs from the same release: `operor`, the command line, which also serves the web UI, and `operord`, the daemon that runs recipes in the background. This page sets them up in one of two ways:
 
 - [Minimal](#minimal-deployment), on your own computer: the two programs and a VISA library, with no settings file and no database. Enough to run recipes, use the REPL and open the web UI on that computer.
-- [Full](#full-deployment), on the lab host, the computer that stays connected to the instruments and that several people use for long measurements. On top of the minimal deployment: an account for the lab, a settings file, a fixed web address with a token for each person, PostgreSQL storage, timing and sleep settings, and upkeep.
+- [Full](#full-deployment), on the lab host, the computer that stays connected to the instruments and that several people use for long measurements. On top of the minimal deployment: an account for the lab, a settings file, a fixed web address with a token for each person, SQLite storage, timing and sleep settings, and upkeep.
 
 ## Requirements
 
@@ -125,11 +125,12 @@ role = "admin"
 user = "bob"
 token = "<token of bob>"
 
-[database]
-url = "postgresql://operor:<password>@127.0.0.1:5432/measurements"
+[storage]
+batch_size = 1000
+interval_ms = 1000
 ```
 
-- Steps 4 and 5 explain `[web]` and `[database]`. [Settings](config.md#settings-reference) lists the rest, such as `state_dir` to keep the run records on another disk.
+- Steps 4 and 5 explain `[web]` and `[storage]`. [Settings](config.md#settings-reference) lists the rest, such as `state_dir` to keep the run records on another disk.
 - On Windows, write paths in single quotes, which TOML takes literally: `recipe_dir = 'D:\lab\recipes'`.
 - The file holds the tokens and the database password. On Linux and macOS, make it readable only by `lab` with `chmod 600 config.toml`; on Windows it is in the profile of `lab`, which only `lab` and administrators can read.
 - Settings are read when the programs start. After a change, run `operor daemon stop`, so that the next command starts `operord` with the new file, and restart `operor web`. Admins can also edit the file on the web UI's Settings page; the same restart applies.
@@ -210,22 +211,18 @@ Use the same port number on both sides: the page answers only requests for `127.
 
 Recipes with `pipeline.api_port` serve their live frames on `127.0.0.1` as well ([the frame server](api.md)). To let other computers read them, set `host = "0.0.0.0"` under `[api]`. The frame server asks for no token: anyone on the network can then read the frames.
 
-### 5. PostgreSQL
+### 5. SQLite and offline results
 
-Recipes with `database` in their `pipeline` store each run's metadata, events and frames in PostgreSQL ([database storage](recipes.md#database-storage)), where runs can be queried together. To set it up:
+Install the system SQLite library on Linux. A real run uses its own
+`run.sqlite` by default. Run a short measurement and check the ZIP in the
+Runs page. Before powering down, check that the data has been written, that
+the ZIP is ready and that any configured backup has been verified. Download
+the ZIP to a persistent location on your own computer. Operor does not
+track downloads or prevent shutdown.
 
-1. Run PostgreSQL on the lab host, or on a server in the lab's network. Operor connects without TLS ([PostgreSQL storage](config.md#postgresql-storage)), so a server elsewhere needs a trusted network or an SSH or WireGuard tunnel.
-2. Create a role and a database that it owns. Operor creates its schemas and tables itself.
-
-   ```sql
-   CREATE ROLE operor LOGIN PASSWORD '<password>';
-   CREATE DATABASE measurements OWNER operor;
-   ```
-
-3. Put the database's address under `[database]` in `config.toml` (step 3), with special characters in the password percent-encoded, and run `operor daemon stop`.
-4. Make a short real run of a recipe with `database: true`; dry runs do not connect. The run's plan names its table: `[PLAN] Database table: runs.r_<run id>`.
-
-`operord` starts even when the database cannot be reached. Only runs that use it fail, until it is back.
+For optional automatic backups, mount the destination first and configure
+[`backup_dir`](config.md#sqlite-storage). Keep the state directory on local
+storage. Old PostgreSQL data stays where it is and is not migrated.
 
 ### 6. Timing and sleep
 

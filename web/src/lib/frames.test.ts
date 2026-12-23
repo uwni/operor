@@ -14,9 +14,9 @@ describe("FrameSeries.fromTable", () => {
       2,
     );
     expect(series.x).toEqual([0, 2, 4]);
-    expect(series.values[0]).toEqual([1, 3, 5]);
-    expect(series.values[1]).toEqual([null, null, null]);
-    expect(series.values[2]).toEqual([1.5, null, 3.25]);
+    expect(series.column("seq")).toEqual([1, 3, 5]);
+    expect(series.column("recorded_at")).toEqual([null, null, null]);
+    expect(series.column("voltage")).toEqual([1.5, null, 3.25]);
     expect(series.hasNumericData("voltage")).toBe(true);
     expect(series.hasNumericData("recorded_at")).toBe(false);
     expect(series.hasNumericData("label")).toBe(false);
@@ -42,4 +42,18 @@ describe("formatCsv", () => {
     );
     expect(csv).toBe('"v","note"\n"1.25","a,""b""\nc"\n,""\n');
   });
+});
+
+it("wraps live columns across batches without carrying over missing values", () => {
+  const series = new FrameSeries(["a", "b"], 100, 3);
+  const row = (v: string) => ({ fields: [{ name: "b", value: v }, { name: "a", value: v }] });
+  series.add([row("1"), row("2"), row("3")]);
+  series.add([row("4"), row("5")]);
+  expect(series.x).toEqual([102, 103, 104]);
+  expect(series.column("a")).toEqual([3, 4, 5]);
+  series.add([{ fields: [] }, { fields: [{ name: "b", value: "7" }] }, { fields: [{ name: "unknown", value: "8" }] }]);
+  expect(series.x).toEqual([105, 106, 107]);
+  expect(series.column("b")).toEqual([null, 7, null]);
+  expect(series.hasNumericData("a")).toBe(false);
+  expect(series.column("unknown")).toEqual([]);
 });

@@ -72,9 +72,9 @@ pub const Plan = struct {
     /// The file the run writes its frames to, `pipeline.file_path` with its
     /// placeholders filled in. Null when the recipe has none and in dry runs.
     data_file: ?[]const u8 = null,
-    /// The PostgreSQL table (`<schema>.<table>`) the run writes its frames to.
+    /// The SQLite file the run writes its frames to.
     /// Null when database storage is not enabled or in dry runs.
-    database_table: ?[]const u8 = null,
+    database_file: ?[]const u8 = null,
 };
 
 pub const Task = struct {
@@ -140,7 +140,7 @@ pub const SetupError = union(enum) {
     data_file_exists: struct { path: []const u8 },
     /// The run's data file could not be created; `err` is the error name.
     data_file: struct { path: []const u8, err: []const u8 },
-    /// The recipe enabled `pipeline.database`, but no `[database]` is configured.
+    /// The recipe enabled `pipeline.database`, but the host supplies no storage.
     database_not_configured,
     /// The database could not be prepared for the run; `server` omits credentials.
     database: struct { server: []const u8, err: []const u8 },
@@ -172,6 +172,7 @@ pub const RunError = union(enum) {
 };
 
 pub const Summary = struct {
+    overflow_policy: []const u8 = "warn_and_stop",
     buffer_capacity: usize,
     max_buffer_usage: usize,
     current_buffer_usage: usize,

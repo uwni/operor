@@ -40,6 +40,10 @@ pub fn subscribe(conn: *Connection, arena: std.mem.Allocator, params: api.run_su
     const server = conn.server;
     const record = server.runs.get(params.run) orelse return .{ .failure = try Connection.runNotFound(arena, params.run) };
     errdefer record.release();
+    if (record.finalResult()) |final| if (final.run.archived) {
+        record.release();
+        return .{ .failure = .{ .code = .invalid_params, .message = "Unarchive this run to read events" } };
+    };
 
     const sub = try server.gpa.create(Subscription);
     errdefer server.gpa.destroy(sub);

@@ -23,7 +23,7 @@
   const palette = $derived(mode.current === "dark" ? darkPalette : lightPalette);
 
   function defaultShown(s: FrameSeries): string[] {
-    const hasPoints = s.x.length > 0;
+    const hasPoints = s.length > 0;
     const plottable = (column: string) => !hasPoints || s.hasNumericData(column);
     const primary = s.columns.filter((column) => !column.startsWith("$") && !metadataColumns.has(column) && plottable(column));
     if (primary.length > 0) return primary.slice(0, 4);
@@ -38,9 +38,9 @@
 
   /** The selected columns, with rows whose horizontal value is not a number left out. */
   function plotData(columns: string[], x: string): uPlot.AlignedData {
-    const ys = columns.map((column) => series.values[series.columns.indexOf(column)] ?? []);
+    const ys = columns.map((column) => series.column(column));
     if (x === "") return [series.x, ...ys];
-    const xs = series.values[series.columns.indexOf(x)] ?? [];
+    const xs = series.column(x);
     const keep = xs.flatMap((value, i) => (value === null ? [] : [i]));
     return [keep.map((i) => xs[i] as number), ...ys.map((y) => keep.map((i) => y[i] ?? null))];
   }

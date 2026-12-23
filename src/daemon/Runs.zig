@@ -8,13 +8,13 @@
 const Runs = @This();
 
 const std = @import("std");
-const serde = @import("serde");
+const Bundle = @import("../archive/Bundle.zig");
 const protocol = @import("protocol");
 const Run = @import("../executor/Run.zig");
 const RunStore = @import("../store/RunStore.zig");
 const Activity = @import("Activity.zig");
 const EventLog = @import("EventLog.zig");
-const stored = @import("stored.zig");
+const Catalog = @import("../store/sqlite/Catalog.zig");
 const Record = @import("Runs/Record.zig");
 const snapshot = @import("Runs/snapshot.zig");
 
@@ -31,6 +31,8 @@ activity: *Activity,
 /// Optional storage backend used to mark interrupted runs failed on startup
 /// and to serve persisted `run.data` queries.
 store: ?RunStore = null,
+catalog: ?*Catalog = null,
+backup_dir: ?[]const u8 = null,
 mutex: std.Io.Mutex = .init,
 records: std.array_hash_map.String(*Record) = .empty,
 /// Tasks that wait for runs to end and record how they ended.
@@ -72,7 +74,8 @@ pub const Changes = struct {
 pub fn init(gpa: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, activity: *Activity, store: ?RunStore) !Runs {
     var runs: Runs = .{ .gpa = gpa, .io = io, .dir = dir, .activity = activity, .store = store };
     errdefer runs.deinit();
-    try runs.load();
+    runs.catalog = try Catalog.open(gpa, io, dir);
+    try @import("Runs/recover.zig").load(&runs);
     return runs;
 }
 
@@ -86,6 +89,7 @@ pub fn deinit(runs: *Runs) void {
     // The connections, which own the followers, have ended.
     std.debug.assert(runs.followers.items.len == 0);
     runs.followers.deinit(runs.gpa);
+    if (runs.catalog) |c| c.close();
     runs.dir.close(runs.io);
     runs.* = undefined;
 }
@@ -134,6 +138,7 @@ pub fn add(runs: *Runs, reservation: Reservation, run: *Run, log: *EventLog, spe
         .note = null,
         .files = &.{},
         .created_at = reservation.created_at,
+        .backup = .init(if (runs.backup_dir != null) .pending else .off),
         .run = run,
         .log = log,
     };
@@ -222,6 +227,15 @@ pub fn remove(runs: *Runs, id: []const u8) !void {
     defer record.release();
     if (!record.hasStopped()) return error.RunActive;
     record.ended.waitUncancelable(runs.io);
+    try record.storage.lock(runs.io);
+    defer record.storage.unlock(runs.io);
+    try record.files_lock.lock(runs.io);
+    defer record.files_lock.unlock(runs.io);
+    const zip = try runs.gpa.print(Bundle.name_format, .{id});
+    defer runs.gpa.free(zip);
+    runs.dir.deleteFile(runs.io, zip) catch |err| if (err != error.FileNotFound) return err;
+    record.removed = true;
+    if (runs.catalog) |c| c.remove(id) catch |err| std.log.warn("index removal failed: {t}", .{err});
     {
         runs.mutex.lockUncancelable(runs.io);
         defer runs.mutex.unlock(runs.io);
@@ -234,13 +248,32 @@ pub fn remove(runs: *Runs, id: []const u8) !void {
     std.log.info("run {s} removed", .{record.id});
 }
 
-/// Marks a run that has ended as archived or unarchived, updating `run.json`
-/// and notifying list followers.
+/// Archiving removes the expanded directory after ZIP validation.
+/// Restoring recreates it from the ZIP. Both changes notify list followers.
 pub fn setArchived(runs: *Runs, id: []const u8, archived: bool) !void {
     const record = runs.get(id) orelse return error.RunNotFound;
     defer record.release();
     if (!record.hasStopped()) return error.RunActive;
-    try record.setArchived(runs.dir, archived);
+    record.ended.waitUncancelable(runs.io);
+    while (record.pack.load(.acquire) == .pending or record.pack.load(.acquire) == .building) try runs.io.sleep(.fromMilliseconds(50), .awake);
+    try record.storage.lock(runs.io);
+    defer record.storage.unlock(runs.io);
+    try record.files_lock.lock(runs.io);
+    defer record.files_lock.unlock(runs.io);
+    if (record.removed) return error.RunNotFound;
+    if (record.pack.load(.acquire) != .ready) return error.ArchiveFailed;
+    var result = record.finalResult() orelse return error.RunActive;
+    if (result.run.archived == archived) return;
+    if (runs.activeCount() != 0) return error.RunActive;
+    try @import("../archive/restore.zig").transition(runs, result, archived);
+    if (!archived) try record.log.restoreLocation(runs.dir, id);
+    result.run.archived = archived;
+    record.mutex.lockUncancelable(runs.io);
+    record.archived = archived;
+    record.final_result = result;
+    record.mutex.unlock(runs.io);
+    var archive_path: [256]u8 = undefined;
+    if (runs.catalog) |c| c.put(result, if (archived) try runs.dir.statFile(runs.io, try std.mem.print(&archive_path, Bundle.name_format, .{id}), .{}) else null) catch |err| std.log.warn("index update failed: {t}", .{err});
     runs.changed(record.id);
     std.log.info("run {s} {s}", .{ record.id, if (archived) "archived" else "unarchived" });
 }
@@ -296,13 +329,25 @@ pub fn nextChanges(runs: *Runs, follower: *Follower) std.Io.Cancelable!Changes {
 }
 
 /// Tells the followers that run `id` was added, changed state or was removed.
-fn changed(runs: *Runs, id: []const u8) void {
+pub fn changed(runs: *Runs, id: []const u8) void {
     runs.followers_mutex.lockUncancelable(runs.io);
     defer runs.followers_mutex.unlock(runs.io);
     for (runs.followers.items) |follower| {
         follower.note(runs.gpa, id) catch std.log.warn("a client misses a change of run {s}: out of memory", .{id});
     }
     runs.followers_changed.broadcast(runs.io);
+}
+
+/// Constant-time idle gate for each chunk of background I/O.
+pub fn waitForIdle(runs: *Runs) !void {
+    while (true) {
+        try runs.io.checkCancel();
+        runs.activity.mutex.lockUncancelable(runs.io);
+        const busy = runs.activity.runs != 0;
+        runs.activity.mutex.unlock(runs.io);
+        if (!busy) return;
+        try runs.io.sleep(.fromMilliseconds(100), .awake);
+    }
 }
 
 /// Number of runs that have not ended.
@@ -322,6 +367,7 @@ fn finish(runs: *Runs, record: *Record) void {
     defer runs.activity.runEnded(runs.io);
     record.run.?.wait() catch {};
     record.recordEnd(runs.dir) catch |err| std.log.err("could not record how run {s} ended: {t}", .{ record.id, err });
+    if (runs.catalog) |c| if (record.finalResult()) |final| c.put(final, null) catch |err| std.log.warn("index update failed: {t}", .{err});
     // Only now can the run be removed, so this is when followers learn it ended.
     runs.changed(record.id);
 
@@ -349,99 +395,6 @@ fn createDir(runs: *Runs, allocator: std.mem.Allocator, created_at: i64) ![]u8 {
         };
         return id;
     }
-}
-
-fn load(runs: *Runs) !void {
-    var iter = runs.dir.iterate();
-    while (try iter.next(runs.io)) |entry| {
-        if (entry.kind != .directory) continue;
-        runs.loadRecord(entry.name) catch |err| switch (err) {
-            error.OutOfMemory => |e| return e,
-            // A reservation that operord stopped during: the run never started.
-            error.NotStarted => runs.dir.deleteTree(runs.io, entry.name) catch {},
-            else => std.log.warn("ignoring the record of run {s}: {t}", .{ entry.name, err }),
-        };
-    }
-    // Directories are listed in no particular order.
-    runs.records.sort(struct {
-        records: []const *Record,
-
-        pub fn lessThan(ctx: @This(), a: usize, b: usize) bool {
-            const x = ctx.records[a];
-            const y = ctx.records[b];
-            if (x.created_at != y.created_at) return x.created_at < y.created_at;
-            return std.mem.lessThan(u8, x.id, y.id);
-        }
-    }{ .records = runs.records.values() });
-}
-
-/// Lists the run recorded in directory `name`, with what an older operord's
-/// record lacks filled in (`stored.zig`). A run that was in progress when
-/// its operord stopped is recorded as failed, as of when its log was last
-/// written.
-fn loadRecord(runs: *Runs, name: []const u8) !void {
-    const io = runs.io;
-    var arena_state: std.heap.ArenaAllocator = .init(runs.gpa);
-    errdefer arena_state.deinit();
-    const arena = arena_state.allocator();
-
-    const json = runs.dir.readFileAlloc(io, try std.Io.Dir.path.join(arena, &.{ name, Record.file_name }), arena, .limited(protocol.rpc.max_message_len)) catch |err| switch (err) {
-        error.FileNotFound => return error.NotStarted,
-        else => |e| return e,
-    };
-    var result = try serde.json.fromSliceWithMap(api.run_get.Result, arena, json, stored.map);
-    if (!std.mem.eql(u8, result.run.id, name)) return error.WrongRunId;
-    const stopped_at: ?i64 = if (result.run.status.isFinal()) null else stopped_at: {
-        const events = try runs.dir.statFile(io, try std.Io.Dir.path.join(arena, &.{ name, EventLog.file_name }), .{});
-        break :stopped_at events.mtime.toMilliseconds();
-    };
-
-    const log = try runs.gpa.create(EventLog);
-    errdefer runs.gpa.destroy(log);
-    log.* = try .open(runs.gpa, io, runs.dir, name);
-    errdefer log.deinit();
-    if (stopped_at) |at| {
-        log.end(.{ .status = .failed, .err = interrupted_err }, at);
-        result.run.status = .failed;
-        result.run.err = interrupted_err;
-        result.run.finished_at = at;
-        try Record.writeFile(io, runs.dir, name, result);
-        if (result.database_table != null) if (runs.store) |store| {
-            store.finishRun(&.{
-                .run_id = name,
-                .status = .failed,
-                .finished_at_ms = at,
-                .err = interrupted_err,
-            });
-        };
-        std.log.info("run {s} was in progress when operord stopped; recorded it as failed", .{name});
-    } else {
-        log.restoreEnd(.{ .status = result.run.status, .err = result.run.err }, result.run.finished_at orelse result.run.created_at, result.summary);
-    }
-
-    const record = try runs.gpa.create(Record);
-    errdefer runs.gpa.destroy(record);
-    try runs.records.ensureUnusedCapacity(runs.gpa, 1);
-    // Nothing fails from here on, so the arena can move into the record.
-    record.* = .{
-        .gpa = runs.gpa,
-        .io = io,
-        .arena = arena_state,
-        .id = result.run.id,
-        .adapter_dir = result.run.adapter_dir,
-        .recipe = result.run.recipe,
-        .dry_run = result.run.dry_run,
-        .owner = result.run.owner,
-        .note = result.run.note,
-        .archived = result.run.archived,
-        .files = result.files,
-        .created_at = result.run.created_at,
-        .run = null,
-        .log = log,
-        .ended = .is_set,
-        .final_result = result,
-    };
-    runs.records.putAssumeCapacityNoClobber(record.id, record);
 }
 
 test "run IDs are 24-char UTC millisecond timestamps with 4 lowercase hex digits" {

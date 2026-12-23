@@ -18,5 +18,4 @@ test {
     _ = @import("Gateway/settings.zig");
     _ = @import("ts_emit.zig");
     _ = @import("websocket.zig");
-    _ = @import("ZipWriter.zig");
 }

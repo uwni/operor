@@ -106,6 +106,7 @@ pub fn getOrCompileCommand(
 
     const compiled = try arena.create(command_mod.PrecompiledCommand);
     compiled.* = compiled_value;
+    compiled.name = key;
 
     try instrument.commands.put(key, compiled);
     return compiled;

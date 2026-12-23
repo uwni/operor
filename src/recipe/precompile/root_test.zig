@@ -58,7 +58,7 @@ test "load recipe and adapters" {
     const task0_steps = compiled.tasks[0].steps();
     try std.testing.expectEqual(@as(usize, 1), task0_steps.len);
     const step0 = task0_steps[0].action.instrument_call;
-    try std.testing.expect(std.mem.eql(u8, step0.call, "set"));
+    try std.testing.expect(std.mem.eql(u8, step0.command.name, "set"));
     try std.testing.expect(step0.command == command);
     try std.testing.expect(step0.target == instrument);
 

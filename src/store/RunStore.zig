@@ -2,7 +2,7 @@
 //!
 //! Core execution (`src/executor/`) depends ONLY on this interface and
 //! `executor/pipeline/FrameSink.zig` — never on any database driver. Concrete
-//! backends (such as `src/store/postgres/`) live in separate modules and are
+//! backends (such as `src/store/sqlite/`) live in separate modules and are
 //! injected through `Env.Options.store`.
 const RunStore = @This();
 
@@ -34,22 +34,21 @@ pub const RunMeta = struct {
     note: ?[]const u8 = null,
     dry_run: bool = false,
     created_at_ms: i64,
-    /// Optional per-recipe override from `pipeline.database.schema`.
-    schema_override: ?[]const u8 = null,
-    /// Optional per-recipe prefix from `pipeline.database.prefix`.
-    table_prefix: ?[]const u8 = null,
     /// Recorded column names in frame order.
     columns: []const []const u8,
     /// Inferred column types aligned with `columns`.
     column_types: []const ColumnType,
     /// Ring-buffer capacity for asynchronous batch writing.
     buffer_size: usize,
+    disk_full: protocol.Config.DiskFull = .retry,
+    batch_size: usize = 1000,
+    interval_ms: i64 = 1000,
 };
 
 /// Returned by `prepareRun` once metadata and the per-run data table exist.
 pub const PreparedRun = struct {
-    /// Fully qualified table name (`<schema>.<table>`), owned by `allocator`.
-    table_name: []u8,
+    /// SQLite file path, owned by `allocator`.
+    database_file: []u8,
     /// Frame sink handed to `pipeline.Runtime` (which calls `destroy`).
     sink: FrameSink,
     /// Optional asynchronous run-event archive owned by `Run`.
@@ -73,8 +72,8 @@ pub const PrepareProblem = struct {
 
 /// Parameters for `readRows`.
 pub const ReadRequest = struct {
-    /// Fully qualified table name (`<schema>.<table>`).
-    table_name: []const u8,
+    /// Run ID resolved under the configured storage root.
+    run_id: []const u8,
     /// Zero-based index of the first row to read.
     offset: u64 = 0,
     /// Maximum rows to return (>= 1).

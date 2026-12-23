@@ -67,7 +67,7 @@
 | `GET /api/files?dir=<绝对路径>` | 是 | 目录里的子目录和能读写的文件，目录在前，各自按名字排序，不含隐藏的；每项的 `kind` 是 `recipe` 或 `panel`，目录为 null，页面按它挑出 recipe；加上上一级目录（`parent`，根目录时为 null） |
 | `GET /api/file?path=<绝对路径>` | 是 | 读一个 recipe 或面板文件，最大 1 MiB |
 | `PUT /api/file?path=<绝对路径>` | 是 | 写一个文件：先写临时文件再替换，不会留下写了一半的文件；替换的文件保留原来的权限 |
-| `GET /api/run-archive?run=<id>` | 是 | 打包下载已结束运行的全部资料（`run.json`、`events.jsonl`、纯文本 `log.txt`、编译快照 `recipe/` 与 `adapters/`，以及数据 CSV——优先本地文件，否则从 PostgreSQL 导出）为 `<id>.zip` |
+| `GET /api/run-archive?run=<id>` | 是 | 打包下载已结束运行的全部资料（`run.json`、`events.jsonl`、纯文本 `log.txt`、编译快照 `recipe/` 与 `adapters/`，以及启用的 run.sqlite 和 CSV。仅启用 SQLite 时自动导出 CSV）为 `<id>.zip` |
 | `GET /api/settings` | 是 | 读取当前 `config.toml`（路径、原始 TOML 与解析后的配置，多用户模式下仅管理员可访问） |
 | `PUT /api/settings` | 是 | 校验并原子写入 `config.toml`（支持结构化配置或原始 TOML，多用户模式下仅管理员可访问） |
 | `GET /rpc?token=<token>` | 是 | WebSocket，转发给 operord |

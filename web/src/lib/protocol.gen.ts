@@ -87,7 +87,7 @@ export type Event =
 export interface Plan {
   expected_iterations: number | null;
   data_file?: string | null;
-  database_table?: string | null;
+  database_file?: string | null;
 }
 
 export interface Task {
@@ -177,9 +177,6 @@ export type DiagnosticMessage =
   | { kind: "missing_record_config" }
   | { kind: "invalid_pipeline_config" }
   | { kind: "unknown_file_path_placeholder"; placeholder: string }
-  | { kind: "invalid_database_schema"; schema: string }
-  | { kind: "invalid_database_prefix"; prefix: string }
-  | { kind: "database_column_too_long"; column: string }
   | { kind: "database_column_reserved"; column: string }
   | { kind: "nested_parallel_step" }
   | { kind: "duplicate_parallel_instrument"; instrument: string }
@@ -238,6 +235,7 @@ export type RunError =
   | { kind: "teardown_timed_out"; step: number; limit_s: number };
 
 export interface Summary {
+  overflow_policy?: string;
   buffer_capacity: number;
   max_buffer_usage: number;
   current_buffer_usage: number;
@@ -472,6 +470,10 @@ export interface RunInfo {
   owner?: string | null;
   note?: string | null;
   archived?: boolean;
+  missing_frames?: number;
+  storage_incomplete?: boolean;
+  packaging?: string | null;
+  backup?: string | null;
 }
 
 export interface RunRef {
@@ -485,7 +487,9 @@ export interface RunGetResult {
   latest_frame: Frame | null;
   summary: Summary | null;
   data_file?: string | null;
-  database_table?: string | null;
+  database_file?: string | null;
+  archive_file?: string | null;
+  archive_error?: boolean;
   files?: string[];
 }
 
@@ -511,6 +515,7 @@ export interface RunSubscribeResult {
 export interface RunArchiveParams {
   run: string;
   archived?: boolean;
+  retry?: boolean;
 }
 
 export interface RunFileParams {

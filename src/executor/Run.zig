@@ -28,9 +28,9 @@ ctx: session.Context,
 /// The data file: `pipeline.file_path` with its placeholders filled in,
 /// resolved against the recipe's directory. Null in dry runs.
 file_path: ?[]u8,
-/// Qualified database table (`<schema>.<table>`) prepared in `env.store`.
+/// SQLite file prepared in `env.store`.
 /// Null when database storage is disabled or in dry runs.
-database_table: ?[]u8 = null,
+database_file: ?[]u8 = null,
 /// True once `env.store.finishRun` has been called for this run.
 store_finished: bool = false,
 pipeline: pipeline_mod.Runtime,
@@ -80,8 +80,7 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
     run.compiled = try precompile(allocator, env.io, spec.adapter_dir, spec.recipe_path, null, sink);
     errdefer run.compiled.deinit();
 
-    const db_cfg = if (!spec.dry_run) run.compiled.pipeline.database else null;
-    const db_enabled = if (db_cfg) |d| d.isEnabled() else false;
+    const db_enabled = !spec.dry_run and (run.compiled.pipeline.database orelse (env.store != null));
     if (db_enabled and env.store == null) {
         sink.emit(&.{ .setup_error = .database_not_configured });
         return error.Diagnosed;
@@ -102,6 +101,13 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
 
     var config = pipeline_mod.resolveConfig(&run.compiled.pipeline, &spec);
     config.api_host = env.api_host;
+    config.row_hint = @import("pipeline/Row.zig").initialSize(&run.ctx, run.compiled.record_bindings, run.compiled.list_slot_capacities);
+    const settings = env.storage;
+    const requested = run.compiled.pipeline;
+    config.global_limit = @as(usize, settings.global_buffer_mib) * 1024 * 1024;
+    config.limit = @min(config.global_limit, @as(usize, requested.buffer_mib orelse settings.buffer_mib) * 1024 * 1024);
+    config.overflow = requested.overflow orelse settings.overflow;
+    config.disk_full = requested.disk_full orelse settings.disk_full;
     if (!spec.dry_run) if (config.file_path) |configured| {
         run.file_path = try recipe_mod.data_file.resolvePath(allocator, run.id, spec.recipe_path, configured);
     };
@@ -112,14 +118,14 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
     errdefer {
         if (prepared_sink) |extra| extra.destroy();
         run.sink.destroyArchive();
-        if (run.database_table) |table| {
+        if (run.database_file) |table| {
             run.finishStore(.failed, "SetupFailed");
             allocator.free(table);
         }
     }
     if (db_enabled) {
-        const prepared = try run.prepareStore(env.store.?, &spec, db_cfg.?, created_at_ms, config.buffer_size);
-        run.database_table = prepared.table_name;
+        const prepared = try run.prepareStore(env.store.?, &spec, created_at_ms, config.buffer_size);
+        run.database_file = prepared.database_file;
         prepared_sink = prepared.sink;
         config.extra_sink = prepared.sink;
         if (prepared.events) |events| try run.sink.attach(events);
@@ -139,7 +145,7 @@ pub fn init(allocator: std.mem.Allocator, env: *Env, spec: session.RunSpec, sink
     run.sink.emit(&.{ .plan = .{
         .expected_iterations = run.compiled.expected_iterations,
         .data_file = run.file_path,
-        .database_table = run.database_table,
+        .database_file = run.database_file,
     } });
     pipeline_mod.emitBufferSizeNotice(run.sink.sink(), &run.compiled.pipeline, &spec, config.buffer_size);
     return run;
@@ -157,7 +163,7 @@ pub fn deinit(run: *Run) void {
     run.finishStore(.cancelled, null);
     run.ctx.deinit();
     run.closeInstruments();
-    if (run.database_table) |table| run.allocator.free(table);
+    if (run.database_file) |table| run.allocator.free(table);
     if (run.file_path) |path| run.allocator.free(path);
     run.compiled.deinit();
     run.allocator.free(run.id);
@@ -211,9 +217,9 @@ pub fn frameColumns(run: *const Run) []const []const u8 {
     return run.compiled.pipeline.record.?.explicit;
 }
 
-/// Qualified database table (`<schema>.<table>`) prepared for this run, or null.
-pub fn databaseTable(run: *const Run) ?[]const u8 {
-    return run.database_table;
+/// SQLite file prepared for this run, or null.
+pub fn databaseFile(run: *const Run) ?[]const u8 {
+    return run.database_file;
 }
 
 /// Number of frames the run has produced. Zero unless frames can be subscribed to.
@@ -266,10 +272,9 @@ fn finish(run: *Run, monitor: *pipeline_mod.MonitorState, start_err: ?anyerror) 
         thread.join();
         run.sampler_thread = null;
     }
-    run.pipeline.finish(monitor);
-    // Before the final state is reported: once a client sees the run ended,
-    // its instruments are free for the next run.
+    // Teardown is complete. Release VISA resources before draining storage.
     run.closeInstruments();
+    run.pipeline.finish(monitor);
 
     var err = start_err;
     if (err == null) err = run.sampler.result;
@@ -299,7 +304,6 @@ fn prepareStore(
     run: *Run,
     store: RunStore,
     spec: *const session.RunSpec,
-    db_cfg: recipe_mod.database.DatabaseConfig,
     created_at_ms: i64,
     buffer_size: usize,
 ) !RunStore.PreparedRun {
@@ -321,8 +325,9 @@ fn prepareStore(
         .note = spec.note,
         .dry_run = spec.dry_run,
         .created_at_ms = created_at_ms,
-        .schema_override = db_cfg.schema(),
-        .table_prefix = db_cfg.prefix(),
+        .batch_size = run.compiled.pipeline.batch_size orelse run.env.storage.batch_size,
+        .interval_ms = run.compiled.pipeline.interval_ms orelse run.env.storage.interval_ms,
+        .disk_full = run.compiled.pipeline.disk_full orelse run.env.storage.disk_full,
         .columns = run.frameColumns(),
         .column_types = run.compiled.record_types,
         .buffer_size = buffer_size,
@@ -339,7 +344,7 @@ fn prepareStore(
 }
 
 fn finishStore(run: *Run, final_status: Status, err_name: ?[]const u8) void {
-    if (run.store_finished or run.database_table == null) return;
+    if (run.store_finished or run.database_file == null) return;
     run.store_finished = true;
     const store = run.env.store orelse return;
     store.finishRun(&.{

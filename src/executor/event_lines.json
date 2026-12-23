@@ -1,7 +1,7 @@
 [
   {
-    "event": { "type": "plan", "data": { "expected_iterations": 3, "data_file": "/data/sweep-1.csv", "database_table": "runs.r_20261127_032055_123_a4f9" } },
-    "lines": ["[PLAN] Expected iterations: 3", "[PLAN] Data file: /data/sweep-1.csv", "[PLAN] Database table: runs.r_20261127_032055_123_a4f9"],
+    "event": { "type": "plan", "data": { "expected_iterations": 3, "data_file": "/data/sweep-1.csv", "database_file": "/data/run.sqlite" } },
+    "lines": ["[PLAN] Expected iterations: 3", "[PLAN] Data file: /data/sweep-1.csv", "[PLAN] SQLite file: /data/run.sqlite"],
     "levels": ["info", "info", "info"]
   },
   {
@@ -76,7 +76,7 @@
   },
   {
     "event": { "type": "setup_error", "data": { "kind": "database_not_configured" } },
-    "lines": ["error: this recipe writes to a database, but [database] is not set in the settings file"],
+    "lines": ["error: SQLite storage is unavailable for this run"],
     "levels": ["error"]
   },
   {

@@ -1,10 +1,9 @@
 //! Shared settings loader and `Env` factory for `operor` and `operord`
 //! (docs/config.md). Reads `config.toml`, prints clear diagnostics on failure,
-//! and opens the optional PostgreSQL `RunStore` when `[database]` is configured.
+//! and initializes local storage.
 const std = @import("std");
 const protocol = @import("protocol");
 const operor = @import("operor");
-const store_pg = @import("store_pg");
 
 const Config = protocol.Config;
 const Env = operor.Env;
@@ -21,24 +20,16 @@ pub fn load(arena: std.mem.Allocator, io: std.Io, environ: *const std.process.En
     };
 }
 
-/// Constructs `Env` from `loaded` settings and `visa`. When `[database]` is
-/// configured, opens the optional PostgreSQL `RunStore` (or diagnoses
-/// `error.PostgresDisabled` when built with `-Dpg=false`).
-pub fn env(gpa: std.mem.Allocator, io: std.Io, loaded: *const Config.Loaded, visa: Env.VisaSource) !Env {
-    const store: ?operor.RunStore = if (loaded.config.database) |db_cfg|
-        store_pg.open(gpa, io, db_cfg) catch |err| {
-            if (err == error.OutOfMemory) return error.OutOfMemory;
-            const key = if (err == error.PostgresDisabled) "database" else "database.url";
-            return report(io, .{ .path = loaded.path orelse "", .key = key }, err);
-        }
-    else
-        null;
+/// Storage is local to the run root. No network connection is required.
+pub fn env(gpa: std.mem.Allocator, io: std.Io, loaded: *const Config.Loaded, visa: Env.VisaSource, runs_dir: ?[]const u8) !Env {
+    const store: ?operor.RunStore = if (runs_dir) |root| try operor.SQLiteStore.open(gpa, io, root) else null;
     errdefer if (store) |s| s.deinit();
 
     return Env.init(gpa, io, .{
         .visa = visa,
         .api_host = loaded.config.api.host,
         .store = store,
+        .storage = loaded.config.storage,
     });
 }
 

@@ -67,7 +67,7 @@
   let problem = $state<string | null>(null);
   let gone = $state(false);
   let dataFile = $state<string | null>(null);
-  let databaseTable = $state<string | null>(null);
+  let databaseFile = $state<string | null>(null);
   let files = $state<string[]>([]);
   let confirmRemoveOpen = $state(false);
   let downloading = $state(false);
@@ -79,7 +79,7 @@
   let nextSeq = 1;
   const texts: Texts = $derived(info());
   const issueCount = $derived(lines.filter(isIssueLine).length);
-  const hasPersisted = $derived(dataFile !== null || databaseTable !== null);
+  const hasPersisted = $derived(dataFile !== null || databaseFile !== null);
 
   $effect(() => {
     const connection = rpc();
@@ -93,7 +93,7 @@
       nextSeq = params.seq + 1;
       if (params.event.type === "state" && hasEnded(params.event.data)) {
         live = null;
-        if (dataFile !== null || databaseTable !== null) resultsRefreshKey++;
+        if (dataFile !== null || databaseFile !== null) resultsRefreshKey++;
       }
       append(logLines(params.event, texts));
     });
@@ -115,9 +115,10 @@
     try {
       const got = await rpc().call("run.get", { run: id });
       dataFile = got.data_file ?? null;
-      databaseTable = got.database_table ?? null;
+      databaseFile = got.database_file ?? null;
       files = got.files ?? [];
-      const persisted = dataFile !== null || databaseTable !== null;
+      if (got.run.archived) return;
+      const persisted = dataFile !== null || databaseFile !== null;
       const ended = hasEnded(got.run);
 
       if (!tabInitialized) {
@@ -234,6 +235,11 @@
     archiving = true;
     try {
       await setRunArchived(id, next);
+      if (next) {
+        await rpc().call("run.unsubscribe", { run: id }).catch(() => {});
+      } else {
+        await follow();
+      }
       toast.success(next ? `Archived ${id}` : `Unarchived ${id}`);
     } catch (error) {
       problem = errorText(error);
@@ -410,6 +416,9 @@
       {/if}
     {/if}
 
+    {#if run?.archived}
+      <p class="text-sm text-muted-foreground">Unarchive this run to view measurements, events and source files.</p>
+    {:else}
     {#if live}
       <RunLiveStrip {live} />
     {/if}
@@ -463,7 +472,7 @@
             runId={id}
             running={run ? !hasEnded(run) : false}
             {dataFile}
-            {databaseTable}
+            {databaseFile}
             refreshKey={resultsRefreshKey}
             onSourceChange={handleResultsSourceChange}
             onTotalRows={(total) => (persistedRows = total)}
@@ -476,9 +485,10 @@
       </Tabs.Content>
 
       <Tabs.Content value="files" class="mt-3">
-        <RunFiles runId={id} dryRun={run?.dry_run ?? false} {dataFile} {databaseTable} {files} onproblem={(msg) => (problem = msg)} />
+        <RunFiles runId={id} dryRun={run?.dry_run ?? false} {dataFile} {databaseFile} {files} onproblem={(msg) => (problem = msg)} />
       </Tabs.Content>
     </Tabs.Root>
+    {/if}
 
     {#if run && hasEnded(run)}
       <Card.Root class="border-destructive/40">

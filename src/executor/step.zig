@@ -10,6 +10,7 @@ pub const command_stack_bytes: usize = 512;
 
 /// An arena for rendering a step's arguments, reset before each step so that its memory is reused.
 pub const StepScratch = struct {
+    parallel: parallel_mod.Workspace = .empty,
     temp_arena: std.heap.ArenaAllocator,
 
     pub fn init(allocator: std.mem.Allocator) StepScratch {
@@ -19,6 +20,7 @@ pub const StepScratch = struct {
     }
 
     pub fn deinit(self: *StepScratch) void {
+        self.parallel.deinit(self.temp_arena.child_allocator);
         self.temp_arena.deinit();
     }
 
@@ -45,7 +47,7 @@ pub fn executeStep(
     instruments: []session.InstrumentRuntime,
     float_precision: ?u8,
 ) !void {
-    if (step.@"if") |*if_expr| {
+    if (step.@"if") |if_expr| {
         if (!try if_expr.isTruthy(ctx.resolver(), allocator)) return;
     }
 
@@ -114,7 +116,7 @@ pub fn storeInstrumentResponse(
 ) !void {
     const save = step.save_result orelse return;
     const spec = step.command.response orelse return;
-    try storeResponse(ctx, save, try response.parse(scratch, spec, response_bytes, step.target.bool_map));
+    try storeResponse(ctx, save.*, try response.parse(scratch, spec, response_bytes, step.target.bool_map));
 }
 
 /// Stores the values of a response in the variables that `save` names.

@@ -7,7 +7,7 @@ Recipe documents are YAML files with these top-level sections:
 - `vars`: initial variable values used by expressions and `assign` slots
 - `tasks`: ordered list of task definitions
 - `teardown`: optional steps that run after the tasks however they ended, see [Teardown](#teardown)
-- `pipeline`: the data file (`file_path`), optional PostgreSQL storage (`database`), the frame server (`api_port`) and buffering
+- `pipeline`: the data file (`file_path`), local SQLite storage (`database`), the frame server (`api_port`) and buffering
 - `stop_when`: optional stop condition expression
 
 Example:
@@ -203,7 +203,7 @@ Execution uses a dedicated sampler thread plus an SPSC ring buffer so slow sinks
 - The sampler thread performs instrument I/O and produces task-level result frames.
 - A worker thread drains the ring buffer and performs slower output work.
 - High buffer usage emits warnings.
-- Buffer overflow stops scheduling new work and is reported in the final summary.
+- The frame queue grows within the [storage budget](config.md#sqlite-storage). At the limit, the default policy drops new frames and reports the loss in the summary.
 
 Pipeline fields:
 
@@ -212,7 +212,12 @@ pipeline:
   buffer_size: 8192
   warn_usage_percent: 90
   file_path: "data/{recipe}-{run}.csv"
-  database: true                     # or { schema: "optical", prefix: "phase_power" }
+  database: true
+  overflow: drop_newest
+  disk_full: retry
+  buffer_mib: 128
+  batch_size: 1000
+  interval_ms: 1000
   api_port: 9000
   record: all
 ```
@@ -222,7 +227,7 @@ Notes:
 - `buffer_size` defaults to `4096` and must be between `1` and `1048576` (`2^20`). Values below `64` or not already a power of two are rounded up to the next power of two (at least `64`) with an `[INFO]` notice when the run starts.
 - `warn_usage_percent` must be between 1 and 100.
 - `file_path` writes CSV rows using recorded `assign` values, see [The data file](#the-data-file).
-- `database` writes frames to a dedicated PostgreSQL table and records content-addressed recipe/adapter metadata, see [Database storage](#database-storage).
+- `database` writes measurement frames to a per-run SQLite file, see [Database storage](#database-storage).
 - `api_port` serves the same task-level frames over HTTP and WebSocket on that port; see [the frame server](api.md).
 - `record` can be `all` or an explicit list of `assign` variable names.
 - Relative sink paths are resolved from the recipe file directory.
@@ -243,26 +248,15 @@ The run's first lines name the file (`[PLAN] Data file: ...`). In `operord`, the
 
 ### Database storage
 
-Set `pipeline.database` to write each run's metadata and frames to the PostgreSQL server configured in `config.toml` (see [Settings](config.md#postgresql-storage)). It can be used alone or alongside `file_path` and `api_port`:
+Real runs save measurements to `run.sqlite` by default. Direct CLI runs use
+`cli-runs/<id>/` under the state directory. Daemon runs use `runs/<id>/`.
+The plan prints the file path. Set `pipeline.database: false` to opt out.
+Dry runs and previews never create a measurement database. CSV output is independent.
 
-```yaml
-pipeline:
-  record: [measured_voltage, delta]
-  database: true
-```
-
-Or customize the data schema and table prefix:
-
-```yaml
-pipeline:
-  record: [measured_voltage, delta]
-  database:
-    schema: optical        # overrides [database].data_schema for this recipe
-    prefix: phase_power    # table name becomes phase_power_<run_id>
-```
-
-- **Dual-schema layout**: Metadata, content-addressed SHA-256 snapshots of the exact compiled recipe and adapters, and archived run events are stored in `[database].meta_schema` (default `operor`: tables `recipes`, `adapters`, `runs`, `run_adapters`, `run_events`). Numbered run events (plan, task progress, warnings, errors, summary, and state transitions; excluding high-frequency live ticks) are written asynchronously to `run_events` with plain-text `message`, `level`, `kind`, and raw `payload` JSONB. Each run's frames go into a dedicated unquoted table in `[database].data_schema` (default `runs`, or `pipeline.database.schema`), named `r_<run_id>` or `<prefix>_<run_id>`.
-- **Columns**: Every data table starts with `seq bigint primary key` and `recorded_at timestamptz not null`, followed by one column per recorded variable with SQL types inferred from `vars` initial values (`bigint`, `double precision`, `boolean`, or `text`). Recorded variables cannot be named `seq` or `recorded_at`, and column names must be at most 63 bytes.
-- **Dry runs and preview**: `--dry-run` and `--preview` never connect to the database.
-- **Missing database**: On a real run, if `pipeline.database` is enabled without `[database]` configured, the run fails during setup before opening any instruments.
-- The run's plan prints `[PLAN] Database table: <schema>.<table>`, and `run.get` returns it in `database_table`.
+The `measurements` table starts with `seq` (one-based acquisition order) and
+`recorded_at` (UTC microseconds since the Unix epoch). The remaining columns
+follow the recipe's record order. The `columns` table describes the variables
+and `run` records the run metadata. The worker commits after `batch_size`
+frames (default 1000) or `interval_ms` milliseconds (default 1000), whichever
+comes first. Normal completion flushes the final batch. A power loss can also
+lose data queued in memory.

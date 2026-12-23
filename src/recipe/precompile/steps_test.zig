@@ -184,7 +184,7 @@ test "precompile compute step" {
 
     // First step: instrument call
     switch (compiled.tasks[0].steps()[0].action) {
-        .instrument_call => |ic| try std.testing.expectEqualStrings("set_voltage", ic.call),
+        .instrument_call => |ic| try std.testing.expectEqualStrings("set_voltage", ic.command.name),
         else => return error.TestUnexpectedResult,
     }
 

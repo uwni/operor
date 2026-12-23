@@ -3,22 +3,25 @@ import type { Frame } from "./protocol.gen";
 /**
  * The frames of a run held as numbers per column, for plotting. Used both for
  * live `run.frames` streams and for historical persisted rows loaded via
- * `run.data` (CSV or PostgreSQL). Only the newest `limit` frames are kept.
+ * `run.data` (CSV or SQLite). Only the newest `limit` frames are kept.
  */
 export class FrameSeries {
   readonly columns: string[];
   readonly limit: number;
-  /** Frame numbers aligned with `values`. */
-  readonly x: number[] = [];
-  /** One array per column, aligned with `x`; null where a frame had no number. */
-  readonly values: (number | null)[][];
+  #x: number[] = [];
+  #values: (number | null)[][];
+  #index = new Map<string, number>();
+  #oldest = 0;
   #next: number;
   #listeners = new Set<() => void>();
 
   constructor(columns: string[], firstFrame: number, limit = 50_000) {
     this.columns = columns;
     this.limit = limit;
-    this.values = columns.map(() => []);
+    this.#values = columns.map((name, i) => {
+      this.#index.set(name, i);
+      return [];
+    });
     this.#next = firstFrame;
   }
 
@@ -28,34 +31,57 @@ export class FrameSeries {
     const series = new FrameSeries(columns, offset, Math.max(50_000, rows.length));
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i] ?? [];
-      series.x.push(offset + i * step);
+      series.#x.push(offset + i * step);
       for (let col = 0; col < columns.length; col++) {
-        series.values[col]?.push(toNumber(row[col]));
+        series.#values[col]?.push(toNumber(row[col]));
       }
     }
     series.#next = offset + rows.length * step;
     return series;
   }
 
+  get length(): number {
+    return this.#x.length;
+  }
+
+  // uPlot needs chronological arrays. Linearize only visible columns when
+  // a plot is redrawn, never the entire history on receipt of a live batch.
+  #ordered<T>(data: T[]): T[] {
+    if (this.#oldest === 0) return data;
+    return data.slice(this.#oldest).concat(data.slice(0, this.#oldest));
+  }
+
+  get x(): number[] {
+    return this.#ordered(this.#x);
+  }
+
+  column(name: string): (number | null)[] {
+    const i = this.#index.get(name);
+    return i === undefined ? [] : this.#ordered(this.#values[i] ?? []);
+  }
+
   add(frames: Frame[]): void {
     for (const frame of frames) {
-      this.x.push(this.#next++);
-      const row = new Map(frame.fields.map((field) => [field.name, field.value]));
-      this.columns.forEach((column, i) => this.values[i]?.push(toNumber(row.get(column))));
-    }
-    const excess = this.x.length - this.limit;
-    if (excess > 0) {
-      this.x.splice(0, excess);
-      for (const series of this.values) series.splice(0, excess);
+      const x = this.#next++;
+      if (this.limit <= 0) continue;
+      const full = this.length === this.limit;
+      const pos = full ? this.#oldest : this.length;
+      this.#x[pos] = x;
+      if (full) this.#oldest = (pos + 1) % this.limit;
+      // Fields can be missing or reordered. Clear the overwritten cells
+      // before filling the supplied columns using the run's stable index.
+      for (const values of this.#values) values[pos] = null;
+      for (const field of frame.fields) {
+        const i = this.#index.get(field.name);
+        if (i !== undefined) this.#values[i]![pos] = toNumber(field.value);
+      }
     }
     for (const listener of this.#listeners) listener();
   }
 
-  /** True when `column` has at least one finite numeric value in the series. */
   hasNumericData(column: string): boolean {
-    const idx = this.columns.indexOf(column);
-    if (idx < 0) return false;
-    return this.values[idx]?.some((value) => value !== null) ?? false;
+    const i = this.#index.get(column);
+    return i !== undefined && (this.#values[i]?.some((value) => value !== null) ?? false);
   }
 
   /** Calls `listener` after frames were added. Returns a function that stops it. */

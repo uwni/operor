@@ -15,7 +15,7 @@ list_too_big() {
       test-data/*) continue ;;
     esac
     bytes=$(git cat-file -s ":$path" 2>/dev/null) || continue
-    tokens=$((bytes / 4))
+    tokens=$(((bytes + 3) / 4))
     if [ "$tokens" -gt "$limit_tokens" ]; then
       printf '  %s: %d bytes, about %d tokens\n' "$path" "$bytes" "$tokens"
     fi

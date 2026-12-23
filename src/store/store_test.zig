@@ -1,9 +1,8 @@
-//! In-memory `MockStore` and integration tests for `RunStore` (no PostgreSQL
-//! server required). Reused by daemon tests to exercise `run.data` over DB.
+//! In-memory `MockStore` and integration tests for `RunStore` (no database
+//! files required). Reused by daemon tests to exercise `run.data` over DB.
 const std = @import("std");
 const RunStore = @import("RunStore.zig");
 const pipeline_mod = @import("../executor/pipeline/root.zig");
-const recipe_db = @import("../recipe/database.zig");
 
 const FrameSink = RunStore.FrameSink;
 const EventArchive = RunStore.EventArchive;
@@ -127,11 +126,8 @@ pub const MockStore = struct {
     events_finished: bool = false,
     events_destroyed: bool = false,
     last_run_id: ?[]u8 = null,
-    last_table_name: ?[]u8 = null,
     last_owner: ?[]u8 = null,
     last_note: ?[]u8 = null,
-    last_schema_override: ?[]u8 = null,
-    last_table_prefix: ?[]u8 = null,
     last_recipe_source: ?[]u8 = null,
     last_adapter_count: usize = 0,
     last_status: ?Status = null,
@@ -155,11 +151,8 @@ pub const MockStore = struct {
 
     pub fn cleanup(self: *MockStore) void {
         if (self.last_run_id) |s| self.allocator.free(s);
-        if (self.last_table_name) |s| self.allocator.free(s);
         if (self.last_owner) |s| self.allocator.free(s);
         if (self.last_note) |s| self.allocator.free(s);
-        if (self.last_schema_override) |s| self.allocator.free(s);
-        if (self.last_table_prefix) |s| self.allocator.free(s);
         if (self.last_recipe_source) |s| self.allocator.free(s);
         for (self.columns.items) |c| self.allocator.free(c);
         self.columns.deinit(self.allocator);
@@ -192,8 +185,6 @@ pub const MockStore = struct {
         replaceOwned(self.allocator, &self.last_run_id, try self.allocator.dupe(u8, meta.run_id));
         replaceOwned(self.allocator, &self.last_owner, if (meta.owner) |o| try self.allocator.dupe(u8, o) else null);
         replaceOwned(self.allocator, &self.last_note, if (meta.note) |n| try self.allocator.dupe(u8, n) else null);
-        replaceOwned(self.allocator, &self.last_schema_override, if (meta.schema_override) |s| try self.allocator.dupe(u8, s) else null);
-        replaceOwned(self.allocator, &self.last_table_prefix, if (meta.table_prefix) |p| try self.allocator.dupe(u8, p) else null);
         replaceOwned(self.allocator, &self.last_recipe_source, try self.allocator.dupe(u8, meta.recipe_source));
         self.last_adapter_count = meta.adapters.len;
 
@@ -203,12 +194,8 @@ pub const MockStore = struct {
             try self.columns.append(self.allocator, try self.allocator.dupe(u8, col));
         }
 
-        const table = try recipe_db.formatTableName(allocator, meta.table_prefix, meta.run_id);
-        defer allocator.free(table);
-        const schema_name = meta.schema_override orelse "runs";
-        const fq = try allocator.print("{s}.{s}", .{ schema_name, table });
+        const fq = try allocator.dupe(u8, meta.run_id);
         errdefer allocator.free(fq);
-        replaceOwned(self.allocator, &self.last_table_name, try self.allocator.dupe(u8, fq));
 
         const mock_sink = try allocator.create(MockSink);
         errdefer allocator.destroy(mock_sink);
@@ -222,7 +209,7 @@ pub const MockStore = struct {
             .allocator = allocator,
             .store = self,
         };
-        return .{ .table_name = fq, .sink = mock_sink.asFrameSink(), .events = mock_events.asEventArchive() };
+        return .{ .database_file = fq, .sink = mock_sink.asFrameSink(), .events = mock_events.asEventArchive() };
     }
 
     fn finishRunFn(ptr: *anyopaque, info: *const FinishInfo) void {
@@ -242,12 +229,12 @@ pub const MockStore = struct {
             problem.message = try arena.dupe(u8, msg);
             return error.ReadFailed;
         }
-        const known_table = self.last_table_name orelse {
-            problem.message = try arena.print("table '{s}' not found", .{request.table_name});
+        const known_table = self.last_run_id orelse {
+            problem.message = try arena.print("table '{s}' not found", .{request.run_id});
             return error.TableNotFound;
         };
-        if (!std.mem.eql(u8, known_table, request.table_name)) {
-            problem.message = try arena.print("table '{s}' not found", .{request.table_name});
+        if (!std.mem.eql(u8, known_table, request.run_id)) {
+            problem.message = try arena.print("table '{s}' not found", .{request.run_id});
             return error.TableNotFound;
         }
 
@@ -331,9 +318,7 @@ test "Run with pipeline.database streams typed frames through RunStore and reads
         \\    resource: "TCPIP0::FAKE-PSU::INSTR"
         \\pipeline:
         \\  record: [v, idx]
-        \\  database:
-        \\    schema: optical
-        \\    prefix: phase_power
+        \\  database: true
         \\vars:
         \\  v: 0.0
         \\  idx: 0
@@ -374,8 +359,8 @@ test "Run with pipeline.database streams typed frames through RunStore and reads
     defer run.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), mock.prepare_calls);
-    try std.testing.expectEqualStrings("optical.phase_power_20261127_032055_123_a4f9", run.databaseTable().?);
-    try std.testing.expectEqualStrings("optical.phase_power_20261127_032055_123_a4f9", recording.events.items[0].plan.database_table.?);
+    try std.testing.expectEqualStrings("20261127_032055_123_a4f9", run.databaseFile().?);
+    try std.testing.expectEqualStrings("20261127_032055_123_a4f9", recording.events.items[0].plan.database_file.?);
     try std.testing.expectEqualStrings("alice", mock.last_owner.?);
     try std.testing.expectEqualStrings("baseline sweep", mock.last_note.?);
     try std.testing.expectEqual(@as(usize, 1), mock.last_adapter_count);
@@ -404,7 +389,7 @@ test "Run with pipeline.database streams typed frames through RunStore and reads
     defer arena.deinit();
     var problem: ReadProblem = .{};
     const page = try mock.asRunStore().readRows(arena.allocator(), &.{
-        .table_name = run.databaseTable().?,
+        .run_id = run.databaseFile().?,
         .offset = 1,
         .limit = 10,
         .stride = 2,
@@ -466,7 +451,7 @@ test "Run with pipeline.database skips store on dry run and fails before VISA wh
         }, recording.sink());
         defer run.deinit();
         try std.testing.expectEqual(@as(usize, 0), mock.prepare_calls);
-        try std.testing.expect(run.databaseTable() == null);
+        try std.testing.expect(run.databaseFile() == null);
     }
 
     // 2. Real run without configured RunStore fails with database_not_configured BEFORE loading VISA.

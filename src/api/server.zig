@@ -284,10 +284,7 @@ test "status reports the latest frame and the server stops with idle connections
     defer gpa.free(names);
     try std.testing.expect(std.mem.endsWith(u8, names, "\r\n\r\n[\"voltage\",\"current\"]"));
 
-    const values = try gpa.alloc(?frame_mod.Value, 2);
-    values[0] = .{ .float = 1.5 };
-    values[1] = null;
-    var frame: Frame = .{ .values = values };
+    var frame = try Frame.fromValues(gpa, &.{ .{ .float = 1.5 }, null });
     defer frame.deinit(gpa);
     hub.push(&frame);
     hub.stopAndJoin();
@@ -313,9 +310,9 @@ test "frames are sent as docs/api.md shows them, without the columns they have n
     const arena = arena_state.allocator();
     const columns = [_][]const u8{ "voltage", "current", "$ITER" };
 
-    var first = [_]?frame_mod.Value{ .{ .string = .borrow("1.230") }, null, .{ .int = 41 } };
-    var second = [_]?frame_mod.Value{ null, .{ .string = .borrow("0.046") }, null };
-    const frames = [_]Frame{ .{ .values = &first }, .{ .values = &second } };
+    const first = [_]?frame_mod.Value{ .{ .string = .borrow("1.230") }, null, .{ .int = 41 } };
+    const second = [_]?frame_mod.Value{ null, .{ .string = .borrow("0.046") }, null };
+    const frames = [_]Frame{ try Frame.fromValues(arena, &first), try Frame.fromValues(arena, &second) };
     try std.testing.expectEqualStrings(
         "{\"frames\":[{\"fields\":[{\"name\":\"voltage\",\"value\":\"1.230\"},{\"name\":\"$ITER\",\"value\":\"41\"}]}," ++
             "{\"fields\":[{\"name\":\"current\",\"value\":\"0.046\"}]}]}",

@@ -23,6 +23,8 @@ pub const Runtime = runtime.Runtime;
 test {
     std.testing.refAllDecls(@This());
     _ = @import("frame.zig");
+    _ = @import("FrameBuffer.zig");
+    _ = @import("Backlog.zig");
     _ = @import("hub.zig");
     _ = @import("ring_buffer.zig");
     _ = @import("sinks.zig");

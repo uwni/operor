@@ -42,7 +42,7 @@ export function logLines(event: Event, texts: Texts): LogLine[] {
       const total = event.data.expected_iterations;
       const lines = [total === null ? line("plan_unbounded") : line("plan", { total })];
       if (event.data.data_file != null) lines.push(line("plan_data_file", { path: event.data.data_file }));
-      if (event.data.database_table != null) lines.push(line("plan_database_table", { table: event.data.database_table }));
+      if (event.data.database_file != null) lines.push(line("plan_database_file", { table: event.data.database_file }));
       return lines;
     }
     case "task":
@@ -137,7 +137,7 @@ function runErrorLine(runError: RunError, line: Line): LogLine {
 function summaryLines(summary: Summary, line: Line): LogLine[] {
   const capacity = summary.buffer_capacity;
   const lines = [
-    line("summary_strategy"),
+    line("summary_strategy", {policy: summary.overflow_policy ?? "warn_and_stop"}),
     line("summary_capacity", { capacity }),
     line("summary_max_usage", { used: summary.max_buffer_usage, capacity, percent: summary.max_usage_percent }),
     line("summary_current_usage", { used: summary.current_buffer_usage, capacity, percent: summary.current_usage_percent }),

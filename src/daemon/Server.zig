@@ -28,6 +28,7 @@ comptime {
 pub const Options = struct {
     /// The directory with the runs' records; created if needed.
     runs_dir: []const u8,
+    backup_dir: ?[]const u8 = null,
     /// operord's log file, for clients to show.
     log_file: []const u8,
     /// Settings file operord loaded, or empty when none was used.
@@ -95,6 +96,10 @@ pub fn deinit(server: *Server) void {
 /// for them to stop. Fails with `error.RunsDidNotStop` when they did not.
 pub fn serve(server: *Server) (std.Io.ConcurrentError || error{RunsDidNotStop})!void {
     const io = server.io;
+    server.runs.backup_dir = server.options.backup_dir;
+    for (server.runs.records.values()) |r| if (server.options.backup_dir != null) r.backup.store(.pending, .release);
+    var packaging = try io.concurrent(@import("Runs/packaging.zig").worker, .{&server.runs});
+    defer packaging.cancel(io);
     var accept_task = try io.concurrent(acceptLoop, .{server});
     var idle_task: ?std.Io.Future(void) = if (server.options.idle_timeout) |timeout|
         io.concurrent(exitWhenIdle, .{ server, timeout }) catch |err| {

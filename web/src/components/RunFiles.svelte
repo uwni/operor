@@ -24,14 +24,14 @@
     runId,
     dryRun,
     dataFile,
-    databaseTable,
+    databaseFile,
     files,
     onproblem,
   }: {
     runId: string;
     dryRun: boolean;
     dataFile: string | null;
-    databaseTable: string | null;
+    databaseFile: string | null;
     files: string[];
     onproblem: (message: string) => void;
   } = $props();
@@ -127,15 +127,15 @@
           </Field.FieldDescription>
         {/if}
       </Field.Field>
-      {#if databaseTable !== null}
+      {#if databaseFile !== null}
         <Field.Field>
-          <Field.FieldLabel for="run-db-table">Database table</Field.FieldLabel>
+          <Field.FieldLabel for="run-db-file">SQLite file</Field.FieldLabel>
           <InputGroup.Root>
-            <InputGroup.Input id="run-db-table" class="font-mono text-xs" readonly value={databaseTable} />
+            <InputGroup.Input id="run-db-file" class="font-mono text-xs" readonly value={databaseFile} />
             <InputGroup.Addon align="inline-end">
-              <InputGroup.Button onclick={() => void copyText(databaseTable, "Table name copied")}>
+              <InputGroup.Button onclick={() => void copyText(databaseFile, "Path copied")}>
                 <CopyIcon data-icon="inline-start" />
-                Copy table
+                Copy path
               </InputGroup.Button>
             </InputGroup.Addon>
           </InputGroup.Root>

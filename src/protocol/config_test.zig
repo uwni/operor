@@ -35,10 +35,6 @@ test "settings are read from TOML" {
         \\user = "bob"
         \\token = "bob-secret-token-2026"
         \\
-        \\[database]
-        \\url = "postgresql://operor@db.lab/measurements"
-        \\meta_schema = "lab_meta"
-        \\data_schema = "lab_runs"
     , &problem);
     try std.testing.expectEqualStrings("/tmp/op", config.runtime_dir.?);
     try std.testing.expectEqualStrings("C:\\Windows\\System32\\visa64.dll", config.visa_lib.?);
@@ -51,23 +47,7 @@ test "settings are read from TOML" {
     try std.testing.expectEqualStrings("bob", config.web.users[1].user);
     try std.testing.expectEqual(Config.Role.user, config.web.users[1].role);
     try std.testing.expectEqualStrings("127.0.0.1", config.api.host);
-    try std.testing.expectEqualStrings("postgresql://operor@db.lab/measurements", config.database.?.url);
-    try std.testing.expectEqual(@as(u16, 4), config.database.?.pool_size);
-    try std.testing.expectEqualStrings("lab_meta", config.database.?.meta_schema);
-    try std.testing.expectEqualStrings("lab_runs", config.database.?.data_schema);
     try std.testing.expectEqual(@as(?[]const u8, null), config.state_dir);
-}
-
-test "database schemas default to operor and runs" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    var problem: Config.Problem = .{};
-    const config = try Config.parse(arena.allocator(),
-        \\[database]
-        \\url = "postgresql://operor@db.lab/measurements"
-    , &problem);
-    try std.testing.expectEqualStrings("operor", config.database.?.meta_schema);
-    try std.testing.expectEqualStrings("runs", config.database.?.data_schema);
 }
 
 test "mistakes in the settings name the setting" {
@@ -80,17 +60,8 @@ test "mistakes in the settings name the setting" {
     try expectProblem("[[web.users]]\nuser = \"alice\"\ntoken = \"alice-secret-token-2026\"\nrole = \"superuser\"", error.WrongType, "'/etc/operor.toml': 'web.users.role' must be one of: 'user', 'admin'");
     try expectProblem("[[web.users]]\nuser = \"alice\"\ntoken = \"same-secret-token-2026\"\n[[web.users]]\nuser = \"bob\"\ntoken = \"same-secret-token-2026\"", error.DuplicateToken, "'/etc/operor.toml': 'web.users.token' has a duplicate token");
     try expectProblem("web = 1", error.WrongType, "'/etc/operor.toml': 'web' must be a section");
-    try expectProblem("[database]\npool_size = 2", error.MissingSetting, "'/etc/operor.toml': 'database.url' is missing");
-    try expectProblem("[database]\nurl = \"mysql://db\"", error.InvalidUrl, "'/etc/operor.toml': 'database.url' must be a URL such as postgresql://user@host/database");
-    try expectProblem("[database]\nurl = \"postgresql://db/m\"\nmeta_schema = \"\"", error.InvalidIdentifier, "'/etc/operor.toml': 'database.meta_schema' must be a non-empty PostgreSQL identifier (at most 63 bytes)");
     try expectProblem("[api]\nhost = \"lab-pc\"", error.InvalidAddress, "'/etc/operor.toml': 'api.host' must be an IP address, such as 127.0.0.1");
     try expectProblem("runtime_dir = ", error.SyntaxError, "'/etc/operor.toml' is not a valid TOML file");
-
-    // What the programs find wrong with a setting later.
-    var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
-    defer out.deinit();
-    try Config.writeProblem(&out.writer, .{ .path = "/etc/operor.toml", .key = "database.url" }, error.UnsupportedConnectionParam);
-    try std.testing.expectEqualStrings("'/etc/operor.toml': 'database.url' cannot be used: UnsupportedConnectionParam", out.written());
 }
 
 test "relative directories are relative to the settings file" {

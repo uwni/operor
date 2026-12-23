@@ -58,29 +58,40 @@ pub fn handle(ctx: *const Context, iter: *std.process.Args.Iterator) !void {
         return;
     }
 
+    const runs_dir = try @import("protocol").paths.runsDir(io, allocator, ctx.environ, ctx.config());
+    defer allocator.free(runs_dir);
+    const local_dir = try std.Io.Dir.path.join(allocator, &.{ std.Io.Dir.path.dirname(runs_dir) orelse ".", "cli-runs" });
+    defer allocator.free(local_dir);
     var env = try settings_mod.env(allocator, io, &ctx.settings, .{
         .library = res.args.@"visa-lib" orelse ctx.config().visa_lib,
-    });
+    }, if (res.args.@"dry-run" != 0) null else local_dir);
     defer env.deinit();
 
     const user = operor.daemon.peer_user.currentUsername(allocator);
     defer if (user) |u| allocator.free(u);
 
-    const run = try operor.Run.init(allocator, &env, .{
+    const spec: operor.executor.RunSpec = .{
         .adapter_dir = adapter_dir,
         .recipe_path = recipe_path,
         .dry_run = res.args.@"dry-run" != 0,
         .user = user,
         .note = res.args.note,
-    }, renderer.sink());
-    defer run.deinit();
+    };
+    var local: operor.daemon.LocalRun = undefined;
+    const run = if (spec.dry_run) try operor.Run.init(allocator, &env, spec, renderer.sink()) else try local.start(&env, local_dir, spec, renderer.sink());
+    defer if (spec.dry_run) run.deinit() else local.deinit();
 
     // Ctrl-C stops the run at its next safe point, so buffered frames are
     // still written and the summary is printed.
     operor.interrupt.watch(operor.Run, run, operor.Run.cancel, .{});
     defer operor.interrupt.unwatch();
     try run.start();
-    run.wait() catch |err| {
+    const result = run.wait();
+    if (!spec.dry_run) {
+        out.flush() catch {};
+        local.complete(ctx.config().backup_dir) catch |err| std.log.warn("run {s}: packaging or backup failed: {t}", .{ run.id, err });
+    }
+    result catch |err| {
         // The events printed above say what went wrong; this is the result,
         // worded as `operor attach` words it.
         var buffer: [256]u8 = undefined;

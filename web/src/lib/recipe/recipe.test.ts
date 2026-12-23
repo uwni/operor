@@ -273,25 +273,13 @@ describe("the model", () => {
 
   test("pipeline database and column lists toggle cleanly and omit empty fields", () => {
     const doc = parseRecipe(commented);
-    expect(readPipelineDatabase(readRecipe(doc).pipeline.database)).toEqual({ enabled: false, schema: "", prefix: "" });
+    expect(readPipelineDatabase(readRecipe(doc).pipeline.database)).toBe(true);
 
-    setPipelineDatabase(doc, { enabled: true });
+    setPipelineDatabase(doc, true);
     expect(printRecipe(doc)).toContain("pipeline:\n  record: all\n  database: true\n");
-    expect(readPipelineDatabase(readRecipe(doc).pipeline.database)).toEqual({ enabled: true, schema: "", prefix: "" });
-
-    setPipelineDatabase(doc, { enabled: true, schema: "optical", prefix: "phase_power" });
-    expect(printRecipe(doc)).toContain("  database:\n    schema: optical\n    prefix: phase_power\n");
-    expect(readPipelineDatabase(readRecipe(doc).pipeline.database)).toEqual({ enabled: true, schema: "optical", prefix: "phase_power" });
-
-    setPipelineDatabase(doc, { enabled: true, schema: "", prefix: "phase_power" });
-    expect(printRecipe(doc)).toContain("  database:\n    prefix: phase_power\n");
-    expect(printRecipe(doc)).not.toContain("schema:");
-
-    setPipelineDatabase(doc, { enabled: true, schema: "", prefix: "" });
-    expect(printRecipe(doc)).toContain("  database: true\n");
-
-    setPipelineDatabase(doc, { enabled: false, schema: "optical" });
-    expect(printRecipe(doc)).not.toContain("database:");
+    expect(readPipelineDatabase(readRecipe(doc).pipeline.database)).toBe(true);
+    setPipelineDatabase(doc, false);
+    expect(printRecipe(doc)).toContain("database: false");
 
     setValue(doc, ["pipeline", "echo"], columnListValue("v, $ITER"));
     expect(formatColumnList(readRecipe(doc).pipeline.echo)).toBe("v, $ITER");

@@ -74,7 +74,6 @@ pub fn handle(
             .raw = toml_text,
             .config = parsed,
             .parse_error = null,
-            .pg_enabled = gateway.options.pg_enabled,
         });
         return http.respondJson(request, response_json);
     }
@@ -91,7 +90,6 @@ fn readJson(gateway: *const Gateway, arena: std.mem.Allocator) ![]u8 {
             .raw = "",
             .config = .{},
             .parse_error = null,
-            .pg_enabled = gateway.options.pg_enabled,
         });
     }
     const raw = std.Io.Dir.cwd().readFileAlloc(gateway.io, path.?, arena, .limited(Config.max_file_size)) catch |err| switch (err) {
@@ -103,7 +101,6 @@ fn readJson(gateway: *const Gateway, arena: std.mem.Allocator) ![]u8 {
                 .raw = "",
                 .config = .{},
                 .parse_error = null,
-                .pg_enabled = gateway.options.pg_enabled,
             });
         },
         else => |e| return e,
@@ -117,7 +114,6 @@ fn readJson(gateway: *const Gateway, arena: std.mem.Allocator) ![]u8 {
             .raw = raw,
             .config = cfg,
             .parse_error = null,
-            .pg_enabled = gateway.options.pg_enabled,
         });
     } else |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
@@ -129,7 +125,6 @@ fn readJson(gateway: *const Gateway, arena: std.mem.Allocator) ![]u8 {
                 .raw = raw,
                 .config = null,
                 .parse_error = try formatProblem(arena, problem, err),
-                .pg_enabled = gateway.options.pg_enabled,
             });
         },
     }
@@ -146,6 +141,7 @@ fn formatToml(allocator: std.mem.Allocator, config: Config) ![]u8 {
     const top_strings = .{
         .{ "runtime_dir", config.runtime_dir },
         .{ "state_dir", config.state_dir },
+        .{ "backup_dir", config.backup_dir },
         .{ "recipe_dir", config.recipe_dir },
         .{ "adapter_dir", config.adapter_dir },
         .{ "visa_lib", config.visa_lib },
@@ -157,6 +153,12 @@ fn formatToml(allocator: std.mem.Allocator, config: Config) ![]u8 {
         }
     }
 
+    const st = config.storage;
+    if (!std.meta.eql(st, Config.Storage{})) {
+        if (wrote_any) try w.writeByte('\n');
+        try w.print("[storage]\nbuffer_mib = {d}\nglobal_buffer_mib = {d}\noverflow = \"{s}\"\ndisk_full = \"{s}\"\nbatch_size = {d}\ninterval_ms = {d}\n", .{ st.buffer_mib, st.global_buffer_mib, @tagName(st.overflow), @tagName(st.disk_full), st.batch_size, st.interval_ms });
+        wrote_any = true;
+    }
     if (config.operord.idle_timeout) |timeout| {
         if (wrote_any) try w.writeByte('\n');
         try w.writeAll("[operord]\n");
@@ -188,16 +190,6 @@ fn formatToml(allocator: std.mem.Allocator, config: Config) ![]u8 {
         try w.writeAll("[api]\n");
         try writeKvString(w, "host", config.api.host);
         wrote_any = true;
-    }
-
-    if (config.database) |db| {
-        const default_db: Config.Database = .{ .url = "" };
-        if (wrote_any) try w.writeByte('\n');
-        try w.writeAll("[database]\n");
-        try writeKvString(w, "url", db.url);
-        if (db.pool_size != default_db.pool_size) try w.print("pool_size = {d}\n", .{db.pool_size});
-        if (!std.mem.eql(u8, db.meta_schema, default_db.meta_schema)) try writeKvString(w, "meta_schema", db.meta_schema);
-        if (!std.mem.eql(u8, db.data_schema, default_db.data_schema)) try writeKvString(w, "data_schema", db.data_schema);
     }
 
     return out.toOwnedSlice();
@@ -262,12 +254,6 @@ test "formatToml round-trips through Config.parse and escapes paths cleanly" {
             },
         },
         .api = .{ .host = "0.0.0.0" },
-        .database = .{
-            .url = "postgresql://operor:s\"ecret@db.lab:5432/meas",
-            .pool_size = 8,
-            .meta_schema = "lab_meta",
-            .data_schema = "lab_runs",
-        },
     };
     const formatted = try formatToml(arena, input);
     var problem: Config.Problem = .{ .path = "config.toml" };
@@ -282,15 +268,10 @@ test "formatToml round-trips through Config.parse and escapes paths cleanly" {
     try std.testing.expectEqualStrings("alice", parsed.web.users[0].user);
     try std.testing.expectEqual(Config.Role.admin, parsed.web.users[0].role);
     try std.testing.expectEqualStrings("0.0.0.0", parsed.api.host);
-    try std.testing.expectEqualStrings("postgresql://operor:s\"ecret@db.lab:5432/meas", parsed.database.?.url);
-    try std.testing.expectEqual(@as(u16, 8), parsed.database.?.pool_size);
-    try std.testing.expectEqualStrings("lab_meta", parsed.database.?.meta_schema);
-    try std.testing.expectEqualStrings("lab_runs", parsed.database.?.data_schema);
 
     // Default config formats to an empty file and parses back to defaults.
     const empty_toml = try formatToml(arena, .{});
     try std.testing.expectEqualStrings("", empty_toml);
     const default_parsed = try Config.parse(arena, empty_toml, &problem);
     try std.testing.expectEqualStrings("127.0.0.1", default_parsed.api.host);
-    try std.testing.expect(default_parsed.database == null);
 }

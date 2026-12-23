@@ -93,12 +93,7 @@ pub fn writePreview(compiled: *const PrecompiledRecipe, log: *std.Io.Writer) !vo
         if (compiled.pipeline.file_path) |path| {
             try log.print("  file={s}\n", .{path});
         }
-        if (compiled.pipeline.database) |db| if (db.isEnabled()) {
-            try log.print("  database=enabled", .{});
-            if (db.schema()) |s| try log.print(" schema={s}", .{s});
-            if (db.prefix()) |p| try log.print(" prefix={s}", .{p});
-            try log.print("\n", .{});
-        };
+        if (compiled.pipeline.database orelse true) try log.print("  database=SQLite\n", .{});
         if (compiled.pipeline.api_port) |port| {
             try log.print("  api=:{d}\n", .{port});
         }
@@ -132,8 +127,8 @@ fn writeSteps(log: *std.Io.Writer, steps: []const recipe_ir.Step) !void {
         const number = ordinal(step_idx);
         switch (step.action) {
             .instrument_call => |ic| {
-                try log.print("    [{d}] call={s} instrument={s}", .{ number, ic.call, ic.instrument });
-                if (ic.save_result) |save| switch (save) {
+                try log.print("    [{d}] call={s} instrument={s}", .{ number, ic.command.name, ic.target.name });
+                if (ic.save_result) |save| switch (save.*) {
                     .scalar => |slot| try log.print(" slot={d}", .{slot}),
                     .object => |slots| {
                         try log.print(" object_slots=[", .{});

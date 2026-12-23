@@ -196,12 +196,10 @@ pub fn precompileCallStep(
     };
     const command = try adapter_mod.getOrCompileCommand(scratch_alloc, arena, precompiled_instrument, command_source, command_name, loaded_adapter.instrument.bool_format, loaded_adapter.instrument.float_precision, diag, call_context);
 
-    const call_copy = try arena.dupe(u8, command_name);
-    const instrument_copy = try arena.dupe(u8, instrument_name);
     const compiled_args = try args_mod.compileStepArgs(arena, command, cfg.args, slot_map, diag, call_context);
 
-    var save_result: ?recipe_ir.Step.SaveResult = null;
-    if (cfg.assign) |label| {
+    const save_result = if (cfg.assign) |label| blk: {
+        const result = try arena.create(recipe_ir.Step.SaveResult);
         var assign_context = call_context;
         assign_context.variable_name = label;
 
@@ -224,18 +222,17 @@ pub fn precompileCallStep(
                     idx += 1;
                 },
             };
-            save_result = .{ .object = object_field_slots };
+            result.* = .{ .object = object_field_slots };
         } else {
             const save_slot = try slot_map.varSlotIndex(diag, assign_context, label);
             if (command.response) |response| slot_map.recordListResponseCapacity(save_slot, response);
-            save_result = .{ .scalar = save_slot };
+            result.* = .{ .scalar = save_slot };
         }
-    }
+        break :blk result;
+    } else null;
 
     return .{
         .action = .{ .instrument_call = .{
-            .call = call_copy,
-            .instrument = instrument_copy,
             .instrument_idx = precompiled_instruments.getIndex(instrument_name).?,
             .target = precompiled_instrument,
             .command = command,
@@ -276,11 +273,11 @@ pub fn precompileIf(
     diag: diagnostic.Reporter,
     context: DiagnosticContext,
     if_src_opt: ?config.BooleanExpr,
-) !?expr.Expression {
-    return if (if_src_opt) |if_src|
-        try expr_compile.compileExpr(slot_map, arena, diag, context, if_src.source(), .expression)
-    else
-        null;
+) !?*const expr.Expression {
+    const src = if_src_opt orelse return null;
+    const guard = try arena.create(expr.Expression);
+    guard.* = try expr_compile.compileExpr(slot_map, arena, diag, context, src.source(), .expression);
+    return guard;
 }
 
 pub fn precompileSleepStep(
@@ -359,8 +356,8 @@ pub fn validateParallelUniqueInstruments(
             .instrument_call => |ic| {
                 if (seen.isSet(ic.instrument_idx)) {
                     var duplicate_context = context;
-                    duplicate_context.instrument_name = ic.instrument;
-                    return diag.withContext(duplicate_context).fail(null, .{ .duplicate_parallel_instrument = .{ .instrument = ic.instrument } });
+                    duplicate_context.instrument_name = ic.target.name;
+                    return diag.withContext(duplicate_context).fail(null, .{ .duplicate_parallel_instrument = .{ .instrument = ic.target.name } });
                 }
                 seen.set(ic.instrument_idx);
             },

@@ -118,6 +118,20 @@ pub fn open(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, run_id: [
     return log;
 }
 
+/// A ZIP-only record already owns its final state. Attach the restored
+/// log without replacing the mutex or invalidating existing readers.
+pub fn restoreLocation(log: *EventLog, dir: std.Io.Dir, id: []const u8) !void {
+    log.mutex.lockUncancelable(log.io);
+    defer log.mutex.unlock(log.io);
+    if (log.location != null) return;
+    const location = try Location.init(log.allocator, dir, id);
+    errdefer location.deinit(log.allocator);
+    const read = try stored.readLog(log.allocator, log.io, dir, location.sub_path);
+    log.numbered = read.lines;
+    log.size = read.size;
+    log.location = location;
+}
+
 pub fn deinit(log: *EventLog) void {
     for (log.pending.items) |*ev| ev.deinit(log.allocator);
     log.pending.deinit(log.allocator);

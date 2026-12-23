@@ -58,11 +58,6 @@ interface Named {
   value: ArgValue;
 }
 
-interface PipelineDatabase {
-  enabled: boolean;
-  schema: string;
-  prefix: string;
-}
 
 export interface Recipe {
   instruments: Instrument[];
@@ -91,14 +86,8 @@ export function printRecipe(doc: Document): string {
   return doc.toString(printOptions);
 }
 
-/** Reads `pipeline.database` (`true`, `false`, `{ schema?, prefix? }`, or omitted). */
-export function readPipelineDatabase(value: unknown): PipelineDatabase {
-  if (value === true) return { enabled: true, schema: "", prefix: "" };
-  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-    const rec = value as Record<string, unknown>;
-    return { enabled: true, schema: text(rec.schema), prefix: text(rec.prefix) };
-  }
-  return { enabled: false, schema: "", prefix: "" };
+export function readPipelineDatabase(value: unknown): boolean {
+  return value !== false;
 }
 
 /** Formats `pipeline.record` or `pipeline.echo` (`"all"`, list of names, or omitted) for text editing. */

@@ -80,7 +80,7 @@ REPL 页面（`#/repl`）是 `operor repl`，放在页面上的终端里：命�
 
 - **运行列表**：由 `runs.subscribe`（8.3.9）维持，命令行提交的运行也会出现。显示 ID、recipe、状态、开始和结束时间、是否 dry-run；默认标签隐藏已归档运行，并提供独立的 `Archived` 标签页；支持停止、归档/取消归档（`run.archive`）、一键下载完整 ZIP 包（`GET /api/run-archive`）、二次确认永久删除（`run.remove`），以及在流程图里打开它的 recipe。
 - **运行详情**：先 `run.get`，再 `run.subscribe`（`frames: true`）。事件按顺序列出，警告和错误用颜色区分；`live` 事件单独显示，只保留最新值。断线重连后用 `from_seq` 接着订阅，不重复也不遗漏（5.4）。已结束运行在顶栏提供打包下载与归档按钮，底部 Danger Zone 卡片提供二次确认永久删除。
-- **曲线与结果**：运行中实时画 `run.frames` 推送的帧（每条曲线保留最近 50,000 帧，`web/src/lib/frames.ts`）；有持久化输出（CSV 或 PostgreSQL）时，无论刷新页面还是运行结束后，均通过 `run.data` 按步长抽样加载历史数据画图，并在 Results 标签提供分页结果表与数据源切换。横轴默认是帧的序号，也可以选某一列；纵轴可以选几列；值按数字解析，不是数字的地方断开。
+- **曲线与结果**：运行中实时画 `run.frames` 推送的帧（每条曲线保留最近 50,000 帧，`web/src/lib/frames.ts`）；有持久化输出（CSV 或 SQLite）时，无论刷新页面还是运行结束后，均通过 `run.data` 按步长抽样加载历史数据画图，并在 Results 标签提供分页结果表与数据源切换。横轴默认是帧的序号，也可以选某一列；纵轴可以选几列；值按数字解析，不是数字的地方断开。
 - **文件**：`run.get` 的 `data_file` 和 `files`。数据文件的路径可以复制；recipe 和 adapter 是运行当时编译的那一份（5.4），用 `run.file` 取回，可以在页面里查看，也可以下载（`Blob`）。取回的内容按文件名缓存在页面里，只取一次（`web/src/components/RunFiles.svelte`）。在有这两个字段之前记录的运行没有这一节。
 - **状态栏**：和网关的连接状态，operord 的版本和 pid（来自 `hello` 响应）。
 

@@ -1,6 +1,6 @@
 //! Abstract frame sink interface plugged into `pipeline.Runtime`.
 //!
-//! Storage backends (such as PostgreSQL in `src/store/postgres/FrameSink.zig`)
+//! Storage backends (such as SQLite in `src/store/sqlite/Writer.zig`)
 //! implement this vtable without coupling `executor/pipeline` to any database
 //! driver.
 const FrameSink = @This();
@@ -25,8 +25,12 @@ vtable: *const VTable,
 pub const VTable = struct {
     /// Starts any background writer; `events` stays open until `finish` returns.
     start: *const fn (ptr: *anyopaque, events: *EventQueue) anyerror!void,
-    /// Hands one frame from the pipeline consumer thread. Must not block the
-    /// consumer indefinitely; implementations typically clone and enqueue.
+    /// Connect to the queue budget before the consumer starts.
+    attach: ?*const fn (*anyopaque, *@import("FrameBuffer.zig"), @import("FrameBuffer.zig").Policy) void = null,
+    gap: ?*const fn (*anyopaque, @import("FrameBuffer.zig").Gap) void = null,
+    tick: ?*const fn (*anyopaque) void = null,
+    /// Valid for this call. Retain with the run allocator to keep an immutable
+    /// snapshot, or clone to transfer to a different allocator.
     push: *const fn (ptr: *anyopaque, frame: *const Frame) void,
     /// Non-null when the run should stop producing frames. Thread-safe.
     shouldStop: *const fn (ptr: *const anyopaque) ?StopReason,

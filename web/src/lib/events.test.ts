@@ -88,7 +88,7 @@ describe("frames", () => {
       { fields: [{ name: "i", value: "3e-3" }] },
     ]);
     expect(series.x).toEqual([11, 12]);
-    expect(series.values).toEqual([
+    expect([series.column("v"), series.column("i")]).toEqual([
       [null, null],
       [2, 0.003],
     ]);

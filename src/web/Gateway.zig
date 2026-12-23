@@ -74,8 +74,6 @@ pub const Options = struct {
     config_path: ?[]const u8 = null,
     /// Whether `--config` was given explicitly on the command line.
     config_given: bool = false,
-    /// Whether PostgreSQL support was compiled into this binary.
-    pg_enabled: bool = true,
 };
 
 /// The token as lowercase hex digits.

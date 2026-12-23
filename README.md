@@ -2,7 +2,7 @@
 
 **[Oᴘᴇʀᴏʀ](https://en.wiktionary.org/wiki/operor#Latin) Pᴇʀꜰᴏʀᴍꜱ Exᴘᴇʀɪᴍᴇɴᴛᴀʟ Rᴜɴꜱ Oɴ Rᴇꜱᴏᴜʀᴄᴇꜱ**
 
-Operor loads instrument adapters and recipes from YAML, precompiles command templates and expressions, and executes scheduled tasks with optional preview, dry-run, CSV data files, optional PostgreSQL storage, and live frames over HTTP/WebSocket (`api_port`).
+Operor loads instrument adapters and recipes from YAML, precompiles command templates and expressions, and executes scheduled tasks with optional preview, dry-run, CSV data files, local SQLite storage, and live frames over HTTP/WebSocket (`api_port`).
 
 ## Installation
 
@@ -45,7 +45,7 @@ Operor has two configuration layers:
 
 - [Deployment](docs/deploy.md): requirements, installing on your own computer, and setting up the lab's instrument host
 - [CLI](docs/cli.md): the commands, background runs with `operord`, the web UI, instruments in use, preview and dry-run
-- [Settings](docs/config.md): `config.toml`, `--config`, multi-user web access, and optional PostgreSQL storage
+- [Settings](docs/config.md): `config.toml`, `--config`, multi-user web access, and local SQLite storage
 - [REPL](docs/repl.md): sending commands to instruments by hand
 - [Adapter files](docs/adapters.md): instrument metadata and command templates
 - [Recipe files](docs/recipes.md): instruments, variables, tasks, teardown, iterations, expressions and the sampling pipeline

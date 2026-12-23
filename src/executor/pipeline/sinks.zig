@@ -75,6 +75,7 @@ pub const FileSink = struct {
     file: std.Io.File,
     frame_columns: []const []const u8,
     scratch: std.Io.Writer.Allocating,
+    offset: u64 = 0,
 
     /// Creates the file at `path`, and the directories it is in, and writes
     /// the header. A file that exists already is never overwritten: that is
@@ -98,6 +99,7 @@ pub const FileSink = struct {
         }
 
         try sink.writeHeader();
+        sink.offset = try sink.file.length(io);
         return sink;
     }
 
@@ -109,9 +111,10 @@ pub const FileSink = struct {
 
     pub fn writeFrame(self: *FileSink, frame: *const frame_mod.Frame) !void {
         var io_buffer: [4096]u8 = undefined;
-        var file_writer = self.file.writerStreaming(self.io, &io_buffer);
+        var file_writer = self.file.writer(self.io, &io_buffer);
+        try file_writer.seekTo(self.offset);
         const writer = &file_writer.interface;
-
+        errdefer self.file.setLength(self.io, self.offset) catch {};
         var first = true;
         for (0..self.frame_columns.len) |col| {
             if (!first) try writer.writeByte(',');
@@ -123,6 +126,7 @@ pub const FileSink = struct {
         }
         try writer.writeByte('\n');
         try file_writer.interface.flush();
+        self.offset = file_writer.logicalPos();
     }
 
     fn writeHeader(self: *FileSink) !void {
@@ -167,13 +171,7 @@ test "file sink writes one frame row with all saved fields" {
     var sink: FileSink = try .init(gpa, std.testing.io, sink_path, &columns);
     defer sink.deinit();
 
-    const values = try gpa.alloc(?frame_mod.Value, 2);
-    values[0] = .{ .float = 1.23 };
-    values[1] = .{ .float = 0.45 };
-
-    var frame = frame_mod.Frame{
-        .values = values,
-    };
+    var frame = try frame_mod.Frame.fromValues(gpa, &.{ .{ .float = 1.23 }, .{ .float = 0.45 } });
     defer frame.deinit(gpa);
 
     try sink.writeFrame(&frame);
@@ -221,13 +219,7 @@ test "file sink leaves unrelated frame columns blank" {
     var sink: FileSink = try .init(gpa, std.testing.io, sink_path, &columns);
     defer sink.deinit();
 
-    const values = try gpa.alloc(?frame_mod.Value, 2);
-    values[0] = .{ .float = 1.23 };
-    values[1] = null;
-
-    var frame = frame_mod.Frame{
-        .values = values,
-    };
+    var frame = try frame_mod.Frame.fromValues(gpa, &.{ .{ .float = 1.23 }, null });
     defer frame.deinit(gpa);
 
     try sink.writeFrame(&frame);
@@ -255,12 +247,7 @@ test "file sink escapes csv quotes commas and newlines in frame values" {
     var sink: FileSink = try .init(gpa, std.testing.io, sink_path, &columns);
     defer sink.deinit();
 
-    const values = try gpa.alloc(?frame_mod.Value, 1);
-    values[0] = try (frame_mod.Value{ .string = .borrow("1,\"2\"\n3") }).dupe(gpa);
-
-    var frame = frame_mod.Frame{
-        .values = values,
-    };
+    var frame = try frame_mod.Frame.fromValues(gpa, &.{.{ .string = .borrow("1,\"2\"\n3") }});
     defer frame.deinit(gpa);
 
     try sink.writeFrame(&frame);

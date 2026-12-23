@@ -64,9 +64,9 @@ pub const Subscription = struct {
         self.queue.close(self.io);
     }
 
-    /// Queues a copy of `frame`, or counts it as dropped.
+    /// Retains one immutable snapshot, or counts it as dropped.
     fn send(self: *Subscription, frame: *const Frame) void {
-        var copy = frame.clone(self.allocator) catch {
+        var copy = frame.retain(self.allocator) catch {
             _ = self.dropped.fetchAdd(1, .monotonic);
             return;
         };
@@ -134,7 +134,7 @@ pub const Hub = struct {
         for (self.subscriptions.items) |subscription| subscription.close();
     }
 
-    /// Queues a copy of `frame` for the subscribers. Only the pipeline's
+    /// Queues `frame` for the subscribers. Only the pipeline's
     /// consumer thread may call this.
     pub fn push(self: *Hub, frame: *const Frame) void {
         self.inbound.send(frame);
@@ -176,7 +176,7 @@ pub const Hub = struct {
     pub fn latest(self: *Hub, allocator: std.mem.Allocator) !?Frame {
         self.latest_mutex.lockUncancelable(self.io);
         defer self.latest_mutex.unlock(self.io);
-        if (self.latest_frame.values.len == 0) return null;
+        if (self.latest_frame.columns() == 0) return null;
         return try self.latest_frame.clone(allocator);
     }
 
@@ -202,7 +202,7 @@ pub const Hub = struct {
     fn fanOut(self: *Hub, frame: *const Frame) void {
         _ = self.frame_count.fetchAdd(1, .monotonic);
 
-        if (frame.clone(self.allocator)) |copy| {
+        if (frame.retain(self.allocator)) |copy| {
             self.latest_mutex.lockUncancelable(self.io);
             defer self.latest_mutex.unlock(self.io);
             self.latest_frame.deinit(self.allocator);
@@ -216,10 +216,7 @@ pub const Hub = struct {
 };
 
 fn testFrame(allocator: std.mem.Allocator, value: []const u8) !Frame {
-    const values = try allocator.alloc(?frame_mod.Value, 1);
-    errdefer allocator.free(values);
-    values[0] = try (frame_mod.Value{ .string = .borrow(value) }).dupe(allocator);
-    return .{ .values = values };
+    return Frame.fromValues(allocator, &.{.{ .string = .borrow(value) }});
 }
 
 test "subscribers receive frames until the hub stops" {
@@ -246,7 +243,7 @@ test "subscribers receive frames until the hub stops" {
         defer for (frames[0..count]) |*frame| frame.deinit(gpa);
         try std.testing.expectEqual(@as(usize, 3), count);
         for (frames[0..count], [_][]const u8{ "1", "2", "3" }) |frame, expected| {
-            try std.testing.expectEqualStrings(expected, frame.getColumn(0).?.string.items());
+            try std.testing.expectEqualStrings(expected, frame.getColumn(0).?.string);
         }
         try std.testing.expectError(error.Closed, subscription.receive(&frames));
         try std.testing.expectEqual(@as(u64, 0), subscription.droppedCount());
@@ -256,7 +253,7 @@ test "subscribers receive frames until the hub stops" {
     try std.testing.expect(!hub.isRunning());
     var latest = (try hub.latest(gpa)).?;
     defer latest.deinit(gpa);
-    try std.testing.expectEqualStrings("3", latest.getColumn(0).?.string.items());
+    try std.testing.expectEqualStrings("3", latest.getColumn(0).?.string);
 
     // A late subscriber sees the end of the stream immediately.
     const late = try hub.subscribe(4);
@@ -298,4 +295,35 @@ test "closing a subscription wakes its waiting thread" {
 fn expectClosed(subscription: *Subscription) !void {
     var buffer: [1]Frame = undefined;
     try std.testing.expectError(error.Closed, subscription.receive(&buffer));
+}
+
+test "compact rows share a snapshot across subscriptions without retaining the sampler slot" {
+    const t = std.testing;
+    const a = t.allocator;
+    const h = try Hub.create(a, t.io, 4);
+    defer h.destroy();
+    const first = try h.subscribe(1);
+    defer h.unsubscribe(first);
+    const second = try h.subscribe(1);
+    defer h.unsubscribe(second);
+    try h.start();
+    {
+        var q = try @import("FrameBuffer.zig").initRows(a, 2, 8192, 1 << 30, 1, 24);
+        defer q.deinit();
+        try t.expect(try q.capture(.{ .values = &.{.{ .int = 31 }} }, 1, 0, .abort));
+        var f: Frame = undefined;
+        try t.expect(q.pop(&f));
+        defer f.deinit(a);
+        h.push(&f);
+    }
+    h.stopAndJoin();
+    var one: [1]Frame = undefined;
+    var two: [1]Frame = undefined;
+    try t.expectEqual(1, try first.receive(&one));
+    defer one[0].deinit(a);
+    try t.expectEqual(1, try second.receive(&two));
+    defer two[0].deinit(a);
+    try t.expectEqual(31, one[0].getColumn(0).?.int);
+    try t.expect(one[0].storage == two[0].storage);
+    try t.expect(one[0].storage == h.latest_frame.storage);
 }

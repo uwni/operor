@@ -4,6 +4,7 @@ pub const event = @import("event.zig");
 pub const pipeline = @import("pipeline/root.zig");
 pub const Env = @import("Env.zig");
 pub const Run = @import("Run.zig");
+pub const RunSpec = @import("session.zig").RunSpec;
 pub const TextRenderer = @import("TextRenderer.zig");
 
 test {
@@ -19,5 +20,6 @@ test {
     _ = @import("response.zig");
     _ = @import("scheduler.zig");
     _ = @import("step.zig");
+    _ = @import("parallel.zig");
     _ = @import("thread_priority.zig");
 }

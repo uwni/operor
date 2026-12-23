@@ -19,8 +19,9 @@ visa_vtable: visa.loader.Vtable = undefined,
 resource_manager: ?visa.ResourceManager = null,
 /// IP address the `pipeline.api_port` frame server binds to. Owned.
 api_host: []u8,
-/// Optional run-storage backend (e.g. PostgreSQL). Owned and deinited by `Env`.
+/// Optional run-storage backend (e.g. SQLite). Owned and deinited by `Env`.
 store: ?RunStore = null,
+storage: @import("protocol").Config.Storage = .{},
 
 /// Where the VISA functions come from.
 pub const VisaSource = union(enum) {
@@ -35,6 +36,7 @@ pub const Options = struct {
     visa: VisaSource,
     api_host: []const u8 = "127.0.0.1",
     store: ?RunStore = null,
+    storage: @import("protocol").Config.Storage = .{},
 };
 
 pub fn init(allocator: std.mem.Allocator, io: std.Io, options: Options) std.mem.Allocator.Error!Env {
@@ -46,6 +48,7 @@ pub fn init(allocator: std.mem.Allocator, io: std.Io, options: Options) std.mem.
         .visa_source = options.visa,
         .api_host = api_host,
         .store = options.store,
+        .storage = options.storage,
     };
 }
 

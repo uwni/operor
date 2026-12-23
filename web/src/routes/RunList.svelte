@@ -25,7 +25,7 @@
   import * as Tooltip from "$lib/components/ui/tooltip";
   import RemoveRunDialog from "../components/RemoveRunDialog.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
-  import { app, hasEnded, info, removeRun, setRunArchived, stopRun, token } from "../lib/app.svelte";
+  import { app, rpc, hasEnded, info, removeRun, setRunArchived, stopRun, token } from "../lib/app.svelte";
   import { baseName, dateTime, duration } from "../lib/format";
   import { downloadRunArchive } from "../lib/gateway";
   import type { RunInfo } from "../lib/protocol.gen";
@@ -41,36 +41,28 @@
   let problem = $state<string | null>(null);
   let pendingRemove = $state<string | null>(null);
 
+  function category(run: RunInfo): Filter {
+    if (run.archived) return "archived";
+    if (!hasEnded(run)) return "active";
+    if (run.status === "finished" || run.status === "failed") return run.status;
+    return "all";
+  }
+
   const counts = $derived.by(() => {
-    let all = 0;
-    let active = 0;
-    let finished = 0;
-    let failed = 0;
-    let archived = 0;
+    const totals = { all: 0, active: 0, finished: 0, failed: 0, archived: 0 };
     for (const run of runs) {
-      if (run.archived) {
-        archived++;
-        continue;
-      }
-      all++;
-      if (!hasEnded(run)) active++;
-      else if (run.status === "finished") finished++;
-      else if (run.status === "failed") failed++;
+      const group = category(run);
+      if (group !== "archived") totals.all++;
+      if (group !== "all") totals[group]++;
     }
-    return { all, active, finished, failed, archived };
+    return totals;
   });
 
   const filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
     return runs.filter((run) => {
-      if (filter === "archived") {
-        if (!run.archived) return false;
-      } else {
-        if (run.archived) return false;
-        if (filter === "active" && hasEnded(run)) return false;
-        if (filter === "finished" && run.status !== "finished") return false;
-        if (filter === "failed" && run.status !== "failed") return false;
-      }
+      const group = category(run);
+      if (filter === "all" ? group === "archived" : group !== filter) return false;
       if (
         q !== "" &&
         !run.id.toLowerCase().includes(q) &&
@@ -130,9 +122,44 @@
       toast.error(errorText(error));
     }
   }
+  const pendingStorage = $derived(runs.filter((run) =>
+    !hasEnded(run) || run.storage_incomplete || (run.missing_frames ?? 0) > 0 || run.packaging !== "ready" ||
+    (run.backup && !["off", "verified"].includes(run.backup))
+  ));
+
+  async function retryStorage(run: RunInfo) {
+    try {
+      await rpc().call("run.archive", { run: run.id, retry: true });
+    } catch (error) {
+      problem = errorText(error);
+    }
+  }
 </script>
 
 <div class="flex flex-col gap-4">
+  {#if runs.length > 0}
+    <details class="rounded-lg border p-3 text-sm" open={pendingStorage.some((r) => r.storage_incomplete || (r.missing_frames ?? 0) > 0 || r.packaging === "failed" || r.backup === "failed")}>
+      <summary class="cursor-pointer font-medium">
+        Shutdown check · {pendingStorage.length ? pendingStorage.length + " outstanding" : "No pending storage jobs"}
+      </summary>
+      <p class="mt-2 text-xs text-muted-foreground">Check the run results separately for missing measurements. Downloads are not tracked.</p>
+      {#each pendingStorage as item (item.id)}
+        <div class="mt-2 flex flex-wrap items-center gap-3">
+          <a class="font-mono text-xs underline" href={href({ name: "run", id: item.id })}>{item.id}</a>
+          {#if !hasEnded(item)}Running or flushing data
+          {:else}
+            {#if item.storage_incomplete}<span class="text-destructive">Storage incomplete · loss unknown</span>{/if}
+            {#if item.missing_frames}<span class="text-destructive">{item.missing_frames} frames lost</span>{/if}
+            <span>ZIP · {item.packaging ?? "pending"}</span>
+            <span>Backup · {item.backup ?? "off"}</span>
+            {#if item.packaging === "failed" || item.backup === "failed"}
+              <Button variant="outline" size="xs" onclick={() => void retryStorage(item)}>Retry</Button>
+            {/if}
+          {/if}
+        </div>
+      {/each}
+    </details>
+  {/if}
   {#if problem}
     <Alert.Root variant="destructive">
       <CircleAlertIcon />

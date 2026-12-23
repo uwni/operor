@@ -288,7 +288,6 @@ test "/api/settings reads, validates, writes structured and raw TOML, and restri
         .users = &users,
         .config_path = config_path,
         .config_given = true,
-        .pg_enabled = false,
     });
     var task = try t.serverIo().concurrent(Gateway.serve, .{&gateway});
     defer {
@@ -310,7 +309,6 @@ test "/api/settings reads, validates, writes structured and raw TOML, and restri
     try std.testing.expectEqualStrings(config_path, init_res.path.?);
     try std.testing.expect(!init_res.exists);
     try std.testing.expect(init_res.given);
-    try std.testing.expect(!init_res.pg_enabled);
     try std.testing.expectEqualStrings("127.0.0.1", init_res.config.?.api.host);
 
     // Structured PUT creates parent dir, formats TOML, validates, and writes atomically.
@@ -320,12 +318,6 @@ test "/api/settings reads, validates, writes structured and raw TOML, and restri
             .operord = .{ .idle_timeout = 120 },
             .web = .{ .port = 7070 },
             .api = .{ .host = "0.0.0.0" },
-            .database = .{
-                .url = "postgresql://operor:pw@127.0.0.1:5432/lab",
-                .pool_size = 6,
-                .meta_schema = "operor",
-                .data_schema = "optical",
-            },
         },
     });
     const saved = try httpRequest(arena, gateway.port(), gateway.hosts[0], "PUT", api.paths.settings, users[0].token, put_json);
@@ -336,7 +328,6 @@ test "/api/settings reads, validates, writes structured and raw TOML, and restri
     try std.testing.expectEqual(@as(?u32, 120), saved_res.config.?.operord.idle_timeout);
     try std.testing.expectEqual(@as(?u16, 7070), saved_res.config.?.web.port);
     try std.testing.expectEqualStrings("0.0.0.0", saved_res.config.?.api.host);
-    try std.testing.expectEqualStrings("optical", saved_res.config.?.database.?.data_schema);
     try std.testing.expect(std.mem.find(u8, saved_res.raw, "adapter_dir = \"/lab/adapters\"") != null);
 
     // Invalid PUT is rejected with 400 and leaves the file on disk untouched.

@@ -264,7 +264,7 @@ fn precompileInstruments(
             instrument_mod.SerialOptions{};
 
         const name_copy = try arena.dupe(u8, instrument_name);
-        const precompiled_instrument = try precompileOwnedInstrument(arena, instrument_cfg, adapter, override_serial);
+        const precompiled_instrument = try precompileOwnedInstrument(arena, name_copy, instrument_cfg, adapter, override_serial);
         try precompiled_instruments.put(arena, name_copy, precompiled_instrument);
     }
     if (failed) return error.AnalysisFail;
@@ -273,6 +273,7 @@ fn precompileInstruments(
 
 fn precompileOwnedInstrument(
     arena: std.mem.Allocator,
+    name: []const u8,
     instrument_cfg: *const config.InstrumentConfig,
     adapter: *const Adapter,
     override_serial: instrument_mod.SerialOptions,
@@ -281,6 +282,7 @@ fn precompileOwnedInstrument(
     const resource_copy = try arena.dupe(u8, instrument_cfg.resource);
     const bool_map = try adapter_mod.cloneBoolTextMap(arena, adapter.instrument.bool_format);
     return .{
+        .name = name,
         .adapter_name = adapter_copy,
         .resource = resource_copy,
         .commands = std.StringHashMap(*const command_mod.PrecompiledCommand).init(arena),

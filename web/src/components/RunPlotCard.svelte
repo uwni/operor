@@ -82,7 +82,7 @@
       <Card.Description>
         {plotMeta.totalRows.toLocaleString()} persisted {plotMeta.totalRows === 1 ? "row" : "rows"} from
         <code class="font-mono text-xs">{plotMeta.source === "csv" ? baseName(plotMeta.location) : plotMeta.location}</code>{#if plotMeta.stride > 1}
-          (plotted {series.x.length.toLocaleString()} evenly sampled points){/if}{#if plotMeta.truncated}
+          (plotted {series.length.toLocaleString()} evenly sampled points){/if}{#if plotMeta.truncated}
           (clipped to RPC payload limit){/if}.
       </Card.Description>
       <Card.Action>
@@ -97,7 +97,7 @@
       </Card.Action>
     </Card.Header>
     <Card.Content>
-      {#if series.columns.length > 0 && series.x.length > 0}
+      {#if series.columns.length > 0 && series.length > 0}
         <Plot {series} />
       {:else}
         <p class="py-6 text-center text-xs text-muted-foreground">No persisted rows to plot yet.</p>
@@ -105,7 +105,7 @@
     </Card.Content>
   </Card.Root>
 {:else if series && series.columns.length > 0}
-  {#if ended && series.x.length < 2 && !hasPersisted}
+  {#if ended && series.length < 2 && !hasPersisted}
     <Alert.Root>
       <InfoIcon />
       <Alert.Title>No persisted data for completed run</Alert.Title>

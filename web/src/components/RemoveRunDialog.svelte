@@ -38,7 +38,7 @@
           This permanently deletes run <code class="font-mono text-foreground">{runId}</code>, its event log, and its compiled snapshots. This action cannot be undone.
         </p>
         <p class="text-xs">
-          Measurement data files and PostgreSQL tables are not deleted. If you only want to hide this run from the list, use <strong>Archive</strong> instead.
+          This also deletes the run’s SQLite file. External CSV files are kept. If you only want to hide this run from the list, use <strong>Archive</strong> instead.
         </p>
       </AlertDialog.Description>
     </AlertDialog.Header>

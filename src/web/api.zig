@@ -117,8 +117,6 @@ pub const SettingsResponse = struct {
     config: ?Config,
     /// Validation or syntax problem when the existing file on disk could not be parsed.
     parse_error: ?[]const u8 = null,
-    /// True when this binary was built with PostgreSQL support (`-Dpg=true`).
-    pg_enabled: bool = true,
 };
 
 /// Request body of `PUT /api/settings`: either raw TOML or structured settings.

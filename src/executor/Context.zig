@@ -18,14 +18,19 @@ start_ns: i96 = 0,
 iteration: u64 = 0,
 /// Index of the task currently being executed, exposed through `$TASK_IDX`.
 task_idx: usize = 0,
-/// Context-owned runtime slots, aligned to `PrecompiledRecipe.initial_values`.
-values: []Slot,
+/// Each slot has one tag and one scalar-sized payload. Only strings and
+/// lists require ownership metadata. Their slot type is fixed by setSlot.
+values: std.MultiArrayList(Slot),
+extra: []Extra,
 
 const Slot = union(enum) {
-    unset,
     float: f64,
     int: i64,
     bool: bool,
+    string: usize,
+    list: usize,
+};
+const Extra = union {
     string: String,
     list: List,
 };
@@ -37,92 +42,92 @@ pub fn init(
     initial_values: []const Value,
     list_slot_capacities: []const usize,
 ) !Context {
-    const values = try allocator.alloc(Slot, initial_values.len);
-    @memset(values, .unset);
-    var self: Context = .{ .allocator = allocator, .io = io, .values = values };
+    var count: usize = 0;
+    for (initial_values) |v| if (v == .list or v == .string) {
+        count += 1;
+    };
+    var self: Context = .{ .allocator = allocator, .io = io, .values = .empty, .extra = try allocator.alloc(Extra, count) };
     errdefer self.deinit();
-    for (initial_values, 0..) |value, idx| {
-        const capacity_hint = if (idx < list_slot_capacities.len) list_slot_capacities[idx] else 0;
-        self.values[idx] = try self.dupeToSlot(value, capacity_hint);
+    self.values = try .initCapacity(allocator, initial_values.len);
+    var next: usize = 0;
+    for (initial_values, 0..) |value, i| {
+        const slot: Slot = switch (value) {
+            .int => |n| .{ .int = n },
+            .float => |n| .{ .float = n },
+            .bool => |b| .{ .bool = b },
+            .string => |str| blk: {
+                self.extra[next] = .{ .string = try self.dupeString(str.items()) };
+                break :blk .{ .string = next };
+            },
+            .list => |list| blk: {
+                const hint = if (i < list_slot_capacities.len) list_slot_capacities[i] else 0;
+                self.extra[next] = .{ .list = try self.dupeList(list.items(), hint) };
+                break :blk .{ .list = next };
+            },
+        };
+        self.values.appendAssumeCapacity(slot);
+        if (slot == .list or slot == .string) next += 1;
     }
     return self;
 }
 
-/// Releases the values the context owns.
 pub fn deinit(self: *Context) void {
-    for (self.values) |*slot| self.freeStored(slot);
-    self.allocator.free(self.values);
-}
-
-/// Deep-copies a recipe Value into a context-owned Slot.
-fn dupeToSlot(self: *Context, value: Value, capacity_hint: usize) !Slot {
-    return switch (value) {
-        .float => |f| .{ .float = f },
-        .int => |i| .{ .int = i },
-        .bool => |b| .{ .bool = b },
-        .string => |s| .{ .string = try self.dupeString(s.items()) },
-        .list => |items| .{ .list = try self.dupeList(items.items(), capacity_hint) },
+    for (0..self.values.len) |i| switch (self.values.get(i)) {
+        .string => |idx| self.extra[idx].string.deinit(self.allocator),
+        .list => |idx| self.freeList(&self.extra[idx].list),
+        else => {},
     };
+    self.allocator.free(self.extra);
+    self.values.deinit(self.allocator);
 }
 
 /// Stores a runtime value by compiled slot index.
 /// Auto-coerces between int and float; all other cross-type writes are errors.
 pub fn setSlot(self: *Context, slot_idx: usize, value: Value) !void {
-    const stored = &self.values[slot_idx];
-    switch (stored.*) {
-        .float => stored.float = switch (value) {
+    switch (self.values.get(slot_idx)) {
+        .float => self.values.set(slot_idx, .{ .float = switch (value) {
             .float => |f| f,
             .int => |i| @floatFromInt(i),
             else => return error.TypeMismatch,
-        },
-        .int => stored.int = switch (value) {
+        } }),
+        .int => self.values.set(slot_idx, .{ .int = switch (value) {
             .int => |i| i,
             .float => |f| try floatToIntFloor(f),
             else => return error.TypeMismatch,
+        } }),
+        .bool => if (value == .bool) self.values.set(slot_idx, .{ .bool = value.bool }) else return error.TypeMismatch,
+        .string => |idx| {
+            if (value != .string) return error.TypeMismatch;
+            try self.setString(&self.extra[idx].string, value.string.items());
         },
-        .bool => switch (value) {
-            .bool => |b| stored.bool = b,
-            else => return error.TypeMismatch,
-        },
-        .string => {
-            const s = switch (value) {
-                .string => |v| v.items(),
-                else => return error.TypeMismatch,
-            };
-            try self.setString(&stored.string, s);
-        },
-        .list => {
-            const items = switch (value) {
-                .list => |v| v.items(),
-                else => return error.TypeMismatch,
-            };
+        .list => |idx| {
+            if (value != .list) return error.TypeMismatch;
+            const items = value.list.items();
             const duped = try self.dupeList(items, items.len);
-            self.freeStored(stored);
-            stored.* = .{ .list = duped };
+            self.freeList(&self.extra[idx].list);
+            self.extra[idx].list = duped;
         },
-        .unset => unreachable,
     }
 }
 
 /// Returns a previously stored runtime value by compiled slot index.
 pub fn getSlot(self: *const Context, slot_idx: usize) Value {
-    const stored = self.values[slot_idx];
+    const stored = self.values.get(slot_idx);
     return switch (stored) {
         .float => |f| .{ .float = f },
         .int => |i| .{ .int = i },
         .bool => |b| .{ .bool = b },
-        .string => |s| .{ .string = String.borrow(s.items()) },
-        .list => |list| .{ .list = List.borrow(list.items()) },
-        .unset => unreachable,
+        .string => |idx| .{ .string = .borrow(self.extra[idx].string.items()) },
+        .list => |idx| .{ .list = .borrow(self.extra[idx].list.items()) },
     };
 }
 
 /// Resizes a list slot for in-place population and returns its mutable item slice.
 /// Existing elements beyond the new length are freed before the slot is reused.
 pub fn prepareListSlot(self: *Context, slot_idx: usize, len: usize) ![]Value {
-    const stored = &self.values[slot_idx];
-    switch (stored.*) {
-        .list => |*list| {
+    switch (self.values.get(slot_idx)) {
+        .list => |idx| {
+            const list = &self.extra[idx].list;
             const old_len = list.len();
             if (old_len > len) {
                 const items = list.mutItems();
@@ -210,15 +215,9 @@ pub fn resolver(self: *const Context) Resolver {
     return .{ .ctx = self };
 }
 
-fn freeStored(self: *Context, stored: *Slot) void {
-    switch (stored.*) {
-        .string => |*s| s.deinit(self.allocator),
-        .list => |*list| {
-            for (list.items()) |item| self.freeValue(item);
-            list.deinit(self.allocator);
-        },
-        else => {},
-    }
+fn freeList(self: *Context, list: *List) void {
+    for (list.items()) |item| self.freeValue(item);
+    list.deinit(self.allocator);
 }
 
 fn freeValue(self: *Context, val: Value) void {
@@ -388,7 +387,7 @@ test "Context list round-trip through setSlot and varResolver" {
     const eval_result = try e.eval(ctx.resolver(), testing.allocator);
     try testing.expectApproxEqAbs(@as(f64, 10.0), eval_result.value.float, 1e-9);
 
-    // Overwrite list slot to verify freeStored works.
+    // Replacing the list must also release its owned strings.
     const items2 = [_]Value{.{ .int = 99 }};
     try ctx.setSlot(0, .{ .list = List.borrow(items2[0..]) });
     const got2 = ctx.getSlot(0);

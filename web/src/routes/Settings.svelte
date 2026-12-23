@@ -224,7 +224,7 @@
     </Alert.Root>
 
     {#if mode === "form" && canUseForm}
-      <SettingsForm bind:draft pgEnabled={response.pg_enabled ?? true} />
+      <SettingsForm bind:draft />
     {:else}
       <Card.Root>
         <Card.Header>

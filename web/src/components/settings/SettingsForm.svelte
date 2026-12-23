@@ -1,12 +1,6 @@
 <script lang="ts">
-  import EyeIcon from "@lucide/svelte/icons/eye";
-  import EyeOffIcon from "@lucide/svelte/icons/eye-off";
-  import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
-  import * as Alert from "$lib/components/ui/alert";
   import * as Card from "$lib/components/ui/card";
   import * as Field from "$lib/components/ui/field";
-  import * as InputGroup from "$lib/components/ui/input-group";
-  import { Switch } from "$lib/components/ui/switch";
   import DirectoryPicker from "../DirectoryPicker.svelte";
   import OptionalInput from "../OptionalInput.svelte";
   import WebUsersCard from "./WebUsersCard.svelte";
@@ -14,13 +8,10 @@
 
   let {
     draft = $bindable(),
-    pgEnabled = true,
   }: {
     draft: SettingsDraft;
-    pgEnabled?: boolean;
   } = $props();
 
-  let showDbUrl = $state(false);
 </script>
 
 <div class="flex flex-col gap-4">
@@ -79,6 +70,30 @@
             </OptionalInput>
             <Field.FieldDescription>
               Holds daemon logs and <code class="font-mono">runs/</code> records (overridden by <code class="font-mono">OPEROR_STATE_DIR</code>).
+            </Field.FieldDescription>
+          </Field.Field>
+
+          <Field.Field>
+            <Field.FieldLabel for="cfg-backup-dir">Backup directory</Field.FieldLabel>
+            <OptionalInput
+              id="cfg-backup-dir"
+              live
+              value={draft.backup_dir}
+              placeholder="disabled"
+              clearLabel="Clear backup directory"
+              oncommit={(value) => (draft.backup_dir = value)}
+            >
+              {#snippet trailing()}
+                <DirectoryPicker
+                  compact
+                  title="Choose backup directory"
+                  value={draft.backup_dir}
+                  onselect={(picked) => (draft.backup_dir = picked)}
+                />
+              {/snippet}
+            </OptionalInput>
+            <Field.FieldDescription>
+              Copy and verify completed ZIPs in an existing directory, such as a mounted network share. Leave blank to disable.
             </Field.FieldDescription>
           </Field.Field>
 
@@ -184,108 +199,6 @@
     </Card.Content>
   </Card.Root>
 
-  <Card.Root>
-    <Card.Header>
-      <Card.Title>PostgreSQL storage</Card.Title>
-      <Card.Description>
-        Optional <code class="font-mono text-xs">[database]</code> target for recipes with <code class="font-mono text-xs">pipeline.database</code> enabled.
-      </Card.Description>
-      <Card.Action>
-        <Switch
-          id="cfg-db-enabled"
-          aria-label="Enable PostgreSQL storage"
-          bind:checked={draft.db_enabled}
-        />
-      </Card.Action>
-    </Card.Header>
-    {#if !pgEnabled || draft.db_enabled}
-      <Card.Content class="flex flex-col gap-4">
-        {#if !pgEnabled}
-          <Alert.Root>
-            <TriangleAlertIcon />
-            <Alert.Title>PostgreSQL disabled at build time</Alert.Title>
-            <Alert.Description>
-              This binary was built with <code class="font-mono">-Dpg=false</code>; runs with <code class="font-mono">[database]</code> configured will fail until rebuilt with PostgreSQL enabled.
-            </Alert.Description>
-          </Alert.Root>
-        {/if}
-
-        {#if draft.db_enabled}
-          <Field.FieldGroup>
-            <Field.Field>
-              <Field.FieldLabel for="cfg-db-url">Connection URL</Field.FieldLabel>
-              <OptionalInput
-                id="cfg-db-url"
-                live
-                type={showDbUrl ? "text" : "password"}
-                value={draft.db_url}
-                placeholder="postgresql://user:password@host:5432/database"
-                clearLabel="Clear database URL"
-                oncommit={(value) => (draft.db_url = value)}
-              >
-                {#snippet trailing()}
-                  <InputGroup.Button
-                    type="button"
-                    size="icon-xs"
-                    aria-label={showDbUrl ? "Hide connection URL" : "Show connection URL"}
-                    onclick={() => (showDbUrl = !showDbUrl)}
-                  >
-                    {#if showDbUrl}
-                      <EyeOffIcon />
-                    {:else}
-                      <EyeIcon />
-                    {/if}
-                  </InputGroup.Button>
-                {/snippet}
-              </OptionalInput>
-              <Field.FieldDescription>
-                Percent-encode special characters in passwords. Saved with <code class="font-mono">0600</code> permissions on Unix.
-              </Field.FieldDescription>
-            </Field.Field>
-
-            <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <Field.Field>
-                <Field.FieldLabel for="cfg-db-pool">Pool size</Field.FieldLabel>
-                <OptionalInput
-                  id="cfg-db-pool"
-                  live
-                  inputmode="numeric"
-                  value={draft.db_pool_size}
-                  placeholder="4"
-                  clearLabel="Reset pool size to default"
-                  oncommit={(value) => (draft.db_pool_size = value)}
-                />
-              </Field.Field>
-
-              <Field.Field>
-                <Field.FieldLabel for="cfg-db-meta">Meta schema</Field.FieldLabel>
-                <OptionalInput
-                  id="cfg-db-meta"
-                  live
-                  value={draft.db_meta_schema}
-                  placeholder="operor"
-                  clearLabel="Reset meta schema to default"
-                  oncommit={(value) => (draft.db_meta_schema = value)}
-                />
-              </Field.Field>
-
-              <Field.Field>
-                <Field.FieldLabel for="cfg-db-data">Data schema</Field.FieldLabel>
-                <OptionalInput
-                  id="cfg-db-data"
-                  live
-                  value={draft.db_data_schema}
-                  placeholder="runs"
-                  clearLabel="Reset data schema to default"
-                  oncommit={(value) => (draft.db_data_schema = value)}
-                />
-              </Field.Field>
-            </div>
-          </Field.FieldGroup>
-        {/if}
-      </Card.Content>
-    {/if}
-  </Card.Root>
 
   <WebUsersCard bind:draft />
 </div>

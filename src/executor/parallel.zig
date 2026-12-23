@@ -93,9 +93,19 @@ const SessionState = struct {
     read_accum: std.ArrayList(u8) = .empty,
     /// Timestamp (ns) when a time-based wait started (sleep or query delay).
     wait_start_ns: i96 = 0,
-    /// Rendered command bytes kept alive until write completes.
+    /// Heap fallback when a command exceeds its workspace slot.
     rendered_command: ?[]u8 = null,
 };
+
+/// Reused by consecutive parallel groups. Completion callbacks and the
+/// state machine touch different arrays. Resizing is only safe between
+/// groups, after all handlers are uninstalled and jobs have been retired.
+pub const Workspace = std.MultiArrayList(struct {
+    completion: CompletionSlot,
+    handler: HandlerContext,
+    state: SessionState,
+    command: [step_mod.command_stack_bytes]u8,
+});
 
 const WaitPlan = struct {
     has_io_waiting: bool = false,
@@ -139,11 +149,12 @@ pub fn executeParallel(
     }
 
     // --- Initialize session states ---
-    const completion_slots = try allocator.alloc(CompletionSlot, steps.len);
-    defer allocator.free(completion_slots);
-    const handler_contexts = try allocator.alloc(HandlerContext, steps.len);
-    defer allocator.free(handler_contexts);
-    const states = try allocator.alloc(SessionState, steps.len);
+    try scratch.parallel.resize(scratch.temp_arena.child_allocator, steps.len);
+    const workspace = scratch.parallel.slice();
+    const completion_slots = workspace.items(.completion);
+    const handler_contexts = workspace.items(.handler);
+    const states = workspace.items(.state);
+    const commands = workspace.items(.command);
 
     for (steps, 0..) |*s, i| {
         completion_slots[i] = .{};
@@ -163,12 +174,11 @@ pub fn executeParallel(
             st.read_accum.deinit(allocator);
             if (st.rendered_command) |cmd| allocator.free(cmd);
         }
-        allocator.free(states);
     }
     errdefer cancelActiveJobs(states, instruments);
 
     for (steps, 0..) |*s, i| {
-        if (s.@"if") |*if_expr| {
+        if (s.@"if") |if_expr| {
             const is_true = try if_expr.isTruthy(ctx.resolver(), allocator);
             if (!is_true) {
                 states[i].guard_passed = false;
@@ -230,15 +240,10 @@ pub fn executeParallel(
         switch (s.action) {
             .instrument_call => |*ic| {
                 const instr = &instruments[ic.instrument_idx].handle.?;
-                var render_stack_buf: [step_mod.command_stack_bytes]u8 = undefined;
-                var rendered = try step_mod.renderInstrumentCall(allocator, ic, ctx, scratch, render_stack_buf[0..], float_precision);
-                defer rendered.deinit(allocator);
-                states[i].rendered_command = if (rendered.owned) |owned| blk: {
-                    rendered.owned = null;
-                    break :blk owned;
-                } else try allocator.dupe(u8, rendered.bytes);
+                const rendered = try step_mod.renderInstrumentCall(allocator, ic, ctx, scratch, &commands[i], float_precision);
+                states[i].rendered_command = rendered.owned;
                 states[i].completion.?.prepare();
-                states[i].job_id = try instr.writeAsync(states[i].rendered_command.?);
+                states[i].job_id = try instr.writeAsync(rendered.bytes);
                 states[i].phase = .write_waiting;
             },
             else => {},
@@ -442,4 +447,23 @@ fn instrumentIdx(step: *const recipe_mod.Step) ?usize {
         .instrument_call => |ic| ic.instrument_idx,
         else => null,
     };
+}
+
+test "parallel workspace reuses storage when alternating group widths" {
+    const t = std.testing;
+    var meter = std.testing.FailingAllocator.init(t.allocator, .{});
+    const a = meter.allocator();
+    var scratch = step_mod.StepScratch.init(a);
+    defer scratch.deinit();
+    var ctx = try session.Context.init(a, t.io, &.{}, &.{});
+    defer ctx.deinit();
+    var events = try EventQueue.init(a, t.io, 8);
+    defer events.deinit();
+    var steps: [4]recipe_mod.Step = @splat(.{ .action = .{ .sleep = .{ .duration_ms = 0 } } });
+    try executeParallel(a, &.{ .steps = &steps }, &.{}, &ctx, false, &events, &scratch, null);
+    const before = meter.allocations;
+    for ([_]usize{ 1, 3, 2, 4 }) |n| {
+        try executeParallel(a, &.{ .steps = steps[0..n] }, &.{}, &ctx, false, &events, &scratch, null);
+    }
+    try t.expectEqual(before, meter.allocations);
 }

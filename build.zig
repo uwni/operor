@@ -8,7 +8,6 @@ const BuildConfig = struct {
     target: std.Build.ResolvedTarget,
     optimize: std.lang.Optimize,
     strip: ?bool,
-    enable_pg: bool,
     web_ui: bool,
     test_filters: []const []const u8,
     version: std.SemanticVersion,
@@ -19,7 +18,6 @@ const Modules = struct {
     protocol: *std.Build.Module,
     messages: *std.Build.Module,
     operor: *std.Build.Module,
-    store_pg: *std.Build.Module,
     settings: *std.Build.Module,
     clap: *std.Build.Module,
     known_folders: *std.Build.Module,
@@ -36,6 +34,18 @@ pub fn build(b: *std.Build) void {
     addFakeVisa(b, cfg, mods.visa_c);
     addRunStep(b, exe);
     addTests(b, cfg, mods, daemon_exe.root_module);
+    const bench = b.createModule(.{
+        .root_source_file = b.path("src/bench_frames.zig"),
+        .target = cfg.target,
+        .optimize = cfg.optimize,
+        .link_libc = true,
+    });
+    bench.addIncludePath(b.path("include/"));
+    const imports = mods.operor.import_table;
+    for (imports.keys(), imports.values()) |name, dep| bench.addImport(name, dep);
+    const run_bench = b.addRunArtifact(b.addExecutable(.{ .name = "bench-frames", .root_module = bench }));
+    run_bench.has_side_effects = true;
+    b.step("bench-frames", "Inspect recipe layouts and measure frame capture without VISA").dependOn(&run_bench.step);
     lint.add(b);
 }
 
@@ -47,7 +57,6 @@ fn readConfig(b: *std.Build) BuildConfig {
     if (target_query.os_tag == .windows and target_query.os_version_min == null) {
         target_query.os_version_min = .{ .windows = .win10_rs4 };
     }
-    const enable_pg = b.option(bool, "pg", "Build optional PostgreSQL storage backend (default: true)") orelse true;
     // The web UI (docs/daemon/web-ui.md): a Svelte app in web/, built
     // with npm and embedded in operor, which serves it with `operor web`.
     const web_ui = b.option(bool, "web", "Build the web UI into operor; needs Node.js and npm (default: true)") orelse true;
@@ -57,13 +66,11 @@ fn readConfig(b: *std.Build) BuildConfig {
     build_options.addOption([]const u8, "exe_name", "operor");
     build_options.addOption([]const u8, "daemon_exe_name", "operord");
     build_options.addOption([]const u8, "version", pkg.version);
-    build_options.addOption(bool, "enable_pg", enable_pg);
 
     return .{
         .target = b.resolveTargetQuery(target_query),
         .optimize = b.standardOptimizeOption(.{}),
         .strip = b.option(bool, "strip", "Strip debug information from the binary"),
-        .enable_pg = enable_pg,
         .web_ui = web_ui,
         .test_filters = b.option([]const []const u8, "test-filter", "Skip tests that do not match filters") orelse &.{},
         .version = std.SemanticVersion.parse(pkg.version) catch unreachable,
@@ -130,8 +137,6 @@ fn addModules(b: *std.Build, cfg: BuildConfig) Modules {
     });
     operor_mod.addImport("websocket", ws_dep.module("websocket"));
 
-    const store_pg_mod = addStorePgModule(b, cfg, operor_mod, protocol_mod);
-
     // Settings loader and Env factory shared by `operor` and `operord`.
     const settings_mod = b.createModule(.{
         .root_source_file = b.path("src/settings.zig"),
@@ -140,7 +145,6 @@ fn addModules(b: *std.Build, cfg: BuildConfig) Modules {
         .imports = &.{
             .{ .name = "operor", .module = operor_mod },
             .{ .name = "protocol", .module = protocol_mod },
-            .{ .name = "store_pg", .module = store_pg_mod },
         },
     });
     settings_mod.addOptions("build_options", cfg.build_options);
@@ -149,49 +153,11 @@ fn addModules(b: *std.Build, cfg: BuildConfig) Modules {
         .protocol = protocol_mod,
         .messages = messages_mod,
         .operor = operor_mod,
-        .store_pg = store_pg_mod,
         .settings = settings_mod,
         .clap = clap,
         .known_folders = known_folders,
         .visa_c = visa_c.mod,
     };
-}
-
-/// Optional PostgreSQL RunStore backend, isolated from the core `operor`
-/// module. When `-Dpg=false`, a tiny stub is compiled instead and `pg` is
-/// never imported.
-fn addStorePgModule(
-    b: *std.Build,
-    cfg: BuildConfig,
-    operor_mod: *std.Build.Module,
-    protocol_mod: *std.Build.Module,
-) *std.Build.Module {
-    if (!cfg.enable_pg) {
-        return b.createModule(.{
-            .root_source_file = b.path("src/store/disabled.zig"),
-            .target = cfg.target,
-            .optimize = cfg.optimize,
-            .imports = &.{
-                .{ .name = "operor", .module = operor_mod },
-                .{ .name = "protocol", .module = protocol_mod },
-            },
-        });
-    }
-    const pg = b.dependency("pg", .{
-        .target = cfg.target,
-        .optimize = cfg.optimize,
-    }).module("pg");
-    return b.createModule(.{
-        .root_source_file = b.path("src/store/postgres/root.zig"),
-        .target = cfg.target,
-        .optimize = cfg.optimize,
-        .link_libc = true,
-        .imports = &.{
-            .{ .name = "operor", .module = operor_mod },
-            .{ .name = "protocol", .module = protocol_mod },
-            .{ .name = "pg", .module = pg },
-        },
-    });
 }
 
 /// Builds and installs the `operor` CLI executable.
@@ -262,7 +228,6 @@ fn addTests(b: *std.Build, cfg: BuildConfig, mods: Modules, daemon_mod: *std.Bui
         mods.protocol,
         mods.messages,
         mods.operor,
-        mods.store_pg,
         mods.settings,
         exe_test_module,
         daemon_mod,
@@ -270,7 +235,7 @@ fn addTests(b: *std.Build, cfg: BuildConfig, mods: Modules, daemon_mod: *std.Bui
     // src/reach_test.zig checks that these modules' root files reach every
     // file with tests under src/. It is one of the CLI's tests, whose module
     // only the tests build.
-    exe_test_module.addOptions("test_roots", testRoots(b, &test_modules, cfg.enable_pg));
+    exe_test_module.addOptions("test_roots", testRoots(b, &test_modules));
     const test_step = b.step("test", "Run tests");
     for (test_modules) |module| {
         const tests = b.addTest(.{
@@ -287,10 +252,9 @@ fn addTests(b: *std.Build, cfg: BuildConfig, mods: Modules, daemon_mod: *std.Bui
 
 /// The `test_roots` module of src/reach_test.zig: `src_dir`, the path of
 /// src/, and `paths`, the root files of `modules` relative to it.
-fn testRoots(b: *std.Build, modules: []const *std.Build.Module, enable_pg: bool) *std.Build.Step.Options {
+fn testRoots(b: *std.Build, modules: []const *std.Build.Module) *std.Build.Step.Options {
     const options = b.addOptions();
     options.addOptionPathUntracked("src_dir", b.path("src"));
-    options.addOption(bool, "enable_pg", enable_pg);
     const paths = b.allocator.alloc([]const u8, modules.len) catch @panic("OOM");
     for (modules, paths) |module, *path| {
         const root = module.root_source_file.?.src_path.sub_path;

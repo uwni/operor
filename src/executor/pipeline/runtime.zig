@@ -32,7 +32,13 @@ pub const Runtime = struct {
     /// pipeline runs and from `finish` afterwards.
     sink: event.EventSink,
     events: sinks.EventQueue,
-    frame_queue: frame_mod.FrameQueue,
+    released: bool = false,
+    csv_retry: @import("Backlog.zig") = undefined,
+    csv_deadline: i64 = 0,
+    csv_failed: bool = false,
+    csv_abort: std.atomic.Value(bool) = .init(false),
+    frame_queue: @import("FrameBuffer.zig"),
+    sequence: u64 = 0,
     frame_producer_done: std.atomic.Value(bool) = .init(false),
     consumer_thread: ?std.Thread = null,
     event_thread: ?std.Thread = null,
@@ -59,7 +65,7 @@ pub const Runtime = struct {
         var events: sinks.EventQueue = try .init(allocator, io, eventQueueCapacity(config.buffer_size));
         errdefer events.deinit();
 
-        var frame_queue = try frame_mod.FrameQueue.init(allocator, config.buffer_size);
+        var frame_queue = try @import("FrameBuffer.zig").initRows(allocator, config.buffer_size, config.limit, config.global_limit, frame_columns.len, config.row_hint);
         errdefer frame_queue.deinit();
 
         var runtime = Runtime{
@@ -104,11 +110,13 @@ pub const Runtime = struct {
         if (self.hub) |hub| hub.destroy();
         if (self.extra_sink) |extra| extra.destroy();
         if (self.file_sink) |*file_sink| file_sink.deinit();
-        self.frame_queue.deinit();
+        if (!self.released) self.frame_queue.deinit();
         self.events.deinit();
     }
 
     pub fn start(self: *Runtime) !void {
+        self.csv_retry = .{ .buffer = &self.frame_queue, .policy = self.config.overflow };
+        if (self.extra_sink) |extra| if (extra.vtable.attach) |attach| attach(extra.ptr, &self.frame_queue, self.config.overflow);
         if (self.hub) |hub| try hub.start();
         errdefer if (self.hub) |hub| hub.stopAndJoin();
         if (self.api_server) |srv| try srv.start();
@@ -134,6 +142,7 @@ pub const Runtime = struct {
     /// True when an external sink asked the run to stop scheduling new work.
     /// Emits `.database_buffer_full` at most once when the reason is a full buffer.
     pub fn shouldStop(self: *Runtime) bool {
+        if (self.csv_abort.load(.acquire)) return true;
         const extra = self.extra_sink orelse return false;
         const reason = extra.shouldStop() orelse return false;
         if (reason == .buffer_full and !self.extra_sink_stop_reported.swap(true, .acq_rel)) {
@@ -142,25 +151,20 @@ pub const Runtime = struct {
         return true;
     }
 
-    /// Hands a frame to the consumer thread. Returns false, after freeing the
-    /// frame, when the frame buffer is full or an external sink asked to stop.
-    pub fn publish(self: *Runtime, frame: *frame_mod.Frame) bool {
-        if (self.shouldStop()) {
-            frame.deinit(self.allocator);
-            return false;
-        }
-        self.frame_queue.push(frame) catch |err| switch (err) {
-            error.BufferOverflow => {
-                frame.deinit(self.allocator);
-                self.emit(.{ .warning = .frame_buffer_full });
-                return false;
-            },
-        };
-        return true;
+    pub fn record(self: *Runtime, ctx: *const @import("../Context.zig"), bindings: []const @import("../../expr.zig").VariableBinding) !bool {
+        if (bindings.len == 0) return true;
+        if (self.shouldStop()) return false;
+        self.sequence += 1;
+        const source = @import("Row.zig").Source.record(ctx, bindings);
+        const time_us = std.Io.Clock.real.now(self.io).toMicroseconds();
+        const proceed = try self.frame_queue.capture(source, self.sequence, time_us, self.config.overflow);
+        if (!proceed) self.emit(.{ .warning = .frame_buffer_full });
+        return proceed;
     }
 
     pub fn emitWarnings(self: *Runtime, state: *MonitorState) void {
-        const usage_percent = usagePercent(self.frame_queue.usage(), self.frame_queue.capacity);
+        self.frame_queue.grow();
+        const usage_percent = usagePercent(self.frame_queue.usage(), self.frame_queue.capacity.load(.acquire));
         if (usage_percent >= self.config.warn_usage_percent) {
             if (!state.high_usage_active) {
                 self.emit(.{ .warning = .{ .buffer_usage_high = .{ .percent = usage_percent } } });
@@ -187,18 +191,26 @@ pub const Runtime = struct {
             thread.join();
             self.consumer_thread = null;
         }
+        self.drainGaps(true);
+        if (self.config.overflow == .abort and self.frame_queue.overflowCount() != 0) self.worker_error = error.BufferOverflow;
+        self.flushCsv(true);
+        self.csv_retry.clear();
+        if (self.csv_retry.dropped != 0 or self.csv_failed) self.worker_error = error.FileSinkFailed;
         // The consumer is done; flush external sink before closing events so
         // any final write-failure event reaches the event thread.
         if (self.extra_sink) |extra| {
             if (!extra.finish()) self.extra_sink_failed = true;
+            extra.destroy();
+            self.extra_sink = null;
         }
         // Let the hub deliver the remaining frames and exit.
         if (self.hub) |hub| hub.stopAndJoin();
 
-        const capacity = self.frame_queue.capacity;
-        const max_usage = self.frame_queue.highWatermark();
+        const max_usage = self.frame_queue.peak;
+        const capacity = @max(max_usage, self.frame_queue.capacity.load(.acquire));
         const current_usage = self.frame_queue.usage();
         const summary: event.Summary = .{
+            .overflow_policy = @tagName(self.config.overflow),
             .buffer_capacity = capacity,
             .max_buffer_usage = max_usage,
             .current_buffer_usage = current_usage,
@@ -207,6 +219,12 @@ pub const Runtime = struct {
             .current_usage_percent = usagePercent(current_usage, capacity),
         };
 
+        self.frame_queue.deinit();
+        self.released = true;
+        if (self.file_sink) |*csv| {
+            csv.deinit();
+            self.file_sink = null;
+        }
         self.events.close();
         if (self.event_thread) |thread| {
             thread.join();
@@ -245,6 +263,8 @@ pub const Runtime = struct {
     fn runWorker(self: *Runtime) !void {
         var frame: frame_mod.Frame = .{};
         while (true) {
+            self.drainGaps(false);
+            self.flushCsv(false);
             if (self.frame_queue.pop(&frame)) {
                 defer frame.deinit(self.allocator);
                 try self.processFrame(&frame);
@@ -252,6 +272,7 @@ pub const Runtime = struct {
             }
 
             if (self.frame_producer_done.load(.acquire)) break;
+            if (self.extra_sink) |extra| if (extra.vtable.tick) |tick| tick(extra.ptr);
             self.io.sleep(.fromNanoseconds(idle_sleep_ns), .awake) catch break;
         }
 
@@ -270,17 +291,54 @@ pub const Runtime = struct {
     }
 
     fn processFrame(self: *Runtime, frame: *const frame_mod.Frame) !void {
-        try self.writeFileSink(frame);
-        if (self.extra_sink) |extra| extra.push(frame);
-        if (self.hub) |hub| hub.push(frame);
+        // Make one independent snapshot when both batching and broadcasting
+        // retain the same slot. A single consumer can promote it on demand.
+        var snapshot: ?frame_mod.Frame = if (self.extra_sink != null and self.hub != null and frame.borrowed())
+            frame.clone(self.allocator) catch null
+        else
+            null;
+        defer if (snapshot) |*copy| copy.deinit(self.allocator);
+        const row = if (snapshot) |*copy| copy else frame;
+        self.writeFileSink(row);
+        if (self.extra_sink) |extra| extra.push(row);
+        if (self.hub) |hub| hub.push(row);
     }
 
-    fn writeFileSink(self: *Runtime, frame: *const frame_mod.Frame) !void {
-        if (self.file_sink) |*file_sink| {
-            file_sink.writeFrame(frame) catch |err| {
-                self.emit(.{ .run_error = .{ .file_sink_write_failed = .{ .err = @errorName(err) } } });
-                return error.FileSinkFailed;
+    fn drainGaps(self: *Runtime, final: bool) void {
+        const extra = self.extra_sink orelse return;
+        const report = extra.vtable.gap orelse return;
+        var gap: @import("FrameBuffer.zig").Gap = undefined;
+        while (self.frame_queue.gaps.pop(&gap)) report(extra.ptr, gap);
+        if (final) if (self.frame_queue.pending) |g| report(extra.ptr, g);
+    }
+    fn csvFailure(self: *Runtime, err: anyerror) void {
+        self.csv_failed = true;
+        if (self.config.disk_full == .abort or err == error.BufferOverflow) self.csv_abort.store(true, .release);
+        self.emit(.{ .run_error = .{ .file_sink_write_failed = .{ .err = @errorName(err) } } });
+    }
+    fn flushCsv(self: *Runtime, final: bool) void {
+        if (self.csv_failed or self.csv_retry.count == 0) return;
+        const now = std.Io.Clock.awake.now(self.io).toMilliseconds();
+        if (!final and now < self.csv_deadline) return;
+        while (self.csv_retry.front()) |frame| {
+            self.file_sink.?.writeFrame(frame) catch |err| {
+                if (final) return self.csvFailure(err);
+                self.csv_deadline = now + 1000;
+                return;
             };
+            self.csv_retry.pop();
+        }
+    }
+    fn writeFileSink(self: *Runtime, frame: *const frame_mod.Frame) void {
+        if (self.csv_failed) return;
+        if (self.file_sink) |*csv| {
+            if (self.csv_retry.count == 0) {
+                if (csv.writeFrame(frame)) return else |err| {
+                    if (self.config.disk_full != .retry) return self.csvFailure(err);
+                    self.csv_deadline = std.Io.Clock.awake.now(self.io).toMilliseconds() + 1000;
+                }
+            }
+            self.csv_retry.add(frame) catch |err| self.csvFailure(err);
         }
     }
 };
