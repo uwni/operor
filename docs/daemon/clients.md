@@ -11,7 +11,7 @@
 | `operor ps` | 列出运行及其状态 |
 | `operor attach <id>` | 显示运行的输出，格式和 `operor run` 相同；运行结束时以运行的结果作为退出码 |
 | `operor stop <id>` | 取消运行 |
-| `operor rm <run>...` | 删除已结束的运行及其记录，不碰测量数据 |
+| `operor rm <run>...` | 删除已结束的运行及其记录（活动目录含 `run.sqlite`、本地 ZIP 与索引），不碰外部 CSV（`file_path`）和独立备份 |
 | `operor daemon start\|stop [--cancel-runs]\|status\|install\|uninstall` | 启动 operord、关闭它（等它退出才返回）、查看它的状态；让服务管理器按需启动它，或者撤销（6.2）。operord 没在运行时 `status` 以 1 退出 |
 
 - 都已实现（`src/cli/`），通过 `protocol.Client` 连接。operord 没在运行时，`submit`、`ps`、`attach`、`stop`、`rm` 在 Windows 上会启动它，在 Linux、macOS 上说明怎样让服务管理器启动它（6.2）。

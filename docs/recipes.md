@@ -198,10 +198,10 @@ Important distinction:
 
 ## Sampling Pipeline
 
-Execution uses a dedicated sampler thread plus an SPSC ring buffer so slow sinks do not block instrument sampling.
+Execution uses a dedicated sampler thread plus a bounded, dynamically growing frame buffer so slow sinks do not block instrument sampling.
 
 - The sampler thread performs instrument I/O and produces task-level result frames.
-- A worker thread drains the ring buffer and performs slower output work.
+- A worker thread drains the buffer and performs slower output work.
 - High buffer usage emits warnings.
 - The frame queue grows within the [storage budget](config.md#sqlite-storage). At the limit, the default policy drops new frames and reports the loss in the summary.
 
@@ -227,7 +227,8 @@ Notes:
 - `buffer_size` defaults to `4096` and must be between `1` and `1048576` (`2^20`). Values below `64` or not already a power of two are rounded up to the next power of two (at least `64`) with an `[INFO]` notice when the run starts.
 - `warn_usage_percent` must be between 1 and 100.
 - `file_path` writes CSV rows using recorded `assign` values, see [The data file](#the-data-file).
-- `database` writes measurement frames to a per-run SQLite file, see [Database storage](#database-storage).
+- `database` enables or disables per-run SQLite storage (defaults to `true` when omitted), see [Database storage](#database-storage).
+- `buffer_mib`, `overflow` (`drop_newest`, `drop_oldest`, `abort`), `disk_full` (`retry`, `disable`, `abort`), `batch_size`, and `interval_ms` override the `[storage]` defaults in [Settings](config.md#sqlite-storage) for this run (`buffer_mib` is still capped by `storage.global_buffer_mib`).
 - `api_port` serves the same task-level frames over HTTP and WebSocket on that port; see [the frame server](api.md).
 - `record` can be `all` or an explicit list of `assign` variable names.
 - Relative sink paths are resolved from the recipe file directory.
@@ -254,9 +255,12 @@ The plan prints the file path. Set `pipeline.database: false` to opt out.
 Dry runs and previews never create a measurement database. CSV output is independent.
 
 The `measurements` table starts with `seq` (one-based acquisition order) and
-`recorded_at` (UTC microseconds since the Unix epoch). The remaining columns
-follow the recipe's record order. The `columns` table describes the variables
-and `run` records the run metadata. The worker commits after `batch_size`
-frames (default 1000) or `interval_ms` milliseconds (default 1000), whichever
-comes first. Normal completion flushes the final batch. A power loss can also
-lose data queued in memory.
+`recorded_at` (UTC microseconds since the Unix epoch); when SQLite storage is
+enabled, precompile rejects recorded variables named `seq` or `recorded_at`.
+The remaining columns follow the recipe's record order. The `columns` table
+describes the variables, `losses` records contiguous frame-loss ranges
+(`first_seq`, `last_seq`, `start_us`, `end_us`, `count`), and `run` records
+the run metadata. The worker commits after `batch_size` frames (default 1000)
+or `interval_ms` milliseconds (default 1000), whichever comes first. Normal
+completion flushes the final batch. A power loss can also lose data queued in
+memory.

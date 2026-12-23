@@ -43,7 +43,9 @@ operor（CLI）─┐                          ┌─ operor web（8.3）─ 浏
 |---|---|
 | `src/main.zig`、`src/cli/` | `operor` 可执行文件：现有命令，加上连接 operord 的客户端命令 |
 | `src/operord/main.zig` | `operord` 可执行文件的入口：解析参数、处理信号、启动服务端 |
-| `src/daemon/` | 服务端：`Server`（监听、空闲退出和关闭）、`Connection`（每个客户端一个任务）、`Runs`（运行表和磁盘上的运行记录）、`EventLog`（每个运行的事件日志）、`Activity`（客户端和运行的计数）、`RuntimeDir`（目录、锁和 socket 文件）、`activation`（从服务管理器接过监听 socket）、`LogFile`（operord 的日志）。放在 operor 库模块里，`zig build test` 能直接测到 |
+| `src/daemon/` | 服务端：`Server`（监听、空闲退出和关闭）、`Connection`（每个客户端一个任务）、`Runs`（运行表、磁盘记录、崩溃恢复与空闲打包调度）、`LocalRun`（`operor run` 复用的本地记录与打包）、`EventLog`（每个运行的事件日志）、`Activity`（客户端和运行的计数）、`RuntimeDir`（目录、锁和 socket 文件）、`activation`（从服务管理器接过监听 socket）、`LogFile`（operord 的日志）。放在 operor 库模块里，`zig build test` 能直接测到 |
+| `src/store/` | 本地存储：`RunStore` 抽象接口与 `sqlite/` 实现（动态加载系统 SQLite 的 `Database`、单次运行 `Store`/`Writer`、可重建的全局索引 `Catalog`） |
+| `src/archive/` | 离线产物与归档：`Bundle`（完整 ZIP 打包与 SQLite 导出 CSV）、`Zip`（写入与 CRC 校验）、`restore`（归档/解档校验与恢复）、`backup`（空闲复制到 `backup_dir` 并逐字节比对） |
 | `src/protocol/` | 双方交换的全部数据：事件和诊断的类型、JSON-RPC 消息、方法和通知、各个目录的位置，以及一个简单的客户端 `Client`。单独做成一个只依赖 std、serde 和 known-folders 的模块，`operor` 和 `operord` 共用；客户端引用它不会把 VISA 和 translate-c 带进来 |
 | `src/web/`、`web/` | Web UI（8.3，第 5 步）：`src/web/` 是 `operor web` 的网关（HTTP、鉴权、把 WebSocket 转发给 operord、读写文件），`web/` 是前端（Svelte 项目） |
 

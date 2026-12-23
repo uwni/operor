@@ -2,7 +2,7 @@
 
 Operor is two programs from the same release: `operor`, the command line, which also serves the web UI, and `operord`, the daemon that runs recipes in the background. This page sets them up in one of two ways:
 
-- [Minimal](#minimal-deployment), on your own computer: the two programs and a VISA library, with no settings file and no database. Enough to run recipes, use the REPL and open the web UI on that computer.
+- [Minimal](#minimal-deployment), on your own computer: the two programs and a VISA library, with no settings file; real runs store measurements locally in SQLite by default. Enough to run recipes, use the REPL and open the web UI on that computer.
 - [Full](#full-deployment), on the lab host, the computer that stays connected to the instruments and that several people use for long measurements. On top of the minimal deployment: an account for the lab, a settings file, a fixed web address with a token for each person, SQLite storage, timing and sleep settings, and upkeep.
 
 ## Requirements
@@ -21,7 +21,7 @@ Operor is two programs from the same release: `operor`, the command line, which 
 
 ## Minimal deployment
 
-Everything keeps its default: `operord` starts when a command needs it and exits when idle, the web UI can only be opened on this computer and gets a new token at every start, and nothing is stored in a database.
+Everything keeps its default: `operord` starts when a command needs it and exits when idle, the web UI can only be opened on this computer and gets a new token at every start, and real runs save measurements to local per-run SQLite files and ZIP bundles with no extra setup.
 
 ### Install
 
@@ -132,7 +132,7 @@ interval_ms = 1000
 
 - Steps 4 and 5 explain `[web]` and `[storage]`. [Settings](config.md#settings-reference) lists the rest, such as `state_dir` to keep the run records on another disk.
 - On Windows, write paths in single quotes, which TOML takes literally: `recipe_dir = 'D:\lab\recipes'`.
-- The file holds the tokens and the database password. On Linux and macOS, make it readable only by `lab` with `chmod 600 config.toml`; on Windows it is in the profile of `lab`, which only `lab` and administrators can read.
+- The file holds the web access tokens. On Linux and macOS, make it readable only by `lab` with `chmod 600 config.toml`; on Windows it is in the profile of `lab`, which only `lab` and administrators can read.
 - Settings are read when the programs start. After a change, run `operor daemon stop`, so that the next command starts `operord` with the new file, and restart `operor web`. Admins can also edit the file on the web UI's Settings page; the same restart applies.
 - `operor daemon status` names the settings file that `operord` read and its database.
 
@@ -235,14 +235,14 @@ Real runs raise the priority of their sampling thread, and on macOS and Windows 
 ### 7. Upkeep
 
 - Upgrade when no run is in progress (`operor ps`). On Windows, first run `operor daemon stop` and close `operor web`, because Windows cannot replace a program that is running. Install the new release as in step 2, then restart `operor web` (on Linux, `systemctl --user restart operor-web`). `operor daemon status` shows the version of `operord`.
-- Run records stay until they are deleted. Delete old ones with `operor rm <run>...` or in the web UI: at a few thousand records, `operor ps` and the runs page can no longer list them. Deleting a record keeps the run's data file and database table.
+- Run records stay until they are deleted. Delete old ones with `operor rm <run>...` or in the web UI: at a few thousand records, `operor ps` and the runs page can no longer list them. Deleting a record removes its run directory (including `run.sqlite`), local ZIP bundle and index entry, while keeping external CSV files (`file_path`) and independent copies in `backup_dir`.
 - `operord.log` rotates itself at 10 MiB, keeping one older file.
-- Back up the data files of the recipes, the database (`pg_dump`), the run records (`runs/` in the directory listed under [background runs](cli.md#background-runs-with-operord), each with the recipe and adapters as they ran), `recipe_dir`, `adapter_dir` and `config.toml`.
+- Back up the external CSV files of the recipes, the run records and ZIP bundles (`runs/` in the directory listed under [background runs](cli.md#background-runs-with-operord), or configure [`backup_dir`](config.md#sqlite-storage) for automatic ZIP backups), `recipe_dir`, `adapter_dir` and `config.toml`.
 
 ### Check
 
 After restarting the lab host:
 
-- `operor daemon status` names the version, the settings file and the database.
+- `operor daemon status` names the version, the settings file and the storage backend (`SQLite`).
 - The page opens on another computer through the SSH tunnel, with the token of an admin and with that of a user.
-- A recipe dry-runs from the web UI, and a short real run writes its data file and its database table.
+- A recipe dry-runs from the web UI, and a short real run writes its data file (when configured), its `run.sqlite` and its downloadable ZIP bundle.

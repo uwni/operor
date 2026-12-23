@@ -13,10 +13,19 @@
 ```toml
 # Directories. Relative paths are resolved relative to this file's directory.
 runtime_dir = "/tmp/operor"          # operord's socket and lock
-state_dir = "/data/operor"           # operord's log; run records go into runs/
+state_dir = "/data/operor"           # operord's log; run records go into runs/ (and cli-runs/)
+# backup_dir = "/Volumes/Lab/Operor" # optional mounted directory for automatic ZIP backups
 recipe_dir = "/home/lab/recipes"     # where the web UI's Recipes page starts
 adapter_dir = "/home/lab/adapters"   # default adapters for run, submit, and web UI
 visa_lib = '/opt/visa/libvisa.so'    # path or library name resolved by the OS
+
+[storage]
+buffer_mib = 128                     # per-run frame buffer memory limit (MiB)
+global_buffer_mib = 512              # process-wide frame buffer memory limit (MiB)
+overflow = "drop_newest"             # drop_newest | drop_oldest | abort
+disk_full = "retry"                  # retry | disable | abort
+batch_size = 1000                    # SQLite commit threshold (frames)
+interval_ms = 1000                   # SQLite commit threshold (milliseconds)
 
 [operord]
 idle_timeout = 600                   # seconds without clients and runs; 0 = never exit
@@ -49,9 +58,16 @@ Windows paths are easiest in single quotes, which TOML takes literally: `visa_li
 |---|---|---|---|
 | `runtime_dir` | `operor`, `operord` | platform runtime dir | `OPEROR_RUNTIME_DIR` |
 | `state_dir` | `operord`, `operor` | platform state dir | `OPEROR_STATE_DIR` |
+| `backup_dir` | `operor run`, `operord` | none (backups disabled) | — |
 | `recipe_dir` | `operor web` | working directory | — |
 | `adapter_dir` | `operor run`, `submit`, `web` | none (`-d` required) | `-d`, `--adapter-dir` |
 | `visa_lib` | `operor run`, `repl`, `operord` | platform VISA library | `--visa-lib` |
+| `storage.buffer_mib` | `operor run`, `operord` | `128` | `pipeline.buffer_mib` |
+| `storage.global_buffer_mib` | `operor run`, `operord` | `512` | — |
+| `storage.overflow` | `operor run`, `operord` | `drop_newest` | `pipeline.overflow` |
+| `storage.disk_full` | `operor run`, `operord` | `retry` | `pipeline.disk_full` |
+| `storage.batch_size` | `operor run`, `operord` | `1000` | `pipeline.batch_size` |
+| `storage.interval_ms` | `operor run`, `operord` | `1000` | `pipeline.interval_ms` |
 | `operord.idle_timeout` | `operord` | `600` under service manager, else `0` | `operord --idle-timeout` |
 | `web.port` | `operor web` | random free port | `operor web --port` |
 | `web.trusted_user_header` | `operor web` | none | — |

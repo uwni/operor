@@ -17,7 +17,8 @@ Command behavior:
 
 - `run` loads adapters, precompiles the recipe, and executes scheduled tasks.
 - `run --preview` validates the recipe, adapters, commands, variables, and pipeline configuration without instrument I/O.
-- `run --dry-run` renders commands and logs them instead of writing to the instrument, and writes no data file.
+- `run --dry-run` renders commands and logs them instead of writing to the instrument, and writes no data file or SQLite database.
+- Non-dry-run `operor run` executions write their run record, `run.sqlite` (unless `pipeline.database: false`), snapshots, and complete ZIP bundle under `cli-runs/<id>/` in the state directory, and copy the ZIP to `backup_dir` when configured, before the command exits.
 - A run does not start when the file its recipe writes (`pipeline.file_path`) exists already. `{run}` in `file_path` gives each run a file of its own; see [the data file](recipes.md#the-data-file).
 - `repl` opens a prompt for sending commands to instruments by hand, through `operord` when it is running (see [REPL](repl.md)). Use `-r` to connect on startup, or discover instruments with `list` and `open` inside the REPL.
 - Press Ctrl-C during `run` to stop it gracefully: no new task or loop iteration starts, buffered frames are still written, and the summary is printed.
@@ -37,7 +38,7 @@ operor rm 20261127_032055_123_a4f9              # delete the record of a finishe
 - `submit` prints the run's ID; `submit --attach` shows the output right away. Run IDs are the start time in UTC and a number.
 - `attach` shows the run from its first event. Ctrl-C only disconnects; the run keeps going. Its exit status follows the run's result.
 - `ps --json` and `attach --json` print one JSON object per line for scripts.
-- Every run's record, its output and how it ended, is kept until `operor rm` deletes it, also after `operord` exits. The record also keeps the recipe and adapters as they were compiled for the run, so later changes to them do not hide what the run did. The data a recipe writes to its `file_path` is not part of the record and is never deleted.
+- Every run's record, its output and how it ended, is kept until `operor rm` deletes it, also after `operord` exits. The record also keeps the recipe and adapters as they were compiled for the run, so later changes to them do not hide what the run did. `operor rm` removes the run's directory (including `run.sqlite`), its local ZIP bundle (`runs/<id>.zip`), and its index entry; external CSV files written to `file_path` and independent copies in `backup_dir` are never deleted.
 - `operor daemon install` registers `operord` with the service manager: a socket and a service unit of your systemd user instance on Linux, a launch agent on macOS. The service manager then listens on `operord`'s socket and starts `operord` when a client connects. `operor daemon uninstall` removes them. Without systemd, run `operord` yourself, for example from your init system.
 - Started that way, `operord` exits after 10 minutes without clients and runs in progress, and is started again when needed. `operor daemon start|stop|status` start it, stop it, or show whether it is running. `daemon stop` refuses while runs are in progress, unless `--cancel-runs` is given.
 - `operord` never puts itself into the background. Run in a terminal, it keeps running until Ctrl-C, SIGTERM, or the terminal closes, all of which cancel the runs in progress.
@@ -45,13 +46,13 @@ operor rm 20261127_032055_123_a4f9              # delete the record of a finishe
 
 `operord` keeps its files in these directories:
 
-| | Socket and lock | Log (`operord.log`) | Run records (`runs/`) |
+| | Socket and lock | Log (`operord.log`) | Run records (`runs/`, `cli-runs/`) |
 |---|---|---|---|
 | macOS | `~/Library/Application Support/operor` | `~/Library/Logs/operor` | `~/Library/Application Support/operor` |
 | Linux | `$XDG_RUNTIME_DIR/operor`, or `/tmp/operor-<uid>` | `$XDG_STATE_HOME/operor` (`~/.local/state/operor`) | same as the log |
 | Windows | `%LOCALAPPDATA%\operor` | same | same |
 
-Set `OPEROR_RUNTIME_DIR` to move the socket and lock, and `OPEROR_STATE_DIR` to move the log and the records; both must be absolute paths. See [the design of operord](daemon.md).
+Set `OPEROR_RUNTIME_DIR` to move the socket and lock, and `OPEROR_STATE_DIR` to move the log and the records (`runs/` holds daemon run directories, `<id>.zip` bundles, and the rebuildable `index.sqlite` catalog; `cli-runs/` holds direct `operor run` records); both must be absolute paths. See [the design of operord](daemon.md).
 
 ## Web UI
 
@@ -65,7 +66,7 @@ It serves a page on `127.0.0.1`, opens it in your default browser, and keeps run
 
 - Only this computer can reach the page. `operor web` prints the page's address, which ends with a token made at every start; the page works only with the token, so other users of the computer and other web pages cannot use it. Open the printed address again after restarting `operor web`.
 - `--port` picks the port; by default the system picks a free one. `--no-browser` only prints the address.
-- While a run is active, the plot streams live frames; for any run with a persisted CSV file or SQLite file, reloading or opening an ended run also plots downsampled historical data and offers a paginated Results table. The run's Files tab lists the data path and the compiled recipe/adapter snapshots for viewing or downloading.
+- While a run is active, the plot streams live frames; for any run with a persisted CSV file or SQLite file, reloading or opening an ended run also plots downsampled historical data and offers a paginated Results table. The run's Files tab lists the CSV and SQLite paths and the compiled recipe/adapter snapshots for viewing or downloading.
 - Recipes can be edited as flowcharts: open Recipes in the page, choose or create one, and save, dry-run or run it from there ([the design](daemon/web-ui-pages.md), section 8.3.5). The page lists the recipes in YAML (`.yaml`, in any case); recipes in TOML run with `operor run` but are not listed, since the editor writes YAML. Single instruments can be controlled from panels: open Instruments, choose an adapter and an address, and open the panel, which has a control for each command that only writes and a reading for each command that reads, shown as digits, a seven-segment display, a gauge, a bar, a trend or a light. While a panel is open it holds its instrument, so runs cannot use it; Release lets it go. Edited layouts are kept next to the adapter in `<adapter>.panel.json`, for all instruments of that model (section 8.3.6).
 - The REPL page runs [`operor repl`](repl.md) in a terminal, with `operord` opening the instruments: the same commands, line editing and history. It keeps running, and keeps its instruments, while other pages show; `quit`, reloading or closing the page gives them back.
 
