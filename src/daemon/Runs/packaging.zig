@@ -7,8 +7,11 @@ const Backup = @import("../../archive/backup.zig");
 const Bundle = @import("../../archive/Bundle.zig");
 
 pub const State = enum(u8) { pending, building, ready, failed };
-pub fn worker(runs: *Runs) void {
-    while (true) {
+/// Future.cancel interrupts blocking I/O only once. A ZIP reader or writer
+/// can consume that cancellation and report ReadFailed or WriteFailed.
+/// Keep the server's shutdown signal visible across those error boundaries.
+pub fn worker(runs: *Runs, shutdown: *const std.Io.Event) void {
+    while (!shutdown.isSet()) {
         runs.io.checkCancel() catch return;
         const record = next(runs) orelse {
             runs.io.sleep(.fromMilliseconds(150), .awake) catch return;
@@ -17,7 +20,11 @@ pub fn worker(runs: *Runs) void {
         defer record.release();
         defer runs.changed(record.id);
         process(runs, record) catch |err| {
-            if (err == error.Canceled) return;
+            if (err == error.Canceled or shutdown.isSet()) {
+                if (record.pack.load(.acquire) == .building) record.pack.store(.pending, .release);
+                if (record.backup.load(.acquire) == .copying) record.backup.store(.pending, .release);
+                return;
+            }
             record.pack.store(.failed, .release);
             std.log.warn("cannot package {s}: {t}", .{ record.id, err });
         };
@@ -88,19 +95,12 @@ test {
     _ = @import("../../archive/Bundle.zig");
 }
 
-test "idle worker packages a complete run without an HTTP request" {
+fn writeFinishedRun(dir: std.Io.Dir) !void {
     const io = std.testing.io;
     const a = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var activity: @import("../Activity.zig") = .{};
-    var backup_root = std.testing.tmpDir(.{});
-    defer backup_root.cleanup();
-    const destination = try backup_root.dir.realPathFileAlloc(io, ".", a);
-    defer a.free(destination);
-    try tmp.dir.createDirPath(io, "r1/recipe");
-    try tmp.dir.writeFile(io, .{ .sub_path = "r1/recipe/test.yaml", .data = "tasks: []" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "r1/events.jsonl", .data = "" });
+    try dir.createDirPath(io, "r1/recipe");
+    try dir.writeFile(io, .{ .sub_path = "r1/recipe/test.yaml", .data = "tasks: []" });
+    try dir.writeFile(io, .{ .sub_path = "r1/events.jsonl", .data = "" });
     const api = @import("protocol").api;
     const json = try @import("serde").json.toSlice(a, api.run_get.Result{
         .run = .{ .id = "r1", .status = .finished, .adapter_dir = ".", .recipe = "test.yaml", .dry_run = true, .created_at = 1, .finished_at = 2, .err = null },
@@ -111,7 +111,65 @@ test "idle worker packages a complete run without an HTTP request" {
         .files = &.{"recipe/test.yaml"},
     });
     defer a.free(json);
-    try tmp.dir.writeFile(io, .{ .sub_path = "r1/run.json", .data = json });
+    try dir.writeFile(io, .{ .sub_path = "r1/run.json", .data = json });
+}
+
+test "shutdown during a ZIP write stops the worker and leaves the run retryable" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try writeFinishedRun(tmp.dir);
+
+    // Stop at the first ZIP write, after the manifest has been saved.
+    // File.Writer turns the cancellation into WriteFailed for the encoder.
+    const Interrupted = struct {
+        var writing: std.Io.Event = .unset;
+
+        fn write(userdata: ?*anyopaque, file: std.Io.File, header: []const u8, data: []const []const u8, splat: usize, offset: u64) std.Io.File.WritePositionalError!usize {
+            if (offset == 0 and std.mem.startsWith(u8, header, &std.zip.local_file_header_sig)) {
+                var blocked: std.Io.Event = .unset;
+                writing.set(std.testing.io);
+                try blocked.wait(std.testing.io);
+                unreachable;
+            }
+            return std.testing.io.vtable.fileWritePositional(userdata, file, header, data, splat, offset);
+        }
+    };
+
+    var activity: @import("../Activity.zig") = .{};
+    var runs = try Runs.init(a, io, try tmp.dir.openDir(io, ".", .{ .iterate = true }), &activity, null);
+    defer runs.deinit();
+    var vtable = io.vtable.*;
+    vtable.fileWritePositional = Interrupted.write;
+    runs.io.vtable = &vtable;
+    var shutdown: std.Io.Event = .unset;
+    var task = try io.concurrent(worker, .{ &runs, &shutdown });
+    const reached = Interrupted.writing.waitTimeout(io, .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } });
+    shutdown.set(io);
+    task.cancel(io);
+    try reached;
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "r1.zip", .{}));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "r1.zip.part", .{}));
+
+    runs.io = io;
+    const record = next(&runs) orelse return error.MissingJob;
+    defer record.release();
+    try process(&runs, record);
+    try std.testing.expectEqual(State.ready, record.pack.load(.acquire));
+}
+
+test "idle worker packages a complete run without an HTTP request" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var activity: @import("../Activity.zig") = .{};
+    var backup_root = std.testing.tmpDir(.{});
+    defer backup_root.cleanup();
+    const destination = try backup_root.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(destination);
+    try writeFinishedRun(tmp.dir);
     {
         var runs = try Runs.init(a, io, try tmp.dir.openDir(io, ".", .{ .iterate = true }), &activity, null);
         defer runs.deinit();

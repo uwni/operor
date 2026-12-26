@@ -98,8 +98,12 @@ pub fn serve(server: *Server) (std.Io.ConcurrentError || error{RunsDidNotStop})!
     const io = server.io;
     server.runs.backup_dir = server.options.backup_dir;
     for (server.runs.records.values()) |r| if (server.options.backup_dir != null) r.backup.store(.pending, .release);
-    var packaging = try io.concurrent(@import("Runs/packaging.zig").worker, .{&server.runs});
-    defer packaging.cancel(io);
+    var packaging = try io.concurrent(@import("Runs/packaging.zig").worker, .{ &server.runs, &server.shutdown_requested });
+    defer {
+        // Also signal shutdown if starting the accept or idle task failed.
+        server.requestShutdown();
+        packaging.cancel(io);
+    }
     var accept_task = try io.concurrent(acceptLoop, .{server});
     var idle_task: ?std.Io.Future(void) = if (server.options.idle_timeout) |timeout|
         io.concurrent(exitWhenIdle, .{ server, timeout }) catch |err| {
