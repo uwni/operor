@@ -9,14 +9,13 @@ const RunStore = @import("../RunStore.zig");
 a: Allocator,
 io: std.Io,
 root: []u8,
-library: Database.Library,
 
 pub fn open(a: Allocator, io: std.Io, root: []const u8) !RunStore {
     const self = try a.create(Store);
     errdefer a.destroy(self);
     const path = try a.dupe(u8, root);
     errdefer a.free(path);
-    self.* = .{ .a = a, .io = io, .root = path, .library = try Database.Library.load() };
+    self.* = .{ .a = a, .io = io, .root = path };
     return .{ .ptr = self, .vtable = &.{ .name = name, .prepareRun = prepare, .finishRun = finish, .readRows = read, .logReachability = log, .deinit = destroy } };
 }
 fn name(_: *const anyopaque) []const u8 {
@@ -25,7 +24,6 @@ fn name(_: *const anyopaque) []const u8 {
 fn log(_: *anyopaque, _: std.Io, _: *std.Io.Writer) void {}
 fn destroy(ptr: *anyopaque) void {
     const self: *Store = @ptrCast(@alignCast(ptr));
-    self.library.lib.close();
     self.a.free(self.root);
     self.a.destroy(self);
 }
@@ -46,7 +44,7 @@ fn prepare(ptr: *anyopaque, a: Allocator, meta: *const RunStore.RunMeta, arena: 
     const f = try cwd.createFile(self.io, path, .{ .exclusive = true });
     f.close(self.io);
     errdefer cwd.deleteFile(self.io, path) catch {};
-    const db = try self.library.open(path, .write);
+    const db = try Database.open(path, .write);
     errdefer db.close();
     return .{ .database_file = id, .sink = try Writer.init(a, self.io, db, meta) };
 }
@@ -57,7 +55,7 @@ fn finish(ptr: *anyopaque, info: *const RunStore.FinishInfo) void {
 fn update(self: *Store, info: *const RunStore.FinishInfo) !void {
     const path = try self.file(self.a, info.run_id);
     defer self.a.free(path);
-    const db = try self.library.open(path, .write);
+    const db = try Database.open(path, .write);
     defer db.close();
     if (info.err) |reason| if (std.mem.eql(u8, reason, "OperordExited")) {
         const check = try db.prepare("PRAGMA integrity_check");
@@ -82,7 +80,7 @@ fn read(ptr: *anyopaque, a: Allocator, r: *const RunStore.ReadRequest, problem: 
 fn page(self: *Store, a: Allocator, r: *const RunStore.ReadRequest) !RunStore.DataPage {
     if (r.limit == 0 or r.stride == 0) return error.InvalidRange;
     const path = try self.file(a, r.run_id);
-    const db = try self.library.open(path, .read);
+    const db = try Database.open(path, .read);
     defer db.close();
     try db.exec("BEGIN");
     const count = try db.prepare("SELECT count(*) FROM measurements");

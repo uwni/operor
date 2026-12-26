@@ -203,14 +203,12 @@ fn destroy(ptr: *anyopaque) void {
 
 test "SQLite disk full retries the batch, disables the sink or aborts as configured" {
     const t = std.testing;
-    var lib = try Database.Library.load();
-    defer lib.lib.close();
     const value = try t.allocator.alloc(u8, 128 * 1024);
     defer t.allocator.free(value);
     @memset(value, 'x');
     const cells = [_]?@import("../../executor/pipeline/frame.zig").Value{.{ .string = .borrow(value) }};
     for (std.enums.values(@import("protocol").Config.DiskFull)) |policy| {
-        const db = try lib.open(":memory:", .create);
+        const db = try Database.open(":memory:", .create);
         var queue = try Buffer.init(t.allocator, 4, 2 << 20, 1 << 30);
         defer queue.deinit();
         const sink = try init(t.allocator, t.io, db, &.{

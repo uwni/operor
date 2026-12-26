@@ -213,7 +213,7 @@ Recipes with `pipeline.api_port` serve their live frames on `127.0.0.1` as well 
 
 ### 5. SQLite and offline results
 
-Install the system SQLite library on Linux. A real run uses its own
+SQLite is built into `operor` and `operord`. A real run uses its own
 `run.sqlite` by default. Run a short measurement and check the ZIP in the
 Runs page. Before powering down, check that the data has been written, that
 the ZIP is ready and that any configured backup has been verified. Download

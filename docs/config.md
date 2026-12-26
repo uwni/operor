@@ -92,9 +92,9 @@ The gateway enforces identity on every `/rpc` and `/repl` WebSocket connection: 
 
 ## SQLite storage
 
-Operor loads the system SQLite library. Use the operating system library on
-macOS or Windows and install libsqlite3 on Linux. Remove the old `[database]`
-section. See [per-run storage](recipes.md#database-storage) for recipe settings.
+SQLite is statically compiled into `operor` and `operord`; no external SQLite
+library needs to be installed. Remove the old `[database]` section. See
+[per-run storage](recipes.md#database-storage) for recipe settings.
 
 ```toml
 # Optional top-level path. Use an existing mounted directory.

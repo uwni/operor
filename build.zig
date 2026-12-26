@@ -131,6 +131,35 @@ fn addModules(b: *std.Build, cfg: BuildConfig) Modules {
     visa_c.addIncludePath(b.path("include/"));
     operor_mod.addImport("visa_c", visa_c.mod);
 
+    const sqlite3_dep = b.dependency("sqlite3", .{});
+    const sqlite3_mod = b.createModule(.{
+        .target = cfg.target,
+        .optimize = cfg.optimize,
+        .link_libc = true,
+    });
+    sqlite3_mod.addIncludePath(sqlite3_dep.path("."));
+    sqlite3_mod.addCSourceFile(.{
+        .file = sqlite3_dep.path("sqlite3.c"),
+        .flags = &.{
+            "-std=c99",
+            "-DSQLITE_THREADSAFE=1",
+            "-DSQLITE_OMIT_LOAD_EXTENSION=1",
+            "-DSQLITE_DQS=0",
+        },
+    });
+    const sqlite3_lib = b.addLibrary(.{
+        .name = "sqlite3",
+        .linkage = .static,
+        .root_module = sqlite3_mod,
+    });
+    const sqlite_c: Translator = .init(translate_c, .{
+        .c_source_file = sqlite3_dep.path("sqlite3.h"),
+        .target = cfg.target,
+        .optimize = cfg.optimize,
+    });
+    sqlite_c.mod.linkLibrary(sqlite3_lib);
+    operor_mod.addImport("sqlite_c", sqlite_c.mod);
+
     const ws_dep = b.dependency("websocket", .{
         .target = cfg.target,
         .optimize = cfg.optimize,

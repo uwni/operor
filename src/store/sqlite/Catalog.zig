@@ -10,7 +10,6 @@ const Result = protocol.api.run_get.Result;
 const Allocator = std.mem.Allocator;
 a: Allocator,
 io: std.Io,
-library: Database.Library,
 db: Database,
 mutex: std.Io.Mutex = .init,
 
@@ -31,15 +30,13 @@ fn initialize(a: Allocator, io: std.Io, dir: std.Io.Dir) !*Catalog {
     self.a = a;
     self.io = io;
     self.mutex = .init;
-    self.library = try Database.Library.load();
-    errdefer self.library.lib.close();
     const root = try dir.realPathFileAlloc(io, ".", a);
     defer a.free(root);
     const path = try std.Io.Dir.path.join(a, &.{ root, "index.sqlite" });
     defer a.free(path);
     const z = try a.dupeSentinel(u8, path, 0);
     defer a.free(z);
-    self.db = try self.library.open(z, .create);
+    self.db = try Database.open(z, .create);
     errdefer self.db.close();
     try self.db.exec("CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,created_ms INTEGER,status TEXT,archived INTEGER,manifest TEXT,size INTEGER,mtime INTEGER,seen INTEGER)");
     try self.db.exec("CREATE TABLE IF NOT EXISTS retries(id TEXT PRIMARY KEY, failures INTEGER NOT NULL)");
@@ -48,7 +45,6 @@ fn initialize(a: Allocator, io: std.Io, dir: std.Io.Dir) !*Catalog {
 }
 pub fn close(self: *Catalog) void {
     self.db.close();
-    self.library.lib.close();
     self.a.destroy(self);
 }
 pub fn put(self: *Catalog, result: Result, stat: ?std.Io.File.Stat) !void {

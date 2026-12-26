@@ -104,9 +104,7 @@ fn log(self: *const Bundle, file: std.Io.File, w: *Writer) !void {
 }
 fn csv(self: *const Bundle, w: *Writer) !void {
     const path = try self.run_dir.realPathFileAlloc(self.runs.io, "run.sqlite", self.arena);
-    var library = try Database.Library.load();
-    defer library.lib.close();
-    const db = try library.open(try self.arena.dupeSentinel(u8, path, 0), .read);
+    const db = try Database.open(try self.arena.dupeSentinel(u8, path, 0), .read);
     defer db.close();
     const query = try db.prepare("SELECT * FROM measurements ORDER BY seq");
     defer query.deinit();
